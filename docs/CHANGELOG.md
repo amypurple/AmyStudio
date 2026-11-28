@@ -1,3 +1,16 @@
+## 2026-11-28 - Studio authoring workspace and VS Code 0.1.32
+
+- Integrated the OS7 Music Tracker and Object Composer with Studio. Use
+  the Assets tab to preview, insert and reopen project music and objects,
+  or start with a playable Game Starter project.
+- Improved autocomplete, added F1 context help, and made graphics editor
+  setup infer bindings from source without overwriting hand-edited settings.
+- Isolated browser-tab drafts and added explicit recovery and save warnings.
+- Added game-object statements and Super Game Module RAM and AY support.
+- Fixed runtime RAM layout, including dependencies in project ASM includes,
+  and added explicit little-endian word entries such as `#$0123` in byte tables.
+- Updated the VS Code extension to **0.1.32** with the matching compiler.
+
 ## 2026-11-24 - Amy compiler regressions and VS Code 0.1.31
 
 - Fixed `vram.spr_pat` and the other VRAM table constants in numeric assignments.
