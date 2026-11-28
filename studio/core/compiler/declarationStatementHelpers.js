@@ -129,7 +129,7 @@ export function handleDeclarationStatement({
 
   function lateMainDeclarationError(scopeKeyword) {
     if (state.currentProc !== "Start" || state.openedImplicitStart !== true || scopeKeyword === "ram" || scopeKeyword === "dim") return null;
-    return `Global declarations must appear before executable main-program statements; move this declaration above the first statement or prefix it with 'ram': ${rawLine}`;
+    return `Global declarations must appear before executable main-program statements; move this declaration above the first statement: ${rawLine}`;
   }
 
   function emitImmediateStackBytes(offset, bytes) {

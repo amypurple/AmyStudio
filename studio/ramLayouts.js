@@ -266,7 +266,9 @@ export function buildColecoLegacyRuntimeMap(capabilities = null) {
 
   if (needsUpkr) {
     const aligned = (current + 0xff) & ~0xff;
-    if (aligned > current) reserved.push({ start: current, endExclusive: aligned, label: "UPKR alignment gap" });
+    if (aligned > current) {
+      reserved.push({ start: current, endExclusive: aligned, label: "UPKR alignment gap" });
+    }
     addresses.upkr_probs = aligned;
     reserved.push({ start: aligned, endExclusive: aligned + 322, label: "UPKR probability workspace" });
     current = aligned + 322;
@@ -303,7 +305,31 @@ function buildColecoLegacyLayout(capabilities = null) {
   };
 }
 
+// Super Game Module: the 24 KB of expansion RAM at $2000-$7FFF replaces the
+// console's 1 KB. OS7 and the Amy runtime keep their addresses at $7000 and up
+// (the startup code copies them across), and program variables get $2000-$6FFF.
+export const SGM_USER_RAM_START = 0x2000;
+export const SGM_USER_RAM_END_EXCLUSIVE = 0x7000;
+
+function buildColecoSgmLayout(capabilities = null) {
+  const legacy = buildColecoLegacyLayout(capabilities || {});
+  return {
+    ...legacy,
+    id: "colecovision-sgm",
+    label: "ColecoVision + Super Game Module RAM",
+    userRamStart: SGM_USER_RAM_START,
+    userRamEndExclusive: SGM_USER_RAM_END_EXCLUSIVE,
+    // The stack still grows down from $73B9 toward the end of the runtime state.
+    stackFloor: legacy.userRamStart,
+    reserved: [
+      ...legacy.reserved,
+      { start: legacy.userRamStart, endExclusive: 0x73B8, label: "OS7 stack space (former 1 KB user window)" }
+    ]
+  };
+}
+
 export function getRamLayout(profileId, capabilities = null) {
+  if (profileId === "colecovision-sgm") return buildColecoSgmLayout(capabilities);
   if (profileId === "colecovision_legacy_sdcc"
     || profileId === "colecovision-cartridge"
     || profileId === "colecovision-megacart"

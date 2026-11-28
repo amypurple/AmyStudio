@@ -21,11 +21,9 @@ AMY_WIPE_BITMAP_UP_PIXEL_ROW:
 AMY_WIPE_BITMAP_UP_COLUMN:
     xor a
     ld de,1
-    push de
     call FILL_VRAM
     ld de,$FFF8
     add hl,de
-    pop de
     djnz AMY_WIPE_BITMAP_UP_COLUMN
     ld de,$00FF
     add hl,de
@@ -51,11 +49,9 @@ AMY_WIPE_BITMAP_DOWN_PIXEL_ROW:
 AMY_WIPE_BITMAP_DOWN_COLUMN:
     xor a
     ld de,1
-    push de
     call FILL_VRAM
     ld de,$0008
     add hl,de
-    pop de
     djnz AMY_WIPE_BITMAP_DOWN_COLUMN
     ld de,$FF01
     add hl,de

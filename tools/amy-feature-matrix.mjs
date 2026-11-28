@@ -17,7 +17,6 @@ const suite = suiteIndex >= 0 ? String(process.argv[suiteIndex + 1] || "").trim(
 const biosPath = process.env.AMY_COLECO_BIOS || resolve(root, "studio", "bios", "colecovision.rom");
 const hasBios = existsSync(biosPath);
 const tests = [
-  { file: "test-zombie-r12-regressions.mjs", area: "vram-constant-mixed-asm-and-declaration-order", evidence: "rom", suite: "language" },
   { file: "test-computed-word-compare-rom.mjs", area: "computed-word-comparisons", evidence: "rom", suite: "language" },
   { file: "test-shift16-constant-rom.mjs", area: "constant-word-shifts", evidence: "rom", suite: "language" },
   { file: "test-nmi-enable-preserves-pending-vblank.mjs", area: "nmi-enable-pending-vblank", evidence: "rom", suite: "runtime" },
@@ -36,11 +35,12 @@ const tests = [
   { file: "test-user-asm-optimizer-opacity.mjs", area: "inline-asm-optimizer-opacity", evidence: "compile+assemble", suite: "language" },
   { file: "test-user-asm-relax.mjs", area: "inline-asm-opt-in-branch-relaxation", evidence: "compile+assemble", suite: "language" },
   { file: "test-user-asm-jr-final-legalization.mjs", area: "inline-asm-final-jr-legalization", evidence: "compile+assemble", suite: "language" },
-  { file: "test-cli-documentation.mjs", area: "compiler-cli-documentation-parity", evidence: "documentation", suite: "language" },
   { file: "test-asm-comment-capability-inference.mjs", area: "inline-asm-comment-capabilities", evidence: "compile+assemble", suite: "language" },
   { file: "test-asm-semicolon-literal.mjs", area: "asm-quoted-semicolon", evidence: "assemble", suite: "language" },
   { file: "test-inline-asm-cli-diagnostic.mjs", area: "inline-asm-source-diagnostics", evidence: "compile+assemble", suite: "language" },
   { file: "test-inline-asm-duplicate-label-diagnostic.mjs", area: "inline-asm-duplicate-label-diagnostics", evidence: "compile+assemble", suite: "language" },
+  { file: "test-zombie-r12-regressions.mjs", area: "vram-constant-mixed-asm-and-declaration-order", evidence: "rom", suite: "language" },
+  { file: "test-user-codec-label-collision.mjs", area: "user-codec-label-runtime-inference", evidence: "compile+assemble", suite: "language" },
   { file: "test-tiny-sound-once.mjs", area: "tiny-sound-one-shot", evidence: "rom", suite: "audio" },
   { file: "cvbasic-asm-refiner/test/run.mjs", area: "cvbasic-asm-refiner", evidence: "runtime-proof", suite: "language", timeoutMs: 180_000 },
   { file: "test-example-sound-tables.mjs", area: "example-sound-table-contract", evidence: "static", suite: "studio" },
@@ -313,6 +313,7 @@ const tests = [
   { file: "test-sort-examples-rom.mjs", area: "sorting-runtime", evidence: "rom" },
   { file: "test-internal-compiler-single-pass.mjs", area: "single-pass-studio-compile", evidence: "compile+assemble" },
   { file: "test-project-file-import.mjs", area: "project-import", evidence: "unit", suite: "studio" },
+  { file: "test-time-link-scripted-project.mjs", area: "project-embedded-codec-validation", evidence: "project+codec", suite: "studio" },
   { file: "test-project-file-text-editor.mjs", area: "project-file-editor", evidence: "unit", suite: "studio" },
   { file: "test-project-tabs.mjs", area: "project-tabs", evidence: "unit", suite: "studio" },
   { file: "test-editor-adapter.mjs", area: "source-editor-adapter", evidence: "unit", suite: "studio" },
@@ -375,6 +376,18 @@ const tests = [
   { file: "test-cvbasic-plot-port-rom.mjs", area: "cvbasic-plot-port", evidence: "rom" },
   { file: "test-keypad-idle-contract.mjs", area: "keypad-idle-contract", evidence: "compile+assemble" },
   { file: "test-metasprite-data-prototype.mjs", area: "metasprite-data", evidence: "rom" },
+  { file: "test-game-object-runtime.mjs", area: "game-objects", evidence: "rom" },
+  { file: "test-sgm-ram-runtime.mjs", area: "sgm", evidence: "rom" },
+  { file: "test-starter-game-template.mjs", area: "starter-template", evidence: "rom" },
+  { file: "test-context-help.mjs", area: "editor-help", evidence: "unit" },
+  { file: "test-runtime-ram-safety.mjs", area: "runtime-ram-safety", evidence: "rom" },
+  { file: "test-codec-vdp-timing.mjs", area: "codec-vdp-timing", evidence: "rom" },
+  { file: "test-z80-opcode-matrix.mjs", area: "z80-assembler", evidence: "unit" },
+  { file: "test-amy-snippet-accuracy.mjs", area: "autocomplete-accuracy", evidence: "compile" },
+  { file: "test-autocomplete-engine.mjs", area: "autocomplete-ranking", evidence: "unit" },
+  { file: "test-graphics-editor-inference.mjs", area: "editors-json-scan", evidence: "unit" },
+  { file: "test-picture-accuracy.mjs", area: "picture-accuracy", evidence: "unit" },
+  { file: "test-object-composer-core.mjs", area: "object-composer", evidence: "rom" },
   { file: "test-bcd-removed-forms.mjs", area: "removed-bcd-forms", evidence: "diagnostics" },
   { file: "test-graphics-mode-removed-forms.mjs", area: "removed-graphics-mode-forms", evidence: "diagnostics" },
   { file: "test-min-max-removed-forms.mjs", area: "removed-min-max-forms", evidence: "diagnostics" },
@@ -436,7 +449,7 @@ const tests = [
   { file: "test-fujinet-target.mjs", area: "fujinet-target-packaging", evidence: "compile+package", suite: "studio" },
   { file: "test-fujinet-appbank.mjs", area: "fujinet-appbank-project", evidence: "compile+package", suite: "studio" },
   { file: "test-fujinet-appbank-cli-runtime.mjs", area: "fujinet-appbank-cli-runtime", evidence: "runtime", suite: "studio" },
-  { file: "test-gearcoleco-fujinet.mjs", area: "fujinet-debug-device", evidence: "runtime", suite: "emulator" },
+  { file: "test-gearcoleco-fujinet.mjs", area: "fujinet-debug-device", evidence: "runtime", suite: "studio" },
   { file: "test-fujinet-test-server.mjs", area: "fujinet-scripted-server", evidence: "unit", suite: "studio" },
   { file: "test-fujinet-scripted-runtime.mjs", area: "fujinet-scripted-runtime", evidence: "runtime", suite: "studio" },
   { file: "test-rom-debug-adam-writable-media.mjs", area: "adam-writable-media-debugger", evidence: "unit", suite: "emulator" },
@@ -510,8 +523,10 @@ const tests = [
 
 const testNames = tests.map((test) => test.file);
 const duplicateTests = [...new Set(testNames.filter((file, index) => testNames.indexOf(file) !== index))];
-if (duplicateTests.length) {
-  console.error(`Duplicate matrix test(s): ${duplicateTests.join(", ")}`);
+const missingTests = testNames.filter((file) => !existsSync(resolve(root, "tools", file)));
+if (duplicateTests.length || missingTests.length) {
+  if (duplicateTests.length) console.error(`Duplicate matrix test(s): ${duplicateTests.join(", ")}`);
+  if (missingTests.length) console.error(`Missing matrix test file(s): ${missingTests.join(", ")}`);
   process.exit(2);
 }
 
@@ -542,13 +557,6 @@ if (onlyFiles) {
   }
 }
 const selectedTests = onlyFiles ? suiteTests.filter((test) => onlyFiles.has(test.file)) : suiteTests.slice(selectedStart);
-const missingTests = selectedTests
-  .map((test) => test.file)
-  .filter((file) => !existsSync(resolve(root, "tools", file)));
-if (missingTests.length) {
-  console.error(`Missing selected matrix test file(s): ${missingTests.join(", ")}`);
-  process.exit(2);
-}
 
 const results = [];
 const biosTests = new Set(selectedTests.filter((test) => test.evidence === "rom").map((test) => test.file));

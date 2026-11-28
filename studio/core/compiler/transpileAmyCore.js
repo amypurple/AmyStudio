@@ -1,4 +1,5 @@
 import { analyzeStaticAbiEligibility } from "./staticAbiAnalysis.js?v=20261103-claude-open6";
+import { requiredUserRamStart } from "../project.js?v=20260804-compact-asm-comments";
 
 export function analyzeGlobalScratchClobbers(sourceText, stripComment = (line) => line) {
   const rawLines = String(sourceText || "").split(/\r?\n/);
@@ -109,7 +110,33 @@ export function analyzeGlobalScratchClobbers(sourceText, stripComment = (line) =
   return warnings;
 }
 
+// The RAM layout is predicted from the source before any code exists; the
+// runtime's own cells are placed afterwards from the generated code. When the
+// generated code needs more runtime cells than predicted, compile once more
+// with user variables starting above them, so the two can never overlap.
 export function transpileAmyCore(sourceText, deps) {
+  let result = transpileAmyCoreOnce(sourceText, deps);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (!result || result.ok === false || typeof result.asmBody !== "string") break;
+    const base = /^\s*AMY_RAM_BASE\s+EQU\s+\$([0-9A-Fa-f]{4})\b/m.exec(result.asmBody);
+    if (!base) break;
+    const declared = /^\s*memory\s+"([^"]+)"/im.exec(String(sourceText || ""));
+    let needed = null;
+    try {
+      needed = requiredUserRamStart(sourceText, declared?.[1] || deps?.buildContext?.memoryProfile || "colecovision_legacy_sdcc", result.asmBody, deps?.resolveStaticAbiInclude);
+    } catch {
+      needed = null;
+    }
+    if (!Number.isInteger(needed) || needed <= parseInt(base[1], 16)) break;
+    if (typeof process !== "undefined" && process.env?.AMY_DEBUG_RAM_LAYOUT) {
+      console.error(`RAM layout: user variables moved from $${base[1].toUpperCase()} to $${needed.toString(16).toUpperCase()} to clear the runtime cells`);
+    }
+    result = transpileAmyCoreOnce(sourceText, { ...deps, minUserRamStart: needed });
+  }
+  return result;
+}
+
+function transpileAmyCoreOnce(sourceText, deps) {
   const {
     resolveStaticAbiInclude,
     rewriteImmediateByteTempCoordinateUsesCore,
@@ -1120,6 +1147,7 @@ export function transpileAmyCore(sourceText, deps) {
     };
 
     const result = [];
+    const hoistedGlobals = [];
     const aliasStack = [];
     const controlStack = [];
     let activeRoutine = null;
@@ -1148,7 +1176,13 @@ export function transpileAmyCore(sourceText, deps) {
         }
         const indexName = open[2] || makeHiddenIndexName();
         const indent = rawLine.slice(0, rawLine.search(/\S|$/));
-        if (!open[2]) result.push(`${indent}u8 ${indexName} = 0`);
+        // In the main program (no sub) a declaration after the first
+        // statement is refused, so the hidden index is declared with the
+        // other globals at the top instead.
+        if (!open[2]) {
+          if (activeRoutine) result.push(`${indent}u8 ${indexName} = 0`);
+          else hoistedGlobals.push(`u8 ${indexName} = 0`);
+        }
         const nativeAlias = arrayEntry.recordLike && !arrayEntry.qualified;
         let primitiveMarkerIndex = null;
         if (nativeAlias) {
@@ -1201,6 +1235,18 @@ export function transpileAmyCore(sourceText, deps) {
       if (/^for\s+(?!each\b)/i.test(stripped)) controlStack.push({ kind: "counted" });
     }
     if (aliasStack.length) return { ok: false, log: `for each ${aliasStack[aliasStack.length - 1].elementName} is missing next` };
+    if (hoistedGlobals.length) {
+      // After the header lines (project, memory, cartridge...), which must
+      // stay first.
+      let insertAt = 0;
+      for (let index = 0; index < result.length; index += 1) {
+        const text = stripAmyInlineComment(result[index]).trim();
+        if (!text) continue;
+        if (/^(?:project|memory|cartridge|target|platform)\b/i.test(text)) { insertAt = index + 1; continue; }
+        break;
+      }
+      result.splice(insertAt, 0, ...hoistedGlobals);
+    }
     return { ok: true, lines: result };
   }
   function lowerTwoDimensionalArrays(rawLines) {
@@ -1550,11 +1596,191 @@ export function transpileAmyCore(sourceText, deps) {
     return { lines: lowered, definitions };
   }
 
+  // Game objects: one logical actor made of a NAME-table tile frame and/or
+  // hardware sprite layers. This is a source-to-source lowering onto existing
+  // statements (`put ... frame size`, `fill ... count`, `set sprite`,
+  // `hide sprite`), so it adds no runtime routine and no RAM.
+  function lowerGameObjects(sourceLines) {
+    const definitions = new Map();
+    const constants = collectEarlyNumericConstants(sourceLines);
+    const lowered = [];
+    let active = null;
+    const constantOf = (token) => {
+      const text = String(token || "").trim();
+      if (/^-\s*\d+$/.test(text)) return -Number(text.replace(/^-\s*/, ""));
+      const value = resolveEarlyNumericConstant(text, constants);
+      return Number.isInteger(value) ? value : null;
+    };
+    const splitList = (text) => String(text || "").split(",").map((value) => value.trim()).filter(Boolean);
+    const emitDefinition = (object) => {
+      const prefix = `__amy_object_${object.name}`;
+      if (object.width) {
+        object.frames.forEach((frame, index) => lowered.push(`data ${prefix}_t${index} bytes ${frame.tiles.join(",")}`));
+        if (object.frames.length > 1) {
+          lowered.push(`data ${prefix}_tiles words`, `  ${object.frames.map((_, index) => `@${prefix}_t${index}`).join(", ")}`, "end data");
+        }
+      }
+      object.columns = [];
+      for (let layer = 0; layer < object.sprites; layer += 1) {
+        const column = {};
+        for (const [field, offset] of [["p", 0], ["c", 1], ["x", 2], ["y", 3]]) {
+          const values = object.frames.map((frame) => frame.sprites[layer * 4 + offset]);
+          if (values.every((value) => value === values[0])) {
+            column[field] = { constant: values[0] };
+          } else {
+            const table = `${prefix}_s${layer}${field}`;
+            lowered.push(`data ${table} bytes ${values.join(",")}`);
+            column[field] = { table };
+          }
+        }
+        object.columns.push(column);
+      }
+    };
+    for (const rawLine of sourceLines) {
+      const line = stripAmyInlineComment(rawLine).trim();
+      if (!active) {
+        const start = line.match(/^data\s+([A-Za-z_][A-Za-z0-9_]*)\s+object\b\s*(.*)$/i);
+        if (!start) {
+          lowered.push(rawLine);
+          continue;
+        }
+        const name = start[1];
+        const options = start[2].match(/^(?:size\s+([^,\s]+)\s*,\s*(\S+))?\s*(?:sprites\s+(\S+))?$/i);
+        if (!options || (!options[1] && !options[3])) {
+          throw new Error(`Object ${name} expects 'data ${name} object size W,H sprites N' with a tile size, a sprite count, or both.`);
+        }
+        const width = options[1] ? constantOf(options[1]) : 0;
+        const height = options[1] ? constantOf(options[2]) : 0;
+        const sprites = options[3] ? constantOf(options[3]) : 0;
+        if (options[1] && (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || width > 32 || height < 1 || height > 24)) {
+          throw new Error(`Object ${name} requires a constant tile size from 1,1 to 32,24.`);
+        }
+        if (options[3] && (!Number.isInteger(sprites) || sprites < 1 || sprites > 8)) {
+          throw new Error(`Object ${name} requires a constant sprite count from 1 to 8.`);
+        }
+        if (definitions.has(name.toLowerCase())) throw new Error(`Duplicate object '${name}'.`);
+        active = { name, width, height, sprites, frames: [] };
+        continue;
+      }
+      if (/^end\s+data$/i.test(line)) {
+        if (!active.frames.length) throw new Error(`Object ${active.name} must contain at least one frame.`);
+        emitDefinition(active);
+        definitions.set(active.name.toLowerCase(), active);
+        active = null;
+        continue;
+      }
+      if (!line || line.startsWith("'") || line.startsWith(";")) continue;
+      const frame = line.match(/^frame\b\s*(?:tiles\s+(.+?))?\s*(?:\bsprites\s+(.+))?$/i);
+      if (!frame) throw new Error(`Object ${active.name} expects 'frame tiles ... sprites pattern,color,dx,dy, ...' or 'end data'.`);
+      const tiles = splitList(frame[1]);
+      const sprites = splitList(frame[2]);
+      const index = active.frames.length;
+      if (tiles.length !== active.width * active.height) {
+        throw new Error(`Object ${active.name} frame ${index} requires ${active.width * active.height} tile values (${active.width}x${active.height}); found ${tiles.length}.`);
+      }
+      if (sprites.length !== active.sprites * 4) {
+        throw new Error(`Object ${active.name} frame ${index} requires ${active.sprites} sprite layer(s) written as pattern,color,dx,dy; found ${sprites.length} value(s).`);
+      }
+      for (let layer = 0; layer < active.sprites; layer += 1) {
+        for (const offset of [2, 3]) {
+          const value = constantOf(sprites[layer * 4 + offset]);
+          if (!Number.isInteger(value) || value < -128 || value > 127) {
+            throw new Error(`Object ${active.name} frame ${index} layer ${layer} needs constant pixel offsets from -128 to 127.`);
+          }
+          sprites[layer * 4 + offset] = String(value);
+        }
+      }
+      active.frames.push({ tiles, sprites });
+    }
+    if (active) throw new Error(`Object ${active.name} is missing 'end data'.`);
+    const output = [];
+    const cell = (entry, frameText, frameConstant) => {
+      if (entry.constant !== undefined) return entry.constant;
+      return frameConstant === null ? `${entry.table}[${frameText}]` : `${entry.table}[${frameConstant}]`;
+    };
+    const firstSpriteOf = (object, text, rawLine) => {
+      if (!object.sprites) {
+        if (text) throw new Error(`Object ${object.name} has no sprite layers; remove 'using sprite': ${rawLine.trim()}`);
+        return 0;
+      }
+      const first = text ? constantOf(text) : null;
+      if (!Number.isInteger(first) || first < 0 || first + object.sprites > 32) {
+        throw new Error(`Object ${object.name} needs 'using sprite N' with a constant sprite range within 0..31: ${rawLine.trim()}`);
+      }
+      return first;
+    };
+    for (const rawLine of lowered) {
+      const line = stripAmyInlineComment(rawLine).trim();
+      const indent = rawLine.match(/^\s*/)[0];
+      const draw = line.match(/^draw\s+object\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+frame\s+(.+?))?\s+(at|to)\s+(.+?)\s*,\s*(.+?)(?:\s+using\s+sprite\s+(.+))?$/i);
+      if (draw) {
+        const object = definitions.get(draw[1].toLowerCase());
+        if (!object) throw new Error(`Unknown object '${draw[1]}'. Declare 'data ${draw[1]} object ...' before drawing it: ${line}`);
+        const frameText = (draw[2] || "0").trim();
+        const frameConstant = constantOf(frameText);
+        if (frameConstant === null && !/^[A-Za-z_][A-Za-z0-9_.]*$/.test(frameText)) {
+          throw new Error(`draw object needs a constant or a plain variable as its frame (it is read once per layer): ${line}`);
+        }
+        if (frameConstant !== null && (frameConstant < 0 || frameConstant >= object.frames.length)) {
+          throw new Error(`Object ${object.name} frame ${frameConstant} is outside 0..${object.frames.length - 1}: ${line}`);
+        }
+        const pixelMode = draw[3].toLowerCase() === "to";
+        if (pixelMode && object.width) {
+          throw new Error(`Object ${object.name} contains tiles, so it is placed on the tile grid: use 'draw object ${object.name} frame F at TileX,TileY': ${line}`);
+        }
+        const first = firstSpriteOf(object, draw[6], rawLine);
+        const a = draw[4].trim();
+        const b = draw[5].trim();
+        if (object.width) {
+          const prefix = `__amy_object_${object.name}`;
+          const source = object.frames.length === 1 ? `${prefix}_t0`
+            : frameConstant !== null ? `${prefix}_t${frameConstant}` : `${prefix}_tiles[${frameText}]`;
+          output.push(`${indent}put ${source} frame size ${object.width},${object.height} at ${a},${b}`);
+        }
+        object.columns.forEach((column, layer) => {
+          const pattern = cell(column.p, frameText, frameConstant);
+          const color = cell(column.c, frameText, frameConstant);
+          const dx = cell(column.x, frameText, frameConstant);
+          const dy = cell(column.y, frameText, frameConstant);
+          if (pixelMode) {
+            const plus = (base, delta) => delta === "0" ? base : /^-?\d+$/.test(String(delta)) ? (Number(delta) < 0 ? `${base} - ${-Number(delta)}` : `${base} + ${delta}`) : `${base} + ${delta}`;
+            output.push(`${indent}set sprite ${first + layer} to ${plus(a, String(dy))},${plus(b, String(dx))},${pattern},${color}`);
+          } else {
+            output.push(`${indent}set sprite ${first + layer} tile ${a},${b} pattern ${pattern} color ${color} offset ${dx},${dy}`);
+          }
+        });
+        continue;
+      }
+      const erase = line.match(/^erase\s+object\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+at\s+(.+?)\s*,\s*(.+?)\s+with\s+(.+?))?(?:\s+using\s+sprite\s+(.+))?$/i);
+      if (erase) {
+        const object = definitions.get(erase[1].toLowerCase());
+        if (!object) throw new Error(`Unknown object '${erase[1]}': ${line}`);
+        if (object.width && !erase[2]) {
+          throw new Error(`Object ${object.name} contains tiles: use 'erase object ${object.name} at TileX,TileY with BlankTile': ${line}`);
+        }
+        if (!object.width && erase[2]) {
+          throw new Error(`Object ${object.name} has no tiles: use 'erase object ${object.name} using sprite N': ${line}`);
+        }
+        const first = firstSpriteOf(object, erase[5], rawLine);
+        for (let row = 0; row < object.height; row += 1) {
+          output.push(`${indent}fill ${erase[4].trim()} count ${object.width} at ${erase[2].trim()},${row ? `${erase[3].trim()} + ${row}` : erase[3].trim()}`);
+        }
+        for (let layer = 0; layer < object.sprites; layer += 1) output.push(`${indent}hide sprite ${first + layer}`);
+        continue;
+      }
+      if (/^(?:draw|erase)\s+object\b/i.test(line)) {
+        throw new Error(`Expected 'draw object Name frame F at TileX,TileY using sprite N', 'draw object Name frame F to Y,X using sprite N', or 'erase object Name at TileX,TileY with Tile using sprite N': ${line}`);
+      }
+      output.push(rawLine);
+    }
+    return { lines: output, definitions };
+  }
+
   const conditionalPrepass = preprocessCompileTimeConditionals(sourceText.split(/\r?\n/));
   if (!conditionalPrepass.ok) return { ok: false, asmBody: "", log: conditionalPrepass.log };
   let metaspriteLowering;
   try {
-    metaspriteLowering = lowerMetaspriteData(conditionalPrepass.lines);
+    metaspriteLowering = lowerMetaspriteData(lowerGameObjects(conditionalPrepass.lines).lines);
   } catch (error) {
     return { ok: false, asmBody: "", log: error instanceof Error ? error.message : String(error) };
   }
@@ -1712,6 +1938,9 @@ export function transpileAmyCore(sourceText, deps) {
   let asmBuffer = [];
   let selectedMemoryProfile = buildContext?.memoryProfile || "colecovision_legacy_sdcc";
   let ramLayout = getRamLayout(selectedMemoryProfile, inferredMemoryCaps);
+  if (ramLayout && deps.minUserRamStart > ramLayout.userRamStart && ramLayout.userRamStart >= 0x7000) {
+    ramLayout = { ...ramLayout, userRamStart: deps.minUserRamStart };
+  }
   let nextRamAddress = ramLayout?.userRamStart ?? 0x7100;
   let nextTextLabel = 0;
   let nextGeneratedLabel = 0;
@@ -2173,10 +2402,6 @@ export function transpileAmyCore(sourceText, deps) {
     return false;
   }
 
-  function isReservedAmyIdentifier(name) {
-    return RESERVED_AMY_IDENTIFIERS.has(lowerName(name));
-  }
-
   function findInsensitiveName(collection, name) {
     const probe = lowerName(name);
     const names = collection instanceof Map ? collection.keys() : collection.values();
@@ -2184,6 +2409,10 @@ export function transpileAmyCore(sourceText, deps) {
       if (lowerName(candidate) === probe) return candidate;
     }
     return null;
+  }
+
+  function isReservedAmyIdentifier(name) {
+    return RESERVED_AMY_IDENTIFIERS.has(lowerName(name));
   }
 
   function describeGlobalNameCollision(name) {
@@ -2357,6 +2586,8 @@ export function transpileAmyCore(sourceText, deps) {
       const after = source.slice(offset + name.length);
       if (/[$@.]\s*$/.test(before) || /^\s*\(/.test(after)) continue;
       if (isReservedAmyIdentifier(name)) continue;
+      // Operator words are part of the formula, not names that can be unknown.
+      if (/^(?:mod|and|or|xor|not|shl|shr)$/i.test(name)) continue;
       if (getRuntimeInfo(name) || resolveNamedAsmSymbol(name) || describeGlobalNameCollision(name)) continue;
       return name;
     }
@@ -2951,7 +3182,7 @@ export function transpileAmyCore(sourceText, deps) {
   }
 
   function parsePictureDefinitions() {
-    const codecRe = "(zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle|raw)";
+    const codecRe = "(amyz|amyzt|zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle|raw)";
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
       const rawLine = lines[lineIndex];
       const trimmed = stripAmyInlineComment(rawLine).trim();
@@ -3587,8 +3818,10 @@ export function transpileAmyCore(sourceText, deps) {
     };
   }
 
+  // `mod` is Amy's spelling of the remainder operator; JavaScript's `%` has the
+  // same truncating, sign-of-the-dividend result.
   function tryEvaluateConstantExpression(expr) {
-    const normalized = normalizeExpression(String(expr).trim());
+    const normalized = normalizeExpression(String(expr).trim()).replace(/\bmod\b/gi, "%");
     if (!normalized || !isSafeExpression(normalized) || normalized.includes("[")) return null;
     const identifiers = normalized.match(/[A-Za-z_][A-Za-z0-9_]*/g) || [];
     if (identifiers.length) return null;
@@ -3603,7 +3836,7 @@ export function transpileAmyCore(sourceText, deps) {
   }
 
   function tryEvaluateCompileTimeNumericExpression(expr, seen = new Set()) {
-    const normalized = normalizeExpression(String(expr).trim());
+    const normalized = normalizeExpression(String(expr).trim()).replace(/\bmod\b/gi, "%");
     if (!normalized || !isSafeExpression(normalized) || normalized.includes("[")) return null;
     const directNumber = parseNumericLiteral(normalized);
     if (directNumber !== null) return directNumber;
@@ -5076,7 +5309,7 @@ export function transpileAmyCore(sourceText, deps) {
         megaCartRomSizeKb = Number(bankRom[1]);
         continue;
       }
-      const bankDecompress = line.match(/^decompress\s+(zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle)\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+bank\s+(\d+)\s+to\s+(vram\.(?:pattern|color|name|spr_pat|spr_attr)(?:\s*\+\s*.+)?|vram\s+(?:\$[0-9A-Fa-f]+|[0-9]+))$/i);
+      const bankDecompress = line.match(/^decompress\s+(amyz|amyzt|zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle)\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s+bank\s+(\d+)\s+to\s+(vram\.(?:pattern|color|name|spr_pat|spr_attr)(?:\s*\+\s*.+)?|vram\s+(?:\$[0-9A-Fa-f]+|[0-9]+))$/i);
       if (bankDecompress) {
         if (megaCartRomSizeKb == null) {
           return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: banked DECOMPRESS requires BANK ROM first.` };
@@ -5231,6 +5464,7 @@ export function transpileAmyCore(sourceText, deps) {
           set selectedMemoryProfile(value) { selectedMemoryProfile = value; },
           get ramLayout() { return ramLayout; },
           set ramLayout(value) { ramLayout = value; },
+          get minUserRamStart() { return deps.minUserRamStart || 0; },
           get nextRamAddress() { return nextRamAddress; },
           set nextRamAddress(value) { nextRamAddress = value; },
           get inferredMemoryCaps() { return inferredMemoryCaps; },
@@ -5668,7 +5902,12 @@ export function transpileAmyCore(sourceText, deps) {
             }
           }
         }
+        const asmCallerFrame = currentProc ? procFrames.get(currentProc) : null;
+        const preserveIx = !!asmCallerFrame
+          && (asmCallerFrame.usesIxFrame || asmCallerFrame.usesIxAlias || asmCallerFrame.size > 0);
+        if (preserveIx) lines.push("    push ix");
         lines.push(`    call ${label}`);
+        if (preserveIx) lines.push("    pop ix");
         body.push(...lines);
         continue;
       }

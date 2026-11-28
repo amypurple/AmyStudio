@@ -1,7 +1,7 @@
 ; -----------------------------------------------------------------------------
 ; ALEXIS fixed-point 16.16 formatting helpers
 ; Depends on: coleco_math_format.asm    (AMY_U16_TO_ASCII5)
-;             coleco_math_format_u8.asm (AMY_U8_TO_ASCII2)
+;             coleco_math_format_u8_2.asm (AMY_U8_TO_ASCII2)
 ;             coleco_math_fx16_core.asm (AMY_FX16_16_NEG)
 ;             coleco_math_fx16_mul_helpers.asm (AMY_U16_MUL32_TO_TMP)
 ; -----------------------------------------------------------------------------
@@ -20,18 +20,18 @@ AMY_FX16_16_FMT_WORK EQU AMY_BUFFER32+25
 AMY_FX16_16_FRAC_TO_HUNDREDTHS:
     ld l,h
     ld h,0
-    add hl,hl
-    add hl,hl
     ld d,h
     ld e,l
     add hl,hl
     add hl,hl
     add hl,hl
-    push hl
+    ld b,h
+    ld c,l
     add hl,hl
-    pop bc
     add hl,bc
     add hl,de
+    add hl,hl
+    add hl,hl
     ld a,h
     ret
 
@@ -43,52 +43,46 @@ AMY_FX16_16_FRAC_TO_HUNDREDTHS:
 ;   Repeatedly multiply the remaining fraction by 10. The high word gives the
 ;   next decimal digit, and the low word becomes the new remainder.
 AMY_FX16_16_FRAC_TO_ASCII4:
+    push ix
     push de
-    ld de,$000A
-    call AMY_U16_MUL32_TO_TMP
-    pop de
-    ld a,(AMY_FX16_MUL64+2)
+    pop ix
+    call AMY_FX16_16_FRAC_DECIMAL_STEP
     add a,$30
-    ld (de),a
-    inc de
-    ld a,(AMY_FX16_MUL64+0)
-    ld l,a
-    ld a,(AMY_FX16_MUL64+1)
-    ld h,a
+    ld (ix+0),a
+    call AMY_FX16_16_FRAC_DECIMAL_STEP
+    add a,$30
+    ld (ix+1),a
+    call AMY_FX16_16_FRAC_DECIMAL_STEP
+    add a,$30
+    ld (ix+2),a
+    call AMY_FX16_16_FRAC_DECIMAL_STEP
+    add a,$30
+    ld (ix+3),a
+    pop ix
+    ret
 
-    push de
-    ld de,$000A
-    call AMY_U16_MUL32_TO_TMP
-    pop de
-    ld a,(AMY_FX16_MUL64+2)
-    add a,$30
-    ld (de),a
-    inc de
-    ld a,(AMY_FX16_MUL64+0)
-    ld l,a
-    ld a,(AMY_FX16_MUL64+1)
-    ld h,a
-
-    push de
-    ld de,$000A
-    call AMY_U16_MUL32_TO_TMP
-    pop de
-    ld a,(AMY_FX16_MUL64+2)
-    add a,$30
-    ld (de),a
-    inc de
-    ld a,(AMY_FX16_MUL64+0)
-    ld l,a
-    ld a,(AMY_FX16_MUL64+1)
-    ld h,a
-
-    push de
-    ld de,$000A
-    call AMY_U16_MUL32_TO_TMP
-    pop de
-    ld a,(AMY_FX16_MUL64+2)
-    add a,$30
-    ld (de),a
+; Multiply a 16-bit fractional remainder by ten.
+; Input:  HL = remainder
+; Output: A = next decimal digit, HL = next remainder
+; Clobbers: BC, DE
+AMY_FX16_16_FRAC_DECIMAL_STEP:
+    ld d,h
+    ld e,l
+    ld bc,0
+    add hl,hl
+    rl c
+    rl b
+    add hl,hl
+    rl c
+    rl b
+    add hl,de
+    jr nc,AMY_FX16_16_FRAC_DECIMAL_STEP_NO_CARRY
+    inc bc
+AMY_FX16_16_FRAC_DECIMAL_STEP_NO_CARRY:
+    add hl,hl
+    rl c
+    rl b
+    ld a,c
     ret
 
 ; Format a signed 16.16 value as "sddddd.ff".
@@ -103,26 +97,20 @@ AMY_FX16_16_TO_ASCII9:
     ld a,(hl)
     pop hl
     bit 7,a
-    jr nz,AMY_FX16_16_TO_ASCII9_NEGATIVE
     ld a,' '
-    ld (de),a
-    inc de
-    ld bc,4
-    push de
-    ld de,AMY_FX16_16_FMT_WORK
-    ldir
-    pop de
-    jr AMY_FX16_16_TO_ASCII9_RENDER
-AMY_FX16_16_TO_ASCII9_NEGATIVE:
+    jr z,AMY_FX16_16_TO_ASCII9_SIGN
     ld a,'-'
+AMY_FX16_16_TO_ASCII9_SIGN:
     ld (de),a
     inc de
     ld bc,4
     push de
     ld de,AMY_FX16_16_FMT_WORK
     ldir
+    jr z,AMY_FX16_16_TO_ASCII9_COPY_DONE
     ld hl,AMY_FX16_16_FMT_WORK
     call AMY_FX16_16_NEG
+AMY_FX16_16_TO_ASCII9_COPY_DONE:
     pop de
 AMY_FX16_16_TO_ASCII9_RENDER:
     ld hl,(AMY_FX16_16_FMT_WORK+2)
@@ -149,26 +137,20 @@ AMY_FX16_16_TO_ASCII11:
     ld a,(hl)
     pop hl
     bit 7,a
-    jr nz,AMY_FX16_16_TO_ASCII11_NEGATIVE
     ld a,' '
-    ld (de),a
-    inc de
-    ld bc,4
-    push de
-    ld de,AMY_FX16_16_FMT_WORK
-    ldir
-    pop de
-    jr AMY_FX16_16_TO_ASCII11_RENDER
-AMY_FX16_16_TO_ASCII11_NEGATIVE:
+    jr z,AMY_FX16_16_TO_ASCII11_SIGN
     ld a,'-'
+AMY_FX16_16_TO_ASCII11_SIGN:
     ld (de),a
     inc de
     ld bc,4
     push de
     ld de,AMY_FX16_16_FMT_WORK
     ldir
+    jr z,AMY_FX16_16_TO_ASCII11_COPY_DONE
     ld hl,AMY_FX16_16_FMT_WORK
     call AMY_FX16_16_NEG
+AMY_FX16_16_TO_ASCII11_COPY_DONE:
     pop de
 AMY_FX16_16_TO_ASCII11_RENDER:
     ld hl,(AMY_FX16_16_FMT_WORK+2)

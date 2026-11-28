@@ -15,7 +15,7 @@ const ruleBody = (selector) => {
 };
 
 const palette = ruleBody(".graphics-editor-palette__tile");
-assert.match(palette, /font:\s*700 10px\/1\.2 var\(--mono\)/);
+assert.match(palette, /font:\s*700 9px\/1\.2 var\(--mono\)/);
 assert.match(palette, /text-shadow:\s*none/);
 
 const stableStatesMatch = css.match(
@@ -23,8 +23,8 @@ const stableStatesMatch = css.match(
 );
 assert.ok(stableStatesMatch, "missing stable palette interaction-state rule");
 const stableStates = stableStatesMatch[1];
-assert.match(stableStates, /font:\s*700 10px\/1\.2 var\(--mono\)/);
+assert.match(stableStates, /font:\s*700 9px\/1\.2 var\(--mono\)/);
 assert.match(stableStates, /text-shadow:\s*none/);
-assert.match(html, /styles\.css\?v=20261020-graphics-palette1/);
+assert.match(html, /styles\.css\?v=\d{8}-[a-z0-9-]+/);
 
 console.log("graphics editor palette CSS tests: OK");

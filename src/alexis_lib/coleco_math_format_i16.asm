@@ -8,16 +8,14 @@
 ;         DE = destination buffer (6 bytes)
 ; Output: writes sign char ($20 or $2D) then 5 zero-padded ASCII digits
 AMY_I16_TO_ASCII6:
-    bit 7,h
-    jr nz,AMY_I16_TO_ASCII6_NEG
     ld a,$20
-    ld (de),a
-    inc de
-    jp AMY_U16_TO_ASCII5
-AMY_I16_TO_ASCII6_NEG:
+    bit 7,h
+    jr z,AMY_I16_TO_ASCII6_SIGN
     ld a,$2D
+AMY_I16_TO_ASCII6_SIGN:
     ld (de),a
     inc de
+    jp z,AMY_U16_TO_ASCII5
     ld a,l
     cpl
     ld l,a

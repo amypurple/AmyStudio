@@ -8,9 +8,8 @@
 ;     DE -> Destination VRAM address
 ; =============================================================================
 ; Notes:
-; - The raw-byte loop used to carry two NOPs after each VRAM data write.
-; - They are commented out, not deleted: DJNZ already spaces the next OUT, but
-;   keeping the old timing visible makes hardware re-checks easier.
+; - Run loop timing: OUT (C),A (12 T) + DJNZ (13 T) is only 25 T between VRAM
+;   writes, under the 29 T minimum. One NOP restores 29 T.
 ; - Future optimization candidate: test whether the RLE path can also use a
 ;   tighter loop shape without stressing the VDP data port.
 mdkrle_decompress:
@@ -30,8 +29,7 @@ mdkrle_main_loop:
     inc     hl
 mdkrle_handle_raw_loop:
     out     (c),a
-    ; nop                         ; judged redundant: DJNZ already leaves a wide gap before next OUT
-    ; nop                         ; judged redundant: DJNZ already leaves a wide gap before next OUT
+    nop                           ; 12 + 4 + 13 = 29 T between VRAM writes
     djnz    mdkrle_handle_raw_loop
     jr      mdkrle_main_loop
 mdkrle_handle_rle:

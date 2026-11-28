@@ -1,11 +1,14 @@
 import { manifest } from "./manifest.js";
+import { createToolBridgeHost } from "./core/toolBridge.js?v=20261127-tool-bridge";
+import { createContextHelpUi } from "./core/editor/contextHelp.js?v=20261127-context-help";
+import { createAssetHubUi } from "./core/assetHub.js?v=20261127-asset-hub";
 import { getRamLayout } from "./ramLayouts.js";
 import { compressBytes, decompressBytes, detectCodecFromName, getCompressionCatalog } from "./core/compression.js";
 import {
   createAutocompleteController,
   loadAutocompletePreference,
   saveAutocompletePreference
-} from "./core/editor/autocomplete.js?v=20260901-autocomplete-toggle";
+} from "./core/editor/autocomplete.js?v=20261127-engine";
 import {
   amySyntaxColorWord,
   createAmySyntaxOverlay,
@@ -92,12 +95,14 @@ import {
   previewDinaBiosTitleFromMetadata
 } from "./core/colecoBiosPreview.js?v=20260721-diamond-sprite-frames";
 import { analyzeLibraryResolution, generateAsm } from "./core/project.js?v=20260804-compact-asm-comments";
-import { createProjectFileUiHelpers } from "./core/projectFileUi.js?v=20260918-files-audit";
+import { createProjectFileUiHelpers } from "./core/projectFileUi.js?v=20261127-source-scan";
 import { createMode2RepackerUi } from "./core/mode2RepackerUi.js?v=20261012-mode2-repacker1";
 import { createProjectFileAddonBundle } from "./core/addons/projectFileAddonBundle.js?v=20260729-reversi-menu-preview";
 import { createProjectEditorUiHelpers } from "./core/projectEditorUi.js?v=20260708-bunny-v2-aliases";
 import { createProjectBridgeHelpers } from "./core/projectBridgeHelpers.js";
 import { createProjectTabs } from "./core/projectTabs.js";
+import { openTabScopedStorage } from "./core/tabScopedStorage.js";
+import { createDraftRecoveryUi } from "./core/draftRecoveryUi.js";
 import { createProjectFromTemplate } from "./core/newProjectTemplates.js?v=20260929-new-project-wizard1";
 import { getBuildContextDefines, resolveAmyBuildContext } from "./core/projectTargets.js";
 import {
@@ -314,6 +319,21 @@ els.btnToggleSyntaxColors?.addEventListener("click", () => {
 syncSyntaxColorsButton();
 
 const STORAGE_KEY = "amy_studio_project_v1";
+const PROJECT_TABS_STORAGE_KEY = "amy_studio_project_tabs_v1";
+// Two Studio tabs must not restore each other's project on reload. One tab
+// keeps the original keys (so a normal single-tab return works as before);
+// any other tab open at the same time keeps its own draft. No draft is
+// deleted automatically; see Main menu > File > Recover Drafts.
+const DRAFT_NOT_SAVED = "Project NOT saved in this browser (storage is full). Use Export Project to keep your work, or delete a draft in Recover Drafts.";
+const projectDraftStorage = (await openTabScopedStorage({
+  local: localStorage,
+  session: sessionStorage,
+  scopedKeys: [STORAGE_KEY, PROJECT_TABS_STORAGE_KEY],
+  onSaveError: () => {
+    document.getElementById("draftSaveWarning")?.removeAttribute("hidden");
+    try { setStatus(DRAFT_NOT_SAVED); } catch (_) { /* before the status bar exists; announced at the end of start-up */ }
+  },
+})).start(window);
 const LEGACY_WARRIOR_TEMPLATE_MARKER = "project \"RLE Picture Demo\"";
 const STUDIO_SOURCE_LANG = "amy";
 const STUDIO_MEMORY_PROFILE = manifest.defaults?.memoryProfile || "colecovision_legacy_sdcc";
@@ -388,10 +408,13 @@ const {
 });
 
 
+let assetHub = null;
+
 function setupProjectPanelTabs() {
   const tabs = [
     { button: els.projectPanelTabProject, panel: els.projectPanelProject },
     { button: els.projectPanelTabFiles, panel: els.projectPanelFiles },
+    { button: document.getElementById("projectPanelTabAssets"), panel: document.getElementById("projectPanelAssets") },
     { button: els.projectPanelTabDocs, panel: els.projectPanelDocs },
     { button: els.projectPanelTabAssistant, panel: els.projectPanelAssistant }
   ];
@@ -406,6 +429,7 @@ function setupProjectPanelTabs() {
     }
     if (targetButton === els.projectPanelTabDocs) void ensureDocsUi();
     if (targetButton === els.projectPanelTabAssistant) void ensureAssistantUi();
+    if (targetButton?.id === "projectPanelTabAssets") void assetHub?.refresh();
   }
 
   for (const tab of tabs) {
@@ -780,7 +804,7 @@ const {
   exportProjectCore,
   importProjectObjectCore,
   storageKey: STORAGE_KEY,
-  localStorageObj: localStorage,
+  localStorageObj: projectDraftStorage,
   legacyWarriorTemplateMarker: LEGACY_WARRIOR_TEMPLATE_MARKER,
   exampleSources: { amy: defaultSourceTextCore() },
   normalizeProjectFiles,
@@ -843,7 +867,7 @@ let romTestRecorderPromise = null;
 async function ensureRomTestRecorderUi() {
   if (romTestRecorderUi) return romTestRecorderUi;
   if (!romTestRecorderPromise) {
-    romTestRecorderPromise = import("./core/romTestRecorderUi.js?v=20261125-tv-slider")
+    romTestRecorderPromise = import("./core/romTestRecorderUi.js?v=20261125-tv-d")
       .then(({ createRomTestRecorderUi }) => createRomTestRecorderUi({
         getCompiledRom: () => compiledRom,
         getCompiledAdamDisk: () => compiledAdamDisk,
@@ -1006,6 +1030,7 @@ async function copyText(text) {
 }
 
 let project = loadProject();
+let toolBridgeHost;
 let activeSourceFilePath = "";
 
 function findActiveSourceFile(path = activeSourceFilePath) {
@@ -1209,7 +1234,13 @@ els.btnInspectSourceGraphics?.addEventListener("click", openGraphicsEditorsFromP
 window.__amyStudioGraphicsEditors = {
   open: openGraphicsEditorsFromProject,
   create: createEditorsJsonProjectFile,
-  scan: scanEditorsJsonProjectFile
+  scan: scanEditorsJsonProjectFile,
+  // Read-only view of the saved config, for tools and browser tests.
+  config: () => {
+    const entry = (project.projectFiles || []).find((file) => /(^|\/)editors\.json$/i.test(String(file.path || "")));
+    if (!entry) return null;
+    try { return JSON.parse(new TextDecoder().decode(projectFileBytes(entry))); } catch { return null; }
+  }
 };
 
 createMode2RepackerUi({
@@ -1394,6 +1425,7 @@ function setProjectWorkspaceEnabled(enabled) {
 function activateProjectTab(nextProject, viewState = {}, runtimeState = {}) {
   setProjectWorkspaceEnabled(true);
   project = nextProject;
+  toolBridgeHost?.target();
   clearCompiledArtifacts();
   compiledRom = runtimeState.compiledRom || null;
   compiledMemoryMap = runtimeState.compiledMemoryMap || "";
@@ -1419,6 +1451,7 @@ function activateProjectTab(nextProject, viewState = {}, runtimeState = {}) {
 
 function activateEmptyWorkspace() {
   project = { ...newProject(), projectName: "No project", sourceText: "", projectFiles: [] };
+  toolBridgeHost?.target();
   clearCompiledArtifacts();
   syncUiFromProject();
   setProjectWorkspaceEnabled(false);
@@ -1426,6 +1459,8 @@ function activateEmptyWorkspace() {
 }
 
 projectTabsController = createProjectTabs({
+  storage: projectDraftStorage,
+  storageKey: PROJECT_TABS_STORAGE_KEY,
   container: els.projectTabs,
   initialProject: project,
   migrateProject,
@@ -1625,6 +1660,7 @@ bindEvents();
   const projectTabs = [
     els.projectPanelTabProject,
     els.projectPanelTabFiles,
+    document.getElementById("projectPanelTabAssets"),
     els.projectPanelTabDocs,
     els.projectPanelTabAssistant
   ].filter(Boolean);
@@ -1648,6 +1684,77 @@ bindEvents();
   portrait.addEventListener?.("change", (event) => { if (!event.matches) focusSource(); });
 })();
 
+// Help strip under the editor: syntax and meaning of the statement at the
+// cursor. F1 or its Docs button searches the language reference for it.
+createContextHelpUi({
+  editor: els.sourceEditor,
+  strip: document.getElementById("sourceHelp"),
+  catalog: AMY_AUTOCOMPLETE,
+  openDocs(query) {
+    els.projectPanelTabDocs?.click();
+    const select = document.getElementById("docsSelect");
+    const search = document.getElementById("docsSearch");
+    const apply = () => {
+      if (select && select.value !== "language" && [...select.options].some((option) => option.value === "language")) {
+        select.value = "language";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      if (search) {
+        search.value = query;
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    };
+    // The Docs panel fills its document list the first time it opens.
+    if (select?.options.length) apply();
+    else setTimeout(apply, 400);
+  }
+});
+
+// Assets panel: objects, songs and effects the tools have put in the project.
+const applyMainSourceText = (nextText) => {
+  if (!activeSourceFilePath) {
+    commitProjectSourceText(nextText);
+    return;
+  }
+  project.sourceText = nextText;
+  clearCompiledArtifacts();
+  saveProjectToStorage(project);
+};
+assetHub = createAssetHubUi({
+  container: document.getElementById("assetHub"),
+  editor: els.sourceEditor,
+  getProject: () => project,
+  applySourceText: applyMainSourceText,
+  removeProjectFile,
+  setStatus: (...args) => setStatus(...args)
+});
+
+// Tools that run in their own tab (Object Composer) write into this project
+// through the tool bridge. The main Amy source is updated even when another
+// project file is the one open in the editor.
+toolBridgeHost = createToolBridgeHost({
+  getProject: () => project,
+  applySourceText(nextText) {
+    applyMainSourceText(nextText);
+    void assetHub?.refresh();
+  },
+  upsertProjectFile,
+  setStatus: (...args) => setStatus(...args)
+});
+
+function bindToolLink(event) {
+  const link = event.target.closest?.("a[href]");
+  if (!link || !toolBridgeHost.available) return;
+  const url = new URL(link.href);
+  if (url.origin !== location.origin || !/\/(?:os7-tracker|object-composer)\/(?:index\.html)?$/.test(url.pathname)) return;
+  const { hostId, projectId } = toolBridgeHost.target();
+  url.searchParams.set("studioHost", hostId);
+  url.searchParams.set("studioProject", projectId);
+  link.href = url.href;
+}
+document.addEventListener("click", bindToolLink, { capture: true });
+document.addEventListener("auxclick", bindToolLink, { capture: true });
+
 syncUiFromProject();
 setView("studio");
 setStatus(`Ready. ${codecStatusLine()}\nTip: Generate ASM, then compile the ROM in Amy.`);
@@ -1660,4 +1767,18 @@ if (savedColecoBios) {
 } else {
   tryAutoLoadBios();
 }
+const draftRecoveryUi = createDraftRecoveryUi({
+  storage: projectDraftStorage,
+  primaryKey: STORAGE_KEY,
+  dialog: document.getElementById("draftRecoveryDialog"),
+  list: document.getElementById("draftRecoveryList"),
+  empty: document.getElementById("draftRecoveryEmpty"),
+  closeButton: document.getElementById("btnCloseDraftRecovery"),
+  openButton: document.getElementById("btnRecoverDrafts"),
+  warning: document.getElementById("draftSaveWarning"),
+  setStatus,
+});
+if (projectDraftStorage.lastSaveError) setStatus(DRAFT_NOT_SAVED);
+draftRecoveryUi.announce();
+window.__amyStudioDrafts = projectDraftStorage;
 hideStudioLoading();

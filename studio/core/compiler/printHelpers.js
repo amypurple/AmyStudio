@@ -1003,18 +1003,27 @@ export function createPrintHelpers(ctx) {
           continue;
         }
         const plain = segment.digitsToken === null;
-        const formatLines = emitFormatFp5FriendlyIntoBuffer(segment.valueToken, tempBuffer, segment.digitsToken)
+        const friendlyLines = emitFormatFp5FriendlyIntoBuffer(segment.valueToken, tempBuffer, segment.digitsToken);
+        const formatLines = friendlyLines
           || emitFormatAutoIntoBuffer(segment.valueToken, tempBuffer, segment.digitsToken, segment.widthMode);
         const destination = loadAppendDestination();
         if (!formatLines || !destination) return null;
         lines.push(...formatLines);
-        if (plain) {
+        // The friendly fp5 text is already left-aligned without padding
+        // zeros. The leading-zero pass is for right-aligned fixed-width
+        // numbers; applied here it erased the "0" of 0, 0.5 and -0.25.
+        if (plain && !friendlyLines) {
           const compactPreparation = emitNumericPostprocessBuffer(tempBuffer, segment.width, true);
           if (!compactPreparation) return null;
           lines.push(...compactPreparation);
         }
         lines.push(`    ld hl,${tempBuffer}`, `    ld b,${segment.width}`);
         if (plain) lines.push("    call AMY_NUMERIC_COMPACT");
+        // AMY_NUMERIC_COMPACT returns B = 0 for text that is all spaces. LDIR
+        // with BC = 0 copies 65536 bytes and erases RAM, so an empty segment
+        // skips the copy.
+        const emptySegment = plain ? makeGeneratedLabel("TextExprEmpty") : null;
+        if (emptySegment) lines.push("    ld a,b", "    or a", `    jr z,${emptySegment}`);
         lines.push(
           "    push hl",
           "    push bc",
@@ -1028,6 +1037,7 @@ export function createPrintHelpers(ctx) {
           "    ld b,0",
           "    ldir"
         );
+        if (emptySegment) lines.push(`${emptySegment}:`);
       }
       const loadTail = emitLoadArrayAddressIntoHL(bufferToken, "0");
       if (!loadTail) return null;

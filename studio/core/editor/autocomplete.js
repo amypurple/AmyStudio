@@ -1,4 +1,5 @@
 import { getEditorAdapter } from "./editorAdapter.js";
+import { extractProjectSymbols, placeholderRanges, rankCompletions } from "./autocompleteEngine.js?v=20261127-engine";
 
 export const AMY_AUTOCOMPLETE_STORAGE_KEY = "amy_studio_autocomplete_v1";
 
@@ -60,40 +61,47 @@ export function createAutocompleteController(ctx) {
   function extractProjectAutocompleteItems(sourceText) {
     const normalizedSource = String(sourceText || "");
     if (normalizedSource === cachedSymbolSource) return cachedSymbolItems;
-    const items = [];
-    const seen = new Set();
-    const pushItem = (snippet, detail) => {
-      if (!snippet || seen.has(snippet)) return;
-      seen.add(snippet);
-      items.push({ snippet, detail });
-    };
-    const lines = normalizedSource.split(/\r?\n/);
-    for (const rawLine of lines) {
-      let line = stripAmyInlineComment(rawLine).trim();
-      if (!line) continue;
-      let match = line.match(/^(?:local\s+)?(?:ram|dim)?\s*(?:bcd\s+[23]\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)/i);
-      if (match && isSupportedSourceTypeName(match[1])) {
-        pushItem(match[2], "RAM variable");
-        continue;
-      }
-      match = line.match(/^(?:data|sub|function)\s+([A-Za-z_][A-Za-z0-9_]*)/i);
-      if (match) {
-        const lower = line.toLowerCase();
-        pushItem(
-          match[1],
-          lower.startsWith("data ") ? "ROM data block" : lower.startsWith("function ") ? "Function" : "Subroutine"
-        );
-        continue;
-      }
-      match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*$/);
-      if (match) {
-        pushItem(match[1], "Label");
-      }
-    }
     cachedSymbolSource = normalizedSource;
-    cachedSymbolItems = items;
-    return items;
+    cachedSymbolItems = extractProjectSymbols(normalizedSource, isSupportedSourceTypeName);
+    return cachedSymbolItems;
   }
+
+  // After a statement is inserted, its example names are visited with Tab.
+  let placeholderSession = null;
+
+  function selectPlaceholder(lineStart, fromColumn) {
+    const text = sourceEditor.getText();
+    const { lineEnd } = currentLineInfo(text, lineStart);
+    const known = new Set(extractProjectAutocompleteItems(text).map((symbol) => symbol.name.toLowerCase()));
+    const range = placeholderRanges(text.slice(lineStart, lineEnd), known).find((item) => item.start >= fromColumn);
+    if (!range) return false;
+    sourceEditor.setSelection(lineStart + range.start, lineStart + range.end);
+    return true;
+  }
+
+  function jumpToNextPlaceholder() {
+    if (!placeholderSession) return false;
+    const selection = sourceEditor.getSelection();
+    const { lineStart } = currentLineInfo(sourceEditor.getText(), selection.start);
+    if (lineStart !== placeholderSession.lineStart) { placeholderSession = null; return false; }
+    if (selectPlaceholder(lineStart, selection.end - lineStart + (selection.end > selection.start ? 0 : 1))) return true;
+    placeholderSession = null;
+    return false;
+  }
+
+  els.sourceEditor.addEventListener("keydown", (event) => {
+    if (!placeholderSession) return;
+    if (event.key === "Escape" || event.key === "Enter" || event.key === "ArrowUp" || event.key === "ArrowDown") {
+      if (els.sourceAutocomplete.classList.contains("hidden")) placeholderSession = null;
+      return;
+    }
+    if (event.key !== "Tab" || event.shiftKey || !els.sourceAutocomplete.classList.contains("hidden")) return;
+    if (jumpToNextPlaceholder()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  els.sourceEditor.addEventListener("mousedown", () => { placeholderSession = null; });
 
   function closeAutocomplete() {
     setState({
@@ -125,6 +133,7 @@ export function createAutocompleteController(ctx) {
         selection: { start: caret, end: caret },
         notify: false
       });
+      placeholderSession = selectPlaceholder(lineStart, indent.length) ? { lineStart } : null;
     }
     onSourceMutated(sourceEditor.getText());
     closeAutocomplete();
@@ -146,7 +155,21 @@ export function createAutocompleteController(ctx) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = `autocomplete__item${index === 0 ? " autocomplete__item--active" : ""}`;
-      button.innerHTML = `<div class="autocomplete__label">${item.snippet}</div><div class="autocomplete__detail">${item.detail}</div>`;
+      // Text nodes, not innerHTML: statements such as "if X < 10 then" must
+      // show their "<" instead of being parsed as markup.
+      const label = document.createElement("div");
+      label.className = "autocomplete__label";
+      label.textContent = item.snippet;
+      if (item.mode === "symbol" && item.kind) {
+        const badge = document.createElement("span");
+        badge.className = "autocomplete__kind autocomplete__kind--" + item.kind;
+        badge.textContent = item.kind;
+        label.appendChild(badge);
+      }
+      const detail = document.createElement("div");
+      detail.className = "autocomplete__detail";
+      detail.textContent = item.detail || "";
+      button.append(label, detail);
       button.addEventListener("mousedown", (event) => {
         event.preventDefault();
         applyAutocomplete(item);
@@ -182,35 +205,16 @@ export function createAutocompleteController(ctx) {
       closeAutocomplete();
       return;
     }
-    const linePrefix = trimmed.toLowerCase();
-    const wordPrefix = wordInfo.word.toLowerCase();
-    const commandMatches = AMY_AUTOCOMPLETE
-      .filter((item) => {
-        const snippet = item.snippet.toLowerCase();
-        if (linePrefix) return snippet.startsWith(linePrefix) && snippet !== linePrefix;
-        return force;
-      })
-      .map((item) => ({
-        ...item,
-        mode: "command",
-        score: (linePrefix ? 0 : 2) + autocompleteCommandBias(item.snippet) + Math.min(item.snippet.length / 120, 0.9)
-      }));
-    const symbolMatches = extractProjectAutocompleteItems(editorText)
-      .filter((item) => {
-        if (!wordPrefix) return force;
-        return item.snippet.toLowerCase().startsWith(wordPrefix) && item.snippet.toLowerCase() !== wordPrefix;
-      })
-      .map((item) => ({ ...item, mode: "symbol", score: 1 }));
-    const merged = [...commandMatches, ...symbolMatches]
-      .sort((a, b) => a.score - b.score || a.snippet.localeCompare(b.snippet))
-      .slice(0, 10);
-    const matches = [];
-    const seen = new Set();
-    for (const item of merged) {
-      if (seen.has(item.snippet)) continue;
-      seen.add(item.snippet);
-      matches.push(item);
-    }
+    const { lineStart } = currentLineInfo(editorText, caret);
+    const matches = rankCompletions({
+      line,
+      column: caret - lineStart,
+      word: editorText.slice(wordInfo.start, caret),
+      force,
+      catalog: AMY_AUTOCOMPLETE,
+      symbols: extractProjectAutocompleteItems(editorText),
+      commandBias: autocompleteCommandBias
+    });
     renderAutocomplete(matches);
   }
 
@@ -221,6 +225,7 @@ export function createAutocompleteController(ctx) {
     applyAutocomplete,
     renderAutocomplete,
     syncAutocompleteSelection,
-    updateAutocomplete
+    updateAutocomplete,
+    jumpToNextPlaceholder
   };
 }

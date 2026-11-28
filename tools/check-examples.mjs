@@ -512,7 +512,16 @@ const failures = [];
 const hashes = {};
 const romAudit = [];
 
+const wideByteAudit = new Map();
+let auditedExample;
+if (process.env.AMY_AUDIT_WIDE_BYTES === "1") {
+  process.on("amy:wide-byte-data", (entry) => {
+    const finding = { example: auditedExample, ...entry };
+    wideByteAudit.set(JSON.stringify(finding), finding);
+  });
+}
 for (const ex of amyExamples) {
+  auditedExample = ex.id;
   const result = transpileAmy(ex.sourceText, ex.projectFiles, ex.buildTarget, ex.memoryProfile);
   if (result.ok) {
     const validationIssues = validateExampleAsm(ex, result);
@@ -535,7 +544,12 @@ for (const ex of amyExamples) {
         ramUsage: result.ramUsage || null
       });
     } else if (options.assemble) {
-      const assembled = await assembleExampleRom(ex, result);
+      let assembled;
+      try {
+        assembled = await assembleExampleRom(ex, result);
+      } catch (error) {
+        assembled = { ok: false, log: error?.message || String(error) };
+      }
       if (!assembled.ok) {
         failed += 1;
         hashes[ex.id] = null;
@@ -620,6 +634,12 @@ if (options.auditJson) {
   mkdirSync(dirname(options.auditJson), { recursive: true });
   writeFileSync(options.auditJson, `${JSON.stringify({ version: 1, generated: new Date().toISOString(), optimization: options.optimization, disabledOptimizerOptions: options.disabledOptimizerOptions, examples: romAudit }, null, 2)}\n`, "utf8");
   console.log(`ROM audit: ${options.auditJson}`);
+}
+if (process.env.AMY_AUDIT_WIDE_BYTES === "1") {
+  console.log(`Wide byte-table entries: ${wideByteAudit.size} in ${new Set([...wideByteAudit.values()].map((entry) => entry.example)).size} examples.`);
+  for (const { example, table, item, value } of wideByteAudit.values()) {
+    console.log(`  [${example}] ${table} item ${item}: ${value}`);
+  }
 }
 console.log();
 if (failures.length > 0) {

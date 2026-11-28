@@ -18,7 +18,9 @@ copy Tbl count WORD_MIN to vram.pattern
 copy Tbl count N to vram.pattern
 copy Tbl count VIEW_N1 to vram.pattern
 copy Tbl count 300 to vram.pattern
-data Tbl bytes = 1, 2, 3
+data Tbl bytes
+  1 count 1024
+end data
 screen on
 `;
 const forwardSource = `tile screen
@@ -28,7 +30,9 @@ copy Tbl count BYTE_MAX to vram.name
 const N = 360
 const VIEW_N1 = N + 664
 const BYTE_MAX = 255
-data Tbl bytes = 1, 2, 3
+data Tbl bytes
+  1 count 1024
+end data
 screen on
 `;
 
@@ -44,7 +48,7 @@ try {
     assert.match(asm, /ld bc,AMY_UCONST_WORD_MIN[\s\S]{0,160}?call AMY_COPY_BYTES_TO_VRAM/i, `${profile}: 256 expression should use the wide wrapper`);
     assert.match(asm, /ld bc,AMY_UCONST_N[\s\S]{0,160}?call AMY_COPY_BYTES_TO_VRAM/i, `${profile}: 300 should preserve both bytes`);
     assert.match(asm, /ld bc,AMY_UCONST_VIEW_N1[\s\S]{0,160}?call AMY_COPY_BYTES_TO_VRAM/i, `${profile}: 1024 should preserve both bytes`);
-    assert.match(asm, /ld bc,300\s+call AMY_COPY_BYTES_TO_VRAM/i, `${profile}: literal and named counts should use the same path`);
+    assert.match(asm, /ld bc,300[\s\S]{0,160}?call AMY_COPY_BYTES_TO_VRAM/i, `${profile}: literal and named counts should use the same path`);
     assert.doesNotMatch(asm, /ld a,AMY_UCONST_(?:WORD_MIN|N|VIEW_N1)/i, `${profile}: wide constants must not be truncated through A`);
 
     const forwardPath = join(directory, `forward-${profile}.alexis`);

@@ -96,7 +96,10 @@ export function createStatusAsmUiHelpers({
     const inferredCaps = studioSourceLang === "amy"
       ? inferAmyMemoryCapabilities(projectState.sourceText || "", sourceHintsTinySound)
       : null;
-    const ramLayout = getRamLayout(studioMemoryProfile, inferredCaps);
+    // A `memory "colecovision-sgm"` line in the source selects the module's RAM.
+    const requestsSgmRam = studioSourceLang === "amy"
+      && /^[ \t]*memory[ \t]+["']colecovision-sgm["']/im.test(String(projectState.sourceText || ""));
+    const ramLayout = getRamLayout(requestsSgmRam ? "colecovision-sgm" : studioMemoryProfile, inferredCaps);
     if (!ramLayout) {
       return {
         windowText: "Unknown",

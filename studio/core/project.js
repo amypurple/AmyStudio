@@ -10,9 +10,97 @@ function isColecoOs7MemoryProfile(memoryProfile) {
   return memoryProfile === "colecovision_legacy_sdcc"
     || memoryProfile === "colecovision-cartridge"
     || memoryProfile === "colecovision-megacart"
+    || memoryProfile === "colecovision-sgm"
     || memoryProfile === "colecovision-fujinet"
     || memoryProfile === "colecovision-fujinet-appbank"
     || memoryProfile === "adam-os7-eos-drivers";
+}
+
+// Super Game Module RAM startup, placed first at the cartridge entry point.
+//
+// Writing 1 to port $53 maps the module's RAM over $2000-$7FFF and hides the
+// console's own 1 KB, which already holds the OS7 variables and the stack. So
+// the 1 KB is first copied across, one byte at a time, switching the mapping
+// around each byte. Nothing may touch the stack meanwhile: the code makes no
+// call and first turns the VDP interrupt off, because NMI cannot be masked.
+// A console without the module keeps its own RAM untouched and shows a notice.
+const SGM_MISSING_LINES = ["THIS GAME NEEDS THE", "SUPER GAME MODULE"];
+
+export function buildSgmRamStartupLines() {
+  const notice = [];
+  SGM_MISSING_LINES.forEach((text, index) => {
+    const column = Math.floor((32 - text.length) / 2);
+    notice.push(
+      `        ld hl,AMY_SGM_NOTICE_${index}`,
+      `        ld de,$${(0x1800 + (10 + index * 2) * 32 + column).toString(16).toUpperCase()}`,
+      `        ld bc,${text.length}`,
+      "        call WRITE_VRAM"
+    );
+  });
+  return [
+    "; --- Super Game Module RAM: copy the console's 1 KB across, then switch ---",
+    "        di",
+    "        in a,(VDP_CTRL_PORT)",
+    "        ld a,$80",
+    "        out (VDP_CTRL_PORT),a",
+    "        ld a,$81",
+    "        out (VDP_CTRL_PORT),a",
+    "        ld hl,$7000",
+    "        ld bc,$0400",
+    "AMY_SGM_COPY:",
+    "        ld d,(hl)",
+    "        ld a,1",
+    "        out ($53),a",
+    "        ld (hl),d",
+    "        xor a",
+    "        out ($53),a",
+    "        inc hl",
+    "        dec bc",
+    "        ld a,b",
+    "        or c",
+    "        jr nz,AMY_SGM_COPY",
+    "        ld a,1",
+    "        out ($53),a",
+    "; Two different bytes at two addresses: an open bus cannot echo both.",
+    "        ld hl,$2000",
+    "        ld (hl),$A5",
+    "        inc hl",
+    "        ld (hl),$5A",
+    "        dec hl",
+    "        ld a,(hl)",
+    "        cp $A5",
+    "        jr z,AMY_SGM_READY",
+    "        xor a",
+    "        out ($53),a",
+    "        call MODE_1",
+    "        call LOAD_ASCII",
+    "        ld hl,$2000",
+    "        ld de,32",
+    "        ld a,$F4",
+    "        call FILL_VRAM",
+    "        ld hl,$1800",
+    "        ld de,768",
+    "        ld a,$20",
+    "        call FILL_VRAM",
+    ...notice,
+    "        ld bc,$0704",
+    "        call WRITE_REGISTER",
+    "        ld bc,$01C0",
+    "        call WRITE_REGISTER",
+    "AMY_SGM_HALT:",
+    "        jr AMY_SGM_HALT",
+    ...SGM_MISSING_LINES.map((text, index) => `AMY_SGM_NOTICE_${index}: db "${text}"`),
+    "AMY_SGM_READY:"
+  ];
+}
+
+function injectSgmRamStartup(asmBody) {
+  if (!/^AMY_SGM_RAM\s+EQU\b/m.test(asmBody)) return asmBody;
+  const lines = asmBody.split("\n");
+  const startIndex = lines.findIndex((line) => line.trim() === "Start:");
+  if (startIndex === -1) return asmBody;
+  lines.splice(startIndex + 1, 0, ...buildSgmRamStartupLines());
+  return lines.join("\n");
 }
 
 export function pathToLabel(path) {
@@ -217,7 +305,7 @@ function decodeProjectTextForDependencyScan(projectFile) {
   return Array.from(bytes, (value) => String.fromCharCode(value & 0xFF)).join("");
 }
 
-function collectProjectAsmTextForDependencyScan(project, entryText = project.sourceText || "") {
+function collectProjectAsmTextForDependencyScan(project, entryText = project.sourceText || "", resolveInclude = null) {
   const filesByPath = new Map();
   for (const file of project.projectFiles || []) {
     const normalized = normalizeAsmIncludePath(file?.path || "").replace(/^@project\//i, "");
@@ -233,7 +321,8 @@ function collectProjectAsmTextForDependencyScan(project, entryText = project.sou
       const key = normalized.toLowerCase();
       if (visited.has(key)) continue;
       visited.add(key);
-      const dependencyText = decodeProjectTextForDependencyScan(filesByPath.get(key));
+      const dependencyText = decodeProjectTextForDependencyScan(filesByPath.get(key)) ||
+        resolveInclude?.(`@project/${normalized}`);
       if (!dependencyText) continue;
       collected.push(dependencyText);
       pendingTexts.push(dependencyText);
@@ -1273,13 +1362,16 @@ function stripAsmCommentsAndStrings(sourceText) {
 
 function inferRequiredCompressionIncludes(sourceText, assetDeclarations = []) {
   const codecToInclude = {
+    amyz: "src/compression/amyz_vram.asm",
+    amyzshared: "src/compression/amyzshared_vram.asm",
+    amyzfast: "src/compression/amyzfast_vram.asm",
+    amyzt: "src/compression/amyzt_vram.asm",
     zx0: "src/compression/zx0_vram.asm",
     zx1: "src/compression/zx1_vram.asm",
     zx2: "src/compression/zx2_vram.asm",
     aplib: "src/compression/aplib_vram.asm",
     megalz: "src/compression/megalz_vram.asm",
     exomizer: "src/compression/exomizer_vram.asm",
-    upkr: "src/compression/upkr_vram.asm",
     msc1: "src/compression/msc1_vram.asm",
     zx7: "src/compression/zx7_vram.asm",
     dan1: "src/compression/dan1_vram.asm",
@@ -1288,6 +1380,7 @@ function inferRequiredCompressionIncludes(sourceText, assetDeclarations = []) {
     mdkrle: "src/compression/mdkrle_vram.asm",
     rle: "src/compression/mdkrle_vram.asm",
     pletter: "src/compression/pletter_vram.asm",
+    upkr: "src/compression/upkr_vram.asm",
     lzf: "src/compression/lzf_vram.asm",
     bitbuster: "src/compression/bitbuster_vram.asm",
     nibble: "src/compression/nibble_vram.asm"
@@ -1299,12 +1392,16 @@ function inferRequiredCompressionIncludes(sourceText, assetDeclarations = []) {
       String(asset.name).toLowerCase(),
       String(asset.codec).toLowerCase() === "rle" ? "mdkrle" : String(asset.codec).toLowerCase()
     ]));
-  const pattern = /^\s*decompress\s+(zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle)\s+[A-Za-z_][A-Za-z0-9_]*\s+to\s+vram\.(pattern|color|name|spr_pat|spr_attr)(?:\s*\+\s*[^\r\n]+)?\s*$/gim;
+  const pattern = /^\s*decompress\s+(amyz|amyzt|zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle)\s+[A-Za-z_][A-Za-z0-9_]*\s+to\s+vram\.(pattern|color|name|spr_pat|spr_attr)(?:\s*\+\s*[^\r\n]+)?\s*$/gim;
   let match;
   while ((match = pattern.exec(sourceText)) !== null) {
     found.add(codecToInclude[match[1].toLowerCase()]);
   }
-  const bankedPattern = /^\s*decompress\s+(zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle)\s+[A-Za-z_][A-Za-z0-9_]*\s+from\s+bank\s+\d+\s+to\s+(?:vram\.(?:pattern|color|name|spr_pat|spr_attr)(?:\s*\+\s*[^\r\n]+)?|vram\s+(?:\$[0-9A-Fa-f]+|[0-9]+))\s*$/gim;
+  const amyzTablePattern = /^\s*decompress\s+(amyzshared|amyzfast)\s+[A-Za-z_][A-Za-z0-9_]*\s+with\s+table\s+[A-Za-z_][A-Za-z0-9_]*\s+to\s+(?:vram\.(?:pattern|color|name|spr_pat|spr_attr)(?:\s*\+\s*[^\r\n]+)?|vram\s+(?:\$[0-9A-Fa-f]+|[0-9]+))\s*$/gim;
+  while ((match = amyzTablePattern.exec(sourceText)) !== null) {
+    found.add(codecToInclude[match[1].toLowerCase()]);
+  }
+  const bankedPattern = /^\s*decompress\s+(amyz|amyzt|zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle)\s+[A-Za-z_][A-Za-z0-9_]*\s+from\s+bank\s+\d+\s+to\s+(?:vram\.(?:pattern|color|name|spr_pat|spr_attr)(?:\s*\+\s*[^\r\n]+)?|vram\s+(?:\$[0-9A-Fa-f]+|[0-9]+))\s*$/gim;
   while ((match = bankedPattern.exec(sourceText)) !== null) {
     const codec = match[1].toLowerCase() === "rle" ? "mdkrle" : match[1].toLowerCase();
     found.add(codecToInclude[codec]);
@@ -1314,11 +1411,16 @@ function inferRequiredCompressionIncludes(sourceText, assetDeclarations = []) {
     const codec = assetCodecByName.get(match[1].toLowerCase());
     if (codec && codecToInclude[codec]) found.add(codecToInclude[codec]);
   }
-  const pictureComponentPattern = /^\s*(?:pattern|color|name)\s+from\s+"[^"]+"\s+codec\s+(zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle)\s*$/gim;
+  const pictureComponentPattern = /^\s*(?:pattern|color|name)\s+from\s+"[^"]+"\s+codec\s+(amyz|amyzt|zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle)\s*$/gim;
   while ((match = pictureComponentPattern.exec(sourceText)) !== null) {
     found.add(codecToInclude[match[1].toLowerCase()]);
   }
   const symbolToCodec = {
+    amyz_decompress: "amyz",
+    amyzshared_decompress: "amyzshared",
+    amyzf_decompress: "amyzfast",
+    amyzfast_decompress: "amyzfast",
+    amyzt_decompress: "amyzt",
     zx0_decompress: "zx0",
     zx1_decompress: "zx1",
     zx2_decompress: "zx2",
@@ -1337,8 +1439,8 @@ function inferRequiredCompressionIncludes(sourceText, assetDeclarations = []) {
     bitbuster_decompress: "bitbuster",
     nibble_decompress: "nibble"
   };
-  // Inline-ASM callers may reference a decoder directly. Comments and string
-  // literals are not executable references and must not pull code into ROM.
+  // Raw symbol references are accepted for advanced inline-ASM callers, but a
+  // codec name in an ASM comment must not silently pull its decoder into ROM.
   const executableText = stripAsmCommentsAndStrings(sourceText);
   for (const [symbol, codec] of Object.entries(symbolToCodec)) {
     const symbolPattern = new RegExp("\\b" + symbol + "\\b", "i");
@@ -1506,8 +1608,37 @@ function inferRuntimeCapabilities(project, asmBody, controllerUsageText = projec
   };
 }
 
+// Where user variables may start once the runtime cells implied by the
+// generated code are placed. Null for targets whose user RAM is elsewhere.
+export function requiredUserRamStart(sourceText, memoryProfile, asmBody, resolveInclude) {
+  if (!isColecoOs7MemoryProfile(memoryProfile)) return null;
+  // Same view the final stage has: the program plus the runtime routines it
+  // pulls in, since those routines need RAM cells of their own.
+  const body = String(asmBody || "").split(/\r?\n/)
+    .filter((line) => !/^\s*;\s*@amy-source-line\s+\d+\s*$/i.test(line))
+    .join("\n");
+  const project = { sourceText, memoryProfile };
+  const includes = collectProjectAsmTextForDependencyScan(project, `${sourceText}\n${body}`, resolveInclude);
+  const scan = `${body}\n${includes}`;
+  const runtime = renderAlexisRuntime(scan, { forceTinySound: sourceHintsTinySound(scan) });
+  const caps = inferRuntimeCapabilities(project, `${scan}\n${runtime || ""}`, `${sourceText}\n${includes}`, sourceText);
+  const layout = getRamLayout("colecovision_legacy_sdcc", caps);
+  return layout ? layout.userRamStart : null;
+}
+
 function buildLegacyGeneratedHeaders(caps, symbolText = "", options = {}) {
   const ramLayout = getRamLayout("colecovision_legacy_sdcc", caps);
+  // The program was compiled against a RAM layout predicted from the source;
+  // the runtime cells below are placed from the generated code. If the
+  // runtime needs more cells than predicted they would sit on top of the
+  // first user variables. Refuse to build rather than ship that ROM.
+  const compiledRamBase = /^\s*AMY_RAM_BASE\s+EQU\s+\$([0-9A-Fa-f]{4})\b/m.exec(symbolText);
+  if (compiledRamBase && parseInt(compiledRamBase[1], 16) < ramLayout.userRamStart && parseInt(compiledRamBase[1], 16) >= 0x7000) {
+    const overlapped = ramLayout.reserved
+      .filter((block) => block.endExclusive > parseInt(compiledRamBase[1], 16) && block.start >= 0x7000)
+      .map((block) => block.label).join(", ");
+    throw new Error(`Internal RAM layout mismatch: user variables start at $${compiledRamBase[1].toUpperCase()} but the runtime reserves RAM up to $${(ramLayout.userRamStart - 1).toString(16).toUpperCase()} (${overlapped}). This is a compiler bug: please report the program.`);
+  }
   const lines = [];
   const romTitleStart = options.romTitleStart ?? 0x8024;
   const romCodeStart = options.romCodeStart ?? 0x8024;
@@ -1634,9 +1765,8 @@ function buildLegacyGeneratedHeaders(caps, symbolText = "", options = {}) {
     if (addr.joypad_2 !== undefined) lines.push(`_joypad_2           EQU ${hex16(addr.joypad_2)}`);
     if (addr.keypad_2 !== undefined) lines.push(`_keypad_2           EQU ${hex16(addr.keypad_2)}`);
   }
-  if (needsSpinner) {
-    lines.push(`spinner_enabled     EQU ${hex16(addr.spinner_enabled)}`);
-  }
+  // SPINNER_ENABLED is emitted once with the runtime state block below. A second
+  // lowercase alias collides in the case-insensitive assembler.
   if (needsSprites) {
     lines.push(`AMY_SPRITE_COUNT EQU ${hex16(addr.sprite_count)}`);
     lines.push(`AMY_SPRITE_TABLE EQU ${hex16(addr.sprite_table)}`);
@@ -2477,7 +2607,7 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
   }
   const nativeEos = metadata?.buildTarget?.platform === "adam-native-program";
   const asmBodyWithRuntimeInitBase = isColecoOs7MemoryProfile(project.memoryProfile)
-    ? injectSystemInitInline(asmBodyBase, runtimeCaps)
+    ? injectSgmRamStartup(injectSystemInitInline(asmBodyBase, runtimeCaps))
     : nativeEos ? injectNativeEosInitInline(asmBodyBase, runtimeCaps) : asmBodyBase;
   const asmBodyWithRuntimeInitRaw = routeWaitsThroughJoypadEdgeCapture(asmBodyWithRuntimeInitBase, runtimeCaps);
   const asmBodyWithNativeFrameHalts = nativeEos

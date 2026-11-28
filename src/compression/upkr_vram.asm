@@ -118,13 +118,18 @@ upkr_copy_loop:
         push    bc              ; VRAM -> VRAM copy, timing as amy2_vram.asm
         ld      c,$bf
         out     (c),l
+        nop
         out     (c),h           ; read address
         inc     hl
         nop
         nop
         nop
         in      a,($be)
+        nop                     ; Let the VDP settle before setting the write address.
+        nop
+        nop
         out     (c),e
+        nop
         out     (c),d           ; write address
         inc     de
         nop

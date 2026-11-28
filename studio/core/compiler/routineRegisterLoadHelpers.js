@@ -151,7 +151,11 @@ function emitLoadUnsignedOrSignedWordIntoBC({
     if (constant !== null && constant >= 0 && constant <= 0xFFFF) {
       return [`    ld bc,${symbolOrValue(String(constant))}`];
     }
-    if (expressionType?.runtimeType === "int8" && !isSignedDeclaredType(expressionType.declaredType)) {
+    // A single byte value zero-extends. A byte *expression* such as `D + D`
+    // can pass 255, and the dividend side keeps such intermediates at 16 bits,
+    // so only a plain operand takes the byte shortcut.
+    const plainOperand = node?.kind !== "binary" && node?.kind !== "unary";
+    if (plainOperand && expressionType?.runtimeType === "int8" && !isSignedDeclaredType(expressionType.declaredType)) {
       const loadByte = emitLoadInt8Into("a", rendered);
       if (loadByte) return [...loadByte, "    ld c,a", "    ld b,0"];
     }

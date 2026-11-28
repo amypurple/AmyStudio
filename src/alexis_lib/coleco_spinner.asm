@@ -5,46 +5,40 @@
 
 ; Enable lib4ksa-compatible spinner interrupts.
 AMY_ENABLE_SPINNER:
-    push af
+    ld c,a
     ei
     or $FF
-    ld hl,SPINNER_ENABLED
-    ld (hl),a
-    pop af
+    ld (SPINNER_ENABLED),a
+    ld a,c
     ret
 
 ; Disable lib4ksa-compatible spinner interrupts.
 AMY_DISABLE_SPINNER:
-    push af
+    ld c,a
     di
     xor a
-    ld hl,SPINNER_ENABLED
-    ld (hl),a
-    pop af
+    ld (SPINNER_ENABLED),a
+    ld a,c
     ret
 
 AMY_RESET_SPINNER1:
-    push af
+    ld c,a
     xor a
-    ld hl,SPINNER_1
-    ld (hl),a
-    pop af
+    ld (SPINNER_1),a
+    ld a,c
     ret
 
 AMY_RESET_SPINNER2:
-    push af
+    ld c,a
     xor a
-    ld hl,SPINNER_2
-    ld (hl),a
-    pop af
+    ld (SPINNER_2),a
+    ld a,c
     ret
 
 AMY_RESET_SPINNERS:
-    push af
+    ld c,a
     xor a
-    ld hl,SPINNER_1
-    ld (hl),a
-    ld hl,SPINNER_2
-    ld (hl),a
-    pop af
+    ld (SPINNER_1),a
+    ld (SPINNER_2),a
+    ld a,c
     ret

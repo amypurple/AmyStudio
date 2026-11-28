@@ -32,6 +32,7 @@ AMY_TINY_SOUND_PLAY:
 AMY_TINY_SOUND_TICK:
     dec a
     ld (iy+5),a
+AMY_TINY_SOUND_TICK_BODY:
     call $012F
     ld a,(ix+7)
     or a
@@ -44,7 +45,7 @@ AMY_TINY_SOUND_NEXT:
 AMY_TINY_SOUND_NEXT_CODE:
     call AMY_TINY_SOUND_READ_NEXT
     or a
-    ret z
+    jr z,AMY_TINY_SOUND_TICK_BODY
     cp $FE
     jr c,AMY_TINY_SOUND_SET_SILENCE
     jr z,AMY_TINY_SOUND_SPECIAL_DRUM
@@ -231,3 +232,4 @@ AMY_TINY_SOUND_DATA_NOTES:
     dw $0052,$0050,$004d,$004b,$0049,$0047,$0045,$0043
     dw $0041,$003f,$003d,$003b,$0039,$0038,$0036,$0035
     dw $0033,$0032,$0030,$002f,$002d,$002c,$002b,$002a
+    dw $0029,$0028,$0027

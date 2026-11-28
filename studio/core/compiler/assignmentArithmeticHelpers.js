@@ -1192,8 +1192,46 @@ export function createAssignmentArithmeticHelpers({
     ];
   }
 
+  // `X op= Value` and `X = X op Value` mean the same thing. When the compact
+  // form has no dedicated code (a byte target with a word operand, say), the
+  // long form is compiled instead of rejecting the line.
   function emitFormulaAssignment(target, opToken, valueToken) {
+    const direct = emitFormulaAssignmentDirect(target, opToken, valueToken);
+    if (direct) return direct;
+    const compound = /^([-+*\/%&|])=$/.exec(String(opToken || "").trim());
+    if (compound) return emitFormulaAssignmentDirect(target, "=", `${target} ${compound[1]} (${valueToken})`);
+    // Last resort for a byte target: when no 8-bit path accepts the formula
+    // (a negative or wider-than-a-byte constant factor, for example), compute
+    // it at 16 bits and keep the low byte, which is what a byte store means.
+    if (String(opToken || "").trim() === "=" && resolveValueType(target) === "int8") {
+      const declared = normalizeDeclaredType(resolveDeclaredValueType(target));
+      if (["u8", "i8", "byte"].includes(declared)) {
+        const loadWide = emitLoadInt16IntoHL(`(${valueToken})`, declared === "i8" ? "i16" : "u16");
+        const storeTarget = loadWide ? emitStoreInt8FromA(target) : null;
+        if (loadWide && storeTarget) return [...loadWide, "    ld a,l", ...storeTarget];
+      }
+    }
+    return direct;
+  }
+
+  function emitFormulaAssignmentDirect(target, opToken, valueToken) {
     const targetType = resolveValueType(target);
+    // A constant operand of a compound assignment is folded here, so text the
+    // assembler does not understand (`mod`, nested parentheses) never reaches
+    // it, and a constant wider than a byte target keeps only its low byte
+    // instead of failing as an 8-bit immediate out of range.
+    if (opToken !== "=" && typeof tryEvaluateCompileTimeNumericExpression === "function"
+      && (targetType === "int8" || targetType === "int16")) {
+      const text = String(valueToken || "").trim();
+      const constant = tryEvaluateCompileTimeNumericExpression(text);
+      if (Number.isInteger(constant)) {
+        const plain = /^-?\d+$|^\$[0-9A-Fa-f]+$|^[A-Za-z_][A-Za-z0-9_]*$/.test(text);
+        const shift = opToken === "<<=" || opToken === ">>=";
+        let folded = plain ? text : String(constant);
+        if (targetType === "int8" && !shift && (constant < -128 || constant > 255)) folded = String(constant & 0xFF);
+        if (folded !== text) return emitFormulaAssignmentDirect(target, opToken, folded);
+      }
+    }
     if (opToken === "=") {
       const valueText = String(valueToken || "").trim();
       // In conditions, `and`/`or` remain short-circuit combinators. In a
@@ -1258,6 +1296,25 @@ export function createAssignmentArithmeticHelpers({
         const scratch = ensureCompareScratch32();
         const storeExpression = emitStoreWideExpression(valueToken, scratch.leftLabel, targetType);
         const storeTarget = emitStoreMemory32ToTarget(scratch.leftLabel, target);
+        // A decimal literal stored into a fixed32 record field or array
+        // element is a 16.16 value. Without this it went through the integer
+        // path and -4.25 was stored as the integer -5.
+        const decimalLiteral = /^\s*\(?\s*(-?\d+(?:\.\d+)?)\s*\)?\s*$/.exec(String(valueToken || ""));
+        if (decimalLiteral && storeTarget && normalizeDeclaredType(resolveDeclaredValueType(target)) === "fix16_16"
+          && (parseRecordFieldRef(target) || parseArrayRef(target))) {
+          const raw = Math.round(Number(decimalLiteral[1]) * 65536);
+          if (raw >= -0x80000000 && raw <= 0x7FFFFFFF) {
+            const lines = [];
+            let previous = null;
+            for (let index = 0; index < 4; index += 1) {
+              const byte = (raw >> (index * 8)) & 0xFF;
+              if (byte !== previous) lines.push(`    ld a,$${byte.toString(16).toUpperCase().padStart(2, "0")}`);
+              lines.push(`    ld (${scratch.leftLabel}+${index}),a`);
+              previous = byte;
+            }
+            return [...lines, ...storeTarget];
+          }
+        }
         if (storeExpression && storeTarget) return [...storeExpression, ...storeTarget];
         if (targetType === "u32" && parseArrayRef(valueToken)) {
           const loadByte = emitLoadInt8Into("a", valueToken);

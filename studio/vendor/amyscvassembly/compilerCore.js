@@ -3760,21 +3760,38 @@ function isIxIyDisplacementOperandText(value) {
                     }
 
                     // Replace constants (higher priority than symbols)
-                    const sortedConstants = Object.keys(this.constantTable).sort((a, b) => b.length - a.length);
-                    for (const constant of sortedConstants) {
+                    // The name lists are sorted once and reused until a table grows, and a
+                    // name is only tried when the expression contains it. Sorting every
+                    // table and building a RegExp per name for every expression was the
+                    // largest single cost of assembling a game.
+                    const sortedNames = (table, slot) => {
+                        const keys = Object.keys(table);
+                        const cached = this[slot];
+                        if (cached && cached.table === table && cached.count === keys.length) return cached.names;
+                        const names = keys.sort((a, b) => b.length - a.length).map((name) => ({ name, lower: name.toLowerCase() }));
+                        this[slot] = { table, count: keys.length, names };
+                        return names;
+                    };
+                    let loweredExpr = parsedExpr.toLowerCase();
+                    const sortedConstants = sortedNames(this.constantTable, '_sortedConstantNames');
+                    for (const { name: constant, lower } of sortedConstants) {
+                        if (!loweredExpr.includes(lower)) continue;
                         // Escape special regex characters in constant name
                         const escapedConstant = constant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                         const regex = new RegExp(`\\b${escapedConstant}\\b`, 'gi');  // Added 'i' flag for case-insensitive
                         parsedExpr = parsedExpr.replace(regex, this.constantTable[constant]);
+                        loweredExpr = parsedExpr.toLowerCase();
                     }
 
                     // Replace symbols (case-insensitive for Z80 assembly compatibility)
-                    const sortedSymbols = Object.keys(this.symbolTable).sort((a, b) => b.length - a.length);
+                    const sortedSymbols = sortedNames(this.symbolTable, '_sortedSymbolNames');
 
-                    for (const symbol of sortedSymbols) {
+                    for (const { name: symbol, lower } of sortedSymbols) {
+                        if (!loweredExpr.includes(lower)) continue;
                         // First try exact match (case-insensitive) - fastest and most reliable
-                        if (parsedExpr.toLowerCase() === symbol.toLowerCase()) {
+                        if (loweredExpr === lower) {
                             parsedExpr = this.symbolTable[symbol].toString();
+                            loweredExpr = parsedExpr.toLowerCase();
                             continue;
                         }
 
@@ -3784,6 +3801,7 @@ function isIxIyDisplacementOperandText(value) {
                         const boundaryStart = symbol.startsWith('.') ? '' : '\\b';
                         const regex = new RegExp(`${boundaryStart}${escapedSymbol}\\b`, 'gi');  // Added 'i' flag for case-insensitive
                         parsedExpr = parsedExpr.replace(regex, this.symbolTable[symbol]);
+                        loweredExpr = parsedExpr.toLowerCase();
                     }
 
                     // Replace character constants with their ASCII values (supports both ' and ")

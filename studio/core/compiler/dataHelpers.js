@@ -173,6 +173,11 @@ export function createDataHelpers(ctx) {
   }
 
   function normalizeDataValue(entry) {
+    const text = String(entry).trim();
+    if (text.startsWith("#")) {
+      const word = text.slice(1).trim();
+      return word ? `#${word}` : false;
+    }
     const normalized = normalizeDataToken(entry);
     if (normalized) return normalized;
     const value = tryEvaluateConstantExpression(String(entry).trim());
@@ -242,11 +247,15 @@ export function createDataHelpers(ctx) {
     return `$${(Number(value) & 0xFF).toString(16).toUpperCase().padStart(2, "0")}`;
   }
 
-  function expandDataValueToken(token, blockName) {
+  function expandDataValueToken(token, blockName, item = null) {
     const normalized = String(token).trim();
-    const numeric = tryEvaluateConstantExpression(normalized);
+    const explicitWord = normalized.startsWith("#");
+    const numeric = tryEvaluateConstantExpression(explicitWord ? normalized.slice(1) : normalized);
+    if (explicitWord && (!Number.isInteger(numeric) || numeric < -32768 || numeric > 0xFFFF)) {
+      throw new Error(`Data block ${blockName}${item == null ? "" : ` item ${item}`}: ${normalized} must be a compile-time word value (-32768 to 65535).`);
+    }
     if (numeric === null) return [normalized];
-    if (numeric >= -128 && numeric <= 0xFF) {
+    if (!explicitWord && numeric >= -128 && numeric <= 0xFF) {
       return [formatDataByteLiteral(numeric)];
     }
     if (numeric >= -32768 && numeric <= 0xFFFF) {
@@ -301,7 +310,13 @@ export function createDataHelpers(ctx) {
       throw new Error(`Data block ${name} is empty.`);
     }
     const emittedValues = [];
-    values.forEach((value) => emittedValues.push(...expandDataValueToken(value, name)));
+    values.forEach((value, index) => {
+      const bytes = expandDataValueToken(value, name, index + 1);
+      if (bytes.length > 1 && !String(value).startsWith("#") && typeof process !== "undefined" && process.env?.AMY_AUDIT_WIDE_BYTES === "1") {
+        process.emit("amy:wide-byte-data", { table: name, item: index + 1, value });
+      }
+      emittedValues.push(...bytes);
+    });
     const asmName = ensureDataAsmSymbol(name);
     dataLengths.set(name, emittedValues.length);
     dataBlocks.set(name, [...emittedValues]);

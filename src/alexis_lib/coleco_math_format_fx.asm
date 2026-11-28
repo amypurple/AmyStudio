@@ -1,29 +1,28 @@
 ; -----------------------------------------------------------------------------
 ; ALEXIS fixed-point 8.8 formatting helpers
-; Depends on: coleco_math_format_u8.asm (AMY_U8_TO_ASCII3, AMY_U8_TO_ASCII2)
+; Depends on: coleco_math_format_u8.asm   (AMY_U8_TO_ASCII3)
+;             coleco_math_format_u8_2.asm (AMY_U8_TO_ASCII2)
 ; -----------------------------------------------------------------------------
 
 ; Convert the fractional byte of an unsigned 8.8 value into 0..99 hundredths.
 ; Input:  A = fractional byte
 ; Output: A = floor((A * 100) / 256)
-; Strategy: A*100 = A*64 + A*32 + A*4
-;   compute A*4 into DE (saved), shift left to A*32 (pushed), to A*64,
-;   pop A*32 into BC, add hl,bc (A*96), add hl,de (A*100), return H.
+; Strategy: A*100 = (A*16 + A*8 + A) * 4.
 AMY_FX8_8_FRAC_TO_HUNDREDTHS:
     ld h,0
     ld l,a          ; HL = A
-    add hl,hl
-    add hl,hl       ; HL = A*4
     ld d,h
-    ld e,l          ; DE = A*4
+    ld e,l          ; DE = A
     add hl,hl
     add hl,hl
-    add hl,hl       ; HL = A*32
-    push hl
-    add hl,hl       ; HL = A*64
-    pop bc          ; BC = A*32
-    add hl,bc       ; HL = A*96
-    add hl,de       ; HL = A*100
+    add hl,hl       ; HL = A*8
+    ld b,h
+    ld c,l          ; BC = A*8
+    add hl,hl       ; HL = A*16
+    add hl,bc       ; HL = A*24
+    add hl,de       ; HL = A*25
+    add hl,hl
+    add hl,hl       ; HL = A*100
     ld a,h          ; A = floor(A*100/256)
     ret
 
@@ -51,20 +50,18 @@ AMY_FX8_8_TO_ASCII6:
 ;         DE = destination buffer (7 bytes)
 ; Output: writes exactly 7 ASCII chars, using leading space for non-negative values
 AMY_SFX8_8_TO_ASCII7:
+    ld a,' '
     bit 7,h
-    jr z,AMY_SFX8_8_TO_ASCII7_POSITIVE
+    jr z,AMY_SFX8_8_TO_ASCII7_SIGN
     ld a,'-'
+AMY_SFX8_8_TO_ASCII7_SIGN:
     ld (de),a
     inc de
+    jp z,AMY_FX8_8_TO_ASCII6
     xor a
     sub l
     ld l,a
     ld a,0
     sbc a,h
     ld h,a
-    jp AMY_FX8_8_TO_ASCII6
-AMY_SFX8_8_TO_ASCII7_POSITIVE:
-    ld a,' '
-    ld (de),a
-    inc de
     jp AMY_FX8_8_TO_ASCII6

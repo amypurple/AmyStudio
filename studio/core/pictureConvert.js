@@ -420,7 +420,12 @@ export function rgbaToColecoBitmapTables(rgba, width = OUTPUT_WIDTH, height = OU
 
       let patternByte = 0;
       for (let bit = 0; bit < 8; bit += 1) {
-        if (rowIndexes[bit] === fg) patternByte |= 0x80 >> bit;
+        const index = rowIndexes[bit];
+        // A third colour in the row goes to whichever of the two kept colours
+        // it resembles most, not always to the background.
+        const useFg = index === fg
+          || (index !== bg && colorDistanceSquared(TMS_PALETTE[index], TMS_PALETTE[fg]) < colorDistanceSquared(TMS_PALETTE[index], TMS_PALETTE[bg]));
+        if (useFg) patternByte |= 0x80 >> bit;
       }
 
       const tableOffset = Math.floor(y / 8) * 256 + tileX * 8 + (y & 7);

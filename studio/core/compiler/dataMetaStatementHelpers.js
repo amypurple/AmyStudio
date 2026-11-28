@@ -134,7 +134,22 @@ export function handleDataMetaStatement({
             ...state.asmBuffer,
             `AMY_OPTIMIZER_TIMING_END_USER_ASM_${markerId}:`
           ];
-      if (!state.insideRoutine && ((emitsInlineData && !emitsExecutableAsm) || emitsOnlyEqu)) {
+      // Inside a routine a block that is only data sits in the path of
+      // execution: the CPU would run its bytes as instructions. It is moved
+      // to the ROM data area unless the line just before it transfers
+      // control (jp/jr/ret: the data is never reached; call/rst: the classic
+      // "parameters after the call" idiom, which must stay in place).
+      const previousCode = (() => {
+        for (let index = body.length - 1; index >= 0; index -= 1) {
+          const text = String(body[index] || "").replace(/;.*$/, "").trim();
+          if (!text || /:$/.test(text)) continue;
+          return text.toLowerCase();
+        }
+        return "";
+      })();
+      const dataOnly = (emitsInlineData && !emitsExecutableAsm) || emitsOnlyEqu;
+      const reachedByFallThrough = !/^(?:jp|jr|ret|reti|retn|call|rst)\b/.test(previousCode) || /^(?:jp|jr|ret)\s+(?:n?z|n?c|p[oe]?|m)\b/.test(previousCode);
+      if (dataOnly && (!state.insideRoutine || (emitsInlineData && reachedByFallThrough))) {
         state.detachedAsmData.push(...markedAsm);
       } else {
         if (state.asmNeedsImplicitStart) state.ensureImplicitStartForExecutable?.();
@@ -345,12 +360,18 @@ export function handleDataMetaStatement({
 
   const memoryDecl = line.match(/^memory\s+"([^"]+)"$/i);
   if (memoryDecl) {
+    // Variables declared above the memory line keep their place: the new
+    // layout continues after them instead of starting over on top of them.
+    const allocatedBefore = state.ramLayout ? Math.max(0, state.nextRamAddress - state.ramLayout.userRamStart) : 0;
     state.selectedMemoryProfile = memoryDecl[1];
     state.ramLayout = getRamLayout(state.selectedMemoryProfile, state.inferredMemoryCaps);
     if (!state.ramLayout) {
       return { handled: true, ok: false, log: `Unknown memory profile: ${state.selectedMemoryProfile}` };
     }
-    state.nextRamAddress = state.ramLayout.userRamStart;
+    if (state.minUserRamStart > state.ramLayout.userRamStart && state.ramLayout.userRamStart >= 0x7000) {
+      state.ramLayout = { ...state.ramLayout, userRamStart: state.minUserRamStart };
+    }
+    state.nextRamAddress = state.ramLayout.userRamStart + allocatedBefore;
     return { handled: true, ok: true };
   }
 

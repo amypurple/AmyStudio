@@ -59,9 +59,14 @@ export function createExpressionComputeHelpers({
   }
 
   function emitComputeExpressionAst(node, preferredDeclaredType = null) {
-    const widenIntermediate = (node?.op === "/" || node?.op === ">>")
-      && node.left?.kind === "binary"
-      && ["+", "-", "*"].includes(node.left.op)
+    // A division, remainder or right shift sees the bits a byte would have
+    // dropped, so when either side holds +, -, * or << anywhere inside it the whole
+    // expression is computed at 16 bits and truncated only on store.
+    const hasArithmetic = (inner) => inner?.kind === "binary"
+      ? (["+", "-", "*", "<<"].includes(inner.op) || hasArithmetic(inner.left) || hasArithmetic(inner.right))
+      : inner?.kind === "unary" ? hasArithmetic(inner.expr) : false;
+    const widenIntermediate = ["/", ">>", "%", "mod"].includes(node?.op)
+      && (hasArithmetic(node.left) || (node.op !== ">>" && hasArithmetic(node.right)))
       && ["u8", "i8", "boolean", "bool", "byte"].includes(String(preferredDeclaredType || "").toLowerCase());
     const effectivePreferred = widenIntermediate
       ? (isSignedDeclaredType(preferredDeclaredType) ? "i16" : "u16")
@@ -199,9 +204,12 @@ export function createExpressionComputeHelpers({
     if (!leftType || !rightType) return null;
     // Division and remainder interpret the dividend in its own domain. The
     // destination and divisor must not reinterpret an unsigned dividend.
-    const signed = isSignedDeclaredType(leftType.declaredType);
+    // A literal dividend has no domain of its own: when it fits a signed word
+    // and the divisor is signed, the operation is signed (1885 mod -43 = 36).
     const leftValue = tryEvaluateAstInteger(node.left);
     const rightValue = tryEvaluateAstInteger(node.right);
+    const signed = isSignedDeclaredType(leftType.declaredType)
+      || (leftValue !== null && leftValue >= -0x8000 && leftValue <= 0x7FFF && isSignedDeclaredType(rightType.declaredType));
     if (leftValue !== null && rightValue !== null) {
       if (rightValue === 0) return ["    ld hl,0"];
       const quotient = Math.trunc(leftValue / rightValue);
@@ -387,7 +395,11 @@ export function createExpressionComputeHelpers({
   function emitLoadInt16RuntimeMultiplyAstIntoHL(node, preferredDeclaredType = null) {
     const leftType = resolveExpressionAstComputationType(node.left, preferredDeclaredType);
     const rightType = resolveExpressionAstComputationType(node.right, preferredDeclaredType);
-    if (leftType?.runtimeType !== "int16" || rightType?.runtimeType !== "int16") return null;
+    // In a word context a byte operand such as `(X & 255)` is widened by the
+    // 16-bit loader below, so the product keeps all 16 bits.
+    const wordContext = ["u16", "i16"].includes(normalizeDeclaredType(preferredDeclaredType));
+    const usable = (type) => type?.runtimeType === "int16" || (wordContext && type?.runtimeType === "int8");
+    if (!usable(leftType) || !usable(rightType)) return null;
     const fixedType = isAnyFixedDeclaredType(preferredDeclaredType)
       ? normalizeDeclaredType(preferredDeclaredType)
       : null;
@@ -453,7 +465,11 @@ export function createExpressionComputeHelpers({
       ];
     }
     if (isAnyFixedDeclaredType(leftType.declaredType) || isAnyFixedDeclaredType(rightType.declaredType)) return null;
-    const signed = isSignedDeclaredType(leftType.declaredType);
+    // As for remainder: a literal dividend that fits a signed word divides
+    // signed when the divisor is signed (1885 / -43 = -43, not 0).
+    const literalDividend = tryEvaluateAstInteger(node.left);
+    const signed = isSignedDeclaredType(leftType.declaredType)
+      || (literalDividend !== null && literalDividend >= -0x8000 && literalDividend <= 0x7FFF && isSignedDeclaredType(rightType.declaredType));
     const rightValue = tryEvaluateAstInteger(node.right);
     if (!signed && rightValue === 1) return emitLoadInt16AstIntoHL(node.left, "u16");
     if (!signed && Number.isInteger(rightValue) && rightValue >= 2 && rightValue <= 0x8000

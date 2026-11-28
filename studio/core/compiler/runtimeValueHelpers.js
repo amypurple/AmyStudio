@@ -804,7 +804,10 @@ export function createRuntimeValueHelpers({
     const valueAst = parseExpressionAst(value);
     if ((targetType === "int8" || targetType === "int16") && valueAst
       && (valueAst.kind === "binary" || valueAst.kind === "unary")) {
-      const computationTarget = targetType === "int16"
+      // A fixed-point target keeps its type: `M = L * H` must use the 8.8
+      // multiply, not the integer one (2.5 * 1.5 gave 192.0).
+      const fixedWordTarget = ["fix8_8", "ufix8_8"].includes(normalizeDeclaredType(targetDeclaredType));
+      const computationTarget = targetType === "int16" && !fixedWordTarget
         ? (isSignedDeclaredType(targetDeclaredType) ? "i16" : "u16")
         : targetDeclaredType;
       if (targetType === "int16" && valueAst.kind === "binary" && ["+", "-", "*"].includes(valueAst.op)) {
@@ -828,7 +831,10 @@ export function createRuntimeValueHelpers({
       return [...loadSource, ...storeFixedByte];
     }
     if ((targetType === "int8" || targetType === "int16") && valueAst) {
-      const computationTarget = targetType === "int16"
+      // A fixed-point target keeps its type: `M = L * H` must use the 8.8
+      // multiply, not the integer one (2.5 * 1.5 gave 192.0).
+      const fixedWordTarget = ["fix8_8", "ufix8_8"].includes(normalizeDeclaredType(targetDeclaredType));
+      const computationTarget = targetType === "int16" && !fixedWordTarget
         ? (isSignedDeclaredType(targetDeclaredType) ? "i16" : "u16")
         : targetDeclaredType;
       const computed = emitComputeExpressionAst(valueAst, computationTarget);
@@ -853,7 +859,11 @@ export function createRuntimeValueHelpers({
       const storeTarget = emitStoreInt16FromHL(name);
       if (loadExpr && storeTarget) return [...loadExpr, ...storeTarget];
     }
-    if (targetType === "int16" && !sourceType) {
+    // Byte-and-extend is only correct for a single byte value. An arithmetic
+    // expression the 16-bit loader could not compile must not be cut to 8 bits
+    // silently: `P = (X & 255) * A + 10000` once stored only the low byte.
+    const compoundValue = valueAst && (valueAst.kind === "binary" || valueAst.kind === "unary");
+    if (targetType === "int16" && !sourceType && !compoundValue) {
       const loadByte = emitLoadInt8Into("a", value);
       const storeTarget = emitStoreInt16FromHL(name);
       if (loadByte && storeTarget) {

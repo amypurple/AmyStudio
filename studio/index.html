@@ -17,7 +17,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
     <noscript><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" /></noscript>
-    <link rel="stylesheet" href="./styles.css?v=20261020-graphics-palette1" />
+    <link rel="stylesheet" href="./styles.css?v=20261128-draft-recovery" />
   </head>
   <body>
     <div id="studioLoading" class="studio-loading" role="status" aria-live="polite">
@@ -94,7 +94,11 @@
               <div class="menu-section__items">
                 <button id="btnOpen" type="button">Import Project</button>
                 <button id="btnSave" type="button">Export Project</button>
+                <button id="btnRecoverDrafts" type="button">Recover Drafts</button>
                 <button id="btnOpenExamplesMenu" type="button">Browse Examples</button>
+                <a href="./os7-tracker/" target="_blank" rel="noopener">Open OS7 Music Tracker</a>
+                <a href="./source-projects/ZOMBIE-BOTTE-POULET-r5.6.zip" download>Zombie Botte Poulet r5.6 (source project)</a>
+                <a href="./source-projects/THUNDER-CRAG-v2.3.zip" download>Thunder Crag v2.3 (source project)</a>
                 <button id="btnDownloadAsm" type="button">Download expanded .asm</button>
                 <button id="btnDownloadMap" type="button">Download .map</button>
                 <button id="btnDownloadSymbols" type="button">Download .sym</button>
@@ -115,6 +119,7 @@
               <summary>Graphics</summary>
               <div class="menu-section__items">
                 <button id="btnOpenGraphicsEditors" type="button">Graphics Editors</button>
+                <a href="./object-composer/" target="_blank" rel="noopener">Object Composer</a>
                 <button id="btnMode2Repacker" type="button">Mode 2 Repacker</button>
                 <button id="btnCreateEditorsJson" type="button">Create editors.json</button>
                 <button id="btnScanEditorsJson" type="button">Scan/init editors.json</button>
@@ -151,6 +156,7 @@
         <div class="project-panel-content">
         <div class="side-tabs" role="tablist" aria-label="Project panel">
           <button id="projectPanelTabProject" class="side-tab side-tab--active" type="button" role="tab" aria-controls="projectPanelProject" aria-selected="true">Project</button>
+          <button id="projectPanelTabAssets" class="side-tab" type="button" role="tab" aria-controls="projectPanelAssets" aria-selected="false">Assets</button>
           <button id="projectPanelTabFiles" class="side-tab" type="button" role="tab" aria-controls="projectPanelFiles" aria-selected="false">Files</button>
           <button id="projectPanelTabDocs" class="side-tab" type="button" role="tab" aria-controls="projectPanelDocs" aria-selected="false">Docs</button>
           <button id="projectPanelTabAssistant" class="side-tab" type="button" role="tab" aria-controls="projectPanelAssistant" aria-selected="false">Assist</button>
@@ -212,6 +218,11 @@
           </div>
         </div>
 
+        <div id="projectPanelAssets" class="side-tab-panel hidden" role="tabpanel" aria-labelledby="projectPanelTabAssets">
+          <h2>Assets</h2>
+          <div id="assetHub" class="asset-hub" aria-live="polite"></div>
+        </div>
+
         <div id="projectPanelDocs" class="side-tab-panel hidden" role="tabpanel" aria-labelledby="projectPanelTabDocs">
           <h2>Docs</h2>
           <div class="docs-panel">
@@ -263,7 +274,9 @@
             <span class="syntax-color-switch__track" aria-hidden="true"><span class="syntax-color-switch__lever"></span></span>
           </button>
           <button id="btnInspectSourceGraphics" type="button" title="Open or initialize this project's graphics editors">GRAPHICS</button>
-          <button id="btnInspectSourceSounds" type="button" title="Open Sound & Music or create a sound table">SOUND</button>
+          <a href="./object-composer/" target="_blank" rel="noopener" title="Draw tile and sprite objects and send them to this project">OBJECTS</a>
+          <a href="./os7-tracker/" target="_blank" rel="noopener" title="Open the OS7 Music Tracker">MUSIC</a>
+          <button id="btnInspectSourceSounds" type="button" title="Inspect or create the current source sound table">SOUND TABLE</button>
           <button id="btnShowAsm" type="button" class="btn-show-asm" title="Show ASM panel">ASM ▶</button>
         </div>
         <div class="editor-shell">
@@ -286,6 +299,7 @@
             </div>
           </div>
         </div>
+        <div id="sourceHelp" class="source-help" aria-live="polite" aria-label="Help for the statement at the cursor"></div>
       </section>
 
       <!-- RIGHT: ASM PANEL -->
@@ -382,6 +396,7 @@
                 </div>
                 <label class="field"><span>Noise</span><span><input id="wavPsgNoise" type="checkbox" checked /> Detect white noise</span></label>
                 <label class="field"><span>Source</span><span><input id="wavPsgSpeech" type="checkbox" /> Speech / voice</span></label>
+                <label class="field" title="For a WAV recorded straight from GearColeco at its normal level: each note keeps the volume it was played at. Leave off for any other recording, which is normalized so its loudest passage plays at full volume."><span>Level</span><span><input id="wavPsgCapture" type="checkbox" /> Emulator recording (keep volumes)</span></label>
               </div>
               <div class="wav-converter__row">
                 <div class="field">
@@ -431,6 +446,20 @@
       </form>
     </dialog>
 
+    <p id="draftSaveWarning" class="draft-save-warning" role="alert" hidden>Project not saved in this browser: storage is full. Use Export Project, or delete a draft in Main menu › File › Recover Drafts.</p>
+
+    <dialog id="draftRecoveryDialog" class="new-project-dialog draft-recovery">
+      <div class="example-browser__header">
+        <h2>RECOVER DRAFTS</h2>
+        <button id="btnCloseDraftRecovery" class="example-browser__close" type="button" title="Close" aria-label="Close">✕</button>
+      </div>
+      <div class="new-project-dialog__body">
+        <p class="hint">Projects saved by other Studio tabs in this browser. Opening one keeps the project of this tab in this list. Nothing is deleted unless you delete it here.</p>
+        <p id="draftRecoveryEmpty" class="hint">No other drafts are stored.</p>
+        <ul id="draftRecoveryList" class="draft-recovery__list"></ul>
+      </div>
+    </dialog>
+
     <dialog id="newProjectDialog" class="new-project-dialog">
       <form id="newProjectForm">
         <div class="example-browser__header">
@@ -444,7 +473,8 @@
           <fieldset class="new-project-dialog__targets">
             <legend>Target architecture</legend>
             <label><input type="radio" name="newProjectTarget" value="cartridge" checked /><span><strong>ColecoVision Cartridge</strong><small>Regular 8–32 KB ROM</small></span></label>
-            <label><input type="radio" name="newProjectTarget" value="sgm" /><span><strong>ColecoVision + SGM</strong><small>Super Game Module RAM and AY sound · experimental</small></span></label>
+            <label><input type="radio" name="newProjectTarget" value="starter" /><span><strong>Game starter</strong><small>A hero you move with the joystick, ready to redraw in the Assets tab</small></span></label>
+            <label><input type="radio" name="newProjectTarget" value="sgm" /><span><strong>ColecoVision + SGM</strong><small>Super Game Module: 20 KB of variables and AY sound · experimental</small></span></label>
             <label><input type="radio" name="newProjectTarget" value="megacart" /><span><strong>ColecoVision MegaCart</strong><small>Bank-switched cartridge · experimental</small></span></label>
             <label><input type="radio" name="newProjectTarget" value="fujinet" /><span><strong>ColecoVision FujiNet</strong><small>30 KB program + cartridge mailbox · experimental</small></span></label>
             <label><input type="radio" name="newProjectTarget" value="fujinet-appbank" /><span><strong>FujiNet APPBANK</strong><small>Resident program + switchable 8 KB pages · experimental</small></span></label>
@@ -496,6 +526,6 @@
       </form>
     </dialog>
 
-    <script type="module" src="./app.js?v=20261125-tv-slider"></script>
+    <script type="module" src="./app.js?v=20261128-draft-recovery"></script>
   </body>
 </html>

@@ -1,3 +1,5 @@
+import { STARTER_GAME_TEMPLATE } from "./starterGameTemplate.generated.js";
+
 const TEMPLATES = Object.freeze({
   cartridge: {
     label: "ColecoVision Cartridge",
@@ -6,13 +8,35 @@ const TEMPLATES = Object.freeze({
     medium: "rom",
     source: ["' ColecoVision cartridge", "text screen", "print at 10,11, \"NEW PROJECT\"", "screen on"].join("\n")
   },
+  starter: {
+    label: "Game starter: a hero you move with the joystick",
+    platform: "colecovision-cartridge",
+    memoryProfile: "colecovision_legacy_sdcc",
+    medium: "rom",
+    source: STARTER_GAME_TEMPLATE.source
+  },
   sgm: {
     label: "ColecoVision + Super Game Module",
     platform: "colecovision-cartridge",
     memoryProfile: "colecovision_legacy_sdcc",
     medium: "rom",
     experimental: true,
-    source: ["' ColecoVision Super Game Module project", "' AY channels A, B and C are provided by the SGM.", "text screen", "print at 8,11, \"SUPER GAME MODULE\"", "ay mute", "screen on"].join("\n")
+    source: [
+      "' ColecoVision + Super Game Module",
+      "' The memory line gives 20 KB of variables instead of 1 KB.",
+      "' A console without the module shows a notice instead of crashing.",
+      "memory \"colecovision-sgm\"",
+      "u8 Map[4096]",
+      "text screen",
+      "print at 8,10, \"SUPER GAME MODULE\"",
+      "' One soft note on the module's AY chip: channel 0, 440 Hz, fading out.",
+      "ay mute",
+      "ay mix tone 1 noise 0",
+      "ay tone 0, hz 440",
+      "ay envelope 0, 6000",
+      "ay volume 0, 16",
+      "screen on"
+    ].join("\n")
   },
   megacart: {
     label: "ColecoVision MegaCart",
@@ -127,7 +151,10 @@ export function createProjectFromTemplate(baseProject, { templateId = "cartridge
     projectFiles: [],
     generatedAsm: ""
   };
-  if (templateId === "megacart") {
+  if (templateId === "starter") {
+    // The hero's drawing travels with the project, so the Assets tab can open it.
+    for (const file of STARTER_GAME_TEMPLATE.files) project.projectFiles.push({ ...file, source: "template" });
+  } else if (templateId === "megacart") {
     const manifest = {
       version: 2,
       projectName: name,

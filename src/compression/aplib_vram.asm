@@ -167,14 +167,24 @@ aplib_vram_copy:
     res 6,h
     ld c,$bf
 aplib_copy_loop:
+    ; Pace VRAM read-ahead and the following write address as in ZX0.
     out (c),l
+    nop
     out (c),h
-    in a,($be)
-    out (c),e
-    out (c),d
-    out ($be),a
     inc hl
+    nop
+    nop
+    in a,($be)
+    nop
+    nop
+    nop
+    out (c),e
+    nop
+    out (c),d
     inc de
+    nop
+    nop
+    out ($be),a
     dec iy
     db $fd
     ld a,h

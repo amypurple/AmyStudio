@@ -2063,7 +2063,8 @@ other firmware targets. `wait` does not rewrite R1.
 Use `display off quiet` for a scene switch that must also stop all PSG output.
 It performs the same display-only blanking as `display off`, but first calls
 `AMY_MUTE_ALL`. Ordinary `display off` deliberately leaves music and effects
-running.
+running. `quiet` terminates the active OS7 sound areas; `display on` does not
+restart them, so issue `play sound` or `play song` again when playback should resume.
 
 ### Graphics modes
 
@@ -2324,6 +2325,10 @@ decompress zx2   Table   to vram.pattern ' official ZX2 stream, compact direct-t
 decompress aplib Table   to vram.pattern ' aPPack-compatible stream, direct to VRAM
 decompress exomizer Table to vram.pattern ' Exomizer 2 stream, direct to VRAM
 decompress msc1 Table to vram.pattern ' MSC1 four-byte sequence stream, direct to VRAM
+decompress amyz Table to vram.pattern ' standalone AMYZ stream: embedded 15-byte table
+decompress amyzt Table to vram.pattern ' AMYZ tiny stream: fixed buckets, no table
+decompress amyzshared Packed with table Widths to vram.pattern ' shared 15-byte table
+decompress amyzfast Packed with table Expanded to vram.pattern ' shared 45-byte table
 decompress rle   Table   to vram.color
 decompress mdkrle Table  to vram.name
 decompress pletter Asset  to vram.name
@@ -2367,6 +2372,19 @@ For declared project assets, prefer `decompress AssetName to vram.*`; Amy uses t
 
 `exomizer` reserves a 256-byte-aligned, 156-byte work table in RAM only when the project uses that codec. Its direct-VRAM decoder is 226 bytes. The generated `AMY_EXOMIZER_TABLE` address depends on the other runtime services: the reserved range is `AMY_EXOMIZER_TABLE` through `AMY_EXOMIZER_TABLE + $009B`. Never hard-code that address or overlap the range with globals, overlays, or scratch RAM; verify it in the generated ASM/RAM report. The picture compressor compares payload and decoder cost with RAW and the other codecs rather than assuming Exomizer is smaller.
 
+`msc1` uses literal packets and references to four-byte sequences in its compressed ROM/RAM stream. Its 72-byte direct-to-VRAM decoder never reads VRAM, making it simple and fast, but its compression is specialized and usually weaker than ZX0. Let the picture compressor compare payload plus decoder cost for each asset instead of selecting MSC1 globally.
+
+`amyz` reads the standalone `.amyz` form produced by Amy Studio's compression
+tools: a 15-byte fitted bucket table followed by the token stream. Its compact
+direct-to-VRAM decoder preserves IX. `amyzt` uses fixed buckets and therefore
+needs no table; it is useful when the decoder/table overhead matters more than
+the last few compressed bytes. `amyzshared` takes a raw AMYZ token stream and a
+shared 15-byte table; `amyzfast` takes the same token stream and its expanded
+45-byte table. Both explicit forms store the table pointer in Amy's scratch
+buffer for the duration of the call, so they do not reserve user RAM. They are
+intended for generated projects and are not inferred from standalone `.amyz`
+files. Do not substitute one representation for another.
+
 `upkr` uses a 221-byte arithmetic decoder and reserves a 256-byte-aligned,
 322-byte probability/work area only when the project needs it. The generated
 `AMY_UPKR_PROBS` range must not be hard-coded or overlapped. Amy accepts both
@@ -2375,8 +2393,6 @@ vram.*`, declared-asset, picture and MegaCart bank forms. UPKR is much slower
 than the LZ codecs, so use it for loading screens or blanked transitions rather
 than frame-time animation. Amy's managed decompression wrapper disables NMI for
 the call and restores the previous VDP register-1 state afterward.
-
-`msc1` uses literal packets and references to four-byte sequences in its compressed ROM/RAM stream. Its 68-byte direct-to-VRAM decoder never reads VRAM, making it simple and fast, but its compression is specialized and usually weaker than ZX0. Let the picture compressor compare payload plus decoder cost for each asset instead of selecting MSC1 globally.
 
 `merge Source count N to Target mask M xor X` is the safe Amy form of the old
 lib4ksa masked VRAM upload helper. Each byte written is `(source_byte & M) xor X`.
@@ -2590,6 +2606,11 @@ is clipped there; it never continues into the sprite attribute table.
 
 `put Source + Offset count N at X,Y` writes a runtime-selected slice of a ROM DATA block or byte array. Use fixed-width `data ... chars` rows plus an offset table for compact menus, status messages, and tilemap rows without one print routine per choice.
 
+With an explicit count, a bare 16-bit scalar is a pointer: after
+`MsgPtr = @ClearTxt`, `put MsgPtr count MsgLen at X,Y` reads from the
+address stored in `MsgPtr`. The caller must ensure that `MsgLen` bytes are
+readable there and fit the intended screen region. A zero count writes nothing.
+
 Dense `print at X,Y, ...` note:
 - When the first printed item is a string, Amy also accepts the natural BASIC form `print at X,Y "TEXT"`; following items still use commas.
 - Amy treats mixed-item `print at` as a source-level convenience and lowering feature
@@ -2776,6 +2797,52 @@ does not update VRAM, and performs no hidden NMI work. Call `update sprites`
 normally after changing the shadow table. Keep every layer inside a protected
 `sprites stable` range when sprite flicker is enabled.
 
+### Game objects (tiles and sprites drawn together)
+
+A game object is one logical actor or piece of scenery built from a NAME-table
+tile frame, hardware sprite layers, or both. Declaring it once keeps the tiles
+and the sprites aligned, so game code places a single thing instead of
+repeating coordinate arithmetic for every part.
+
+```basic
+data Knight object size 2,2 sprites 2
+  frame tiles 128,129,160,161 sprites 4,15,0,0, 8,6,0,-8
+  frame tiles 130,131,162,163 sprites 12,15,0,0, 8,6,4,-8
+end data
+
+draw object Knight frame Pose at TileX,TileY using sprite 4
+update sprites
+```
+
+- `size W,H` is the tile frame size in characters. `sprites N` is the number of
+  sprite layers, 1 to 8. Either part may be omitted, but not both.
+- Each `frame` lists `W*H` tile numbers in row order, then one
+  `pattern,color,dx,dy` group per sprite layer. `dx,dy` are constant pixel
+  offsets from the object's top-left corner, from -128 to 127.
+- `draw object Name frame F at TileX,TileY using sprite N` writes the tile frame
+  to the NAME table and sets sprite layers `N`, `N+1`, ... in the sprite shadow
+  table at the same position. Layers are written in source order, so the first
+  layer has the highest TMS9918 priority. `frame F` may be omitted for frame 0.
+- An object declared without `size` has no tiles and is placed in pixels, in the
+  same `Y,X` order as `set sprite`: `draw object Spark frame F to Y,X using sprite 6`.
+- `erase object Name at TileX,TileY with Tile using sprite N` fills the tile
+  area with `Tile` and hides the sprite layers. A sprite-only object uses
+  `erase object Name using sprite N`.
+
+The first sprite is a compile-time constant; the frame is a constant or a plain
+variable; coordinates are byte expressions and are read once per layer and per
+erased row, so keep them free of side effects. Constant frames are range-checked.
+
+Objects are lowered at compile time to `put ... frame size`, `fill ... count`,
+`set sprite ... tile ... offset`, `set sprite ... to`, and `hide sprite`. They add
+no runtime routine and no RAM. ROM cost is the tile frames, a word table when
+there are several tile frames, and one byte table for each sprite field that
+actually changes between frames; fields that stay constant become literals.
+As with every sprite statement, call `update sprites` afterwards, and upload the
+tile and sprite patterns yourself (`copy ... to vram.pattern`, `define sprites`).
+The Object Composer (Studio menu: **Graphics > Object Composer**) draws these
+objects and writes this data for you.
+
 Literal sprite indexes must be in `0..31`; an out-of-range literal is a compile error. The full setter, single-field setters/getters, `hide sprite`, and named-hitbox collision operands accept byte-sized runtime index expressions. Constant forms still fold to direct shadow-table addresses. Multi-sprite field lists and partial clear/update ranges remain constant-only compile-time operations.
 
 After changing shadow entries, call `update sprites`.  
@@ -2802,9 +2869,13 @@ sprites stable 0 to 2
 sprites flicker on
 ```
 
-The stable range is uploaded first in its original relative order. Other active
-sprites rotate fairly after overflow. Version 1 accepts one stable range in
-`0..31`; omit it when every active sprite may rotate. `sprites flicker off`
+The stable range is uploaded first in its original relative order, ahead of
+every non-stable sprite. It must be one contiguous range in `0..31`; omit it
+when every active sprite may rotate. After a reported overflow, the runtime
+advances the starting index for the non-stable sprites. It rotates the whole
+non-stable list, not just the sprites competing on a particular scanline, so
+it does not guarantee a minimum visibility rate or prevent consecutive
+dropped frames. `sprites flicker off`
 returns the next full update to ordinary logical-index order. A project using
 flicker cannot use `update sprites from ... count ...`, because a partial upload
 cannot preserve the complete priority order and terminator safely.
@@ -3356,6 +3427,14 @@ end data
 `data Name bytes ...` and `data Name bytes = ...` are equivalent. Do not use
 `data Name bytes: ...`; `:` is reserved for labels.
 
+Prefix a compile-time word value with `#` to emit exactly two bytes, low
+byte first, inside a byte stream. For example,
+`data FeatureData bytes 5,6,#$0123` emits `05 06 23 01`.
+`#NamedConstant` works the same way, even if the constant fits in a byte.
+Marked values must fit in -32768 to 65535. Byte indexing still uses byte
+offsets; use `data ... words` for uniformly word-indexed tables. Bare wide
+values still expand for compatibility; prefer the explicit marker.
+
 Prefer the one-line form for short `bytes`, `words`, or `chars` tables. It needs
 no `end data` and is also
 understood by Amy Studio's graphics editors. Use `end data` when values span
@@ -3646,7 +3725,9 @@ being calculated, and argument order in the source does not affect the call.
 - Supported argument registers are `a`, `b`, `c`, `d`, `e`, `h`, `l`, `hl`, `de`, and `bc`.
 - `address of` requires `hl`, `de`, or `bc`.
 - A raw ASM routine returns with `ret` and may destroy registers and flags unless its own contract
-  says otherwise. Preserve `IX`, `IY`, and `SP` unless the routine explicitly owns them.
+  says otherwise. In a routine with an active Amy stack frame, `call asm` saves and restores `IX`
+  around the call. Preserve `IY` and `SP`, and preserve `IX` in inline ASM that is not reached through
+  this bridge.
 - `call asm` is a statement and does not capture a return register. Return a value by writing
   through an address argument or into a documented global. Use an Amy `function` when a typed
   expression result is required.
@@ -3920,6 +4001,10 @@ false, and the right side of `or` is skipped when the left side is true.
 | `if timer Name then Statement` | Test and consume a timer signal in normal code |
 | `animation Name using Meta every N updates` | Declare a cooperative metasprite animation with two bytes of state |
 | `update animation Name to Y,X using sprite I` | Advance and render that animation; call `update sprites` separately |
+| `data Name object size W,H sprites N` | Declare a game object made of a tile frame and/or sprite layers |
+| `draw object Name frame F at TileX,TileY using sprite I` | Put the tile frame and align the sprite layers on that tile position |
+| `draw object Name frame F to Y,X using sprite I` | Draw a sprite-only object at pixel coordinates |
+| `erase object Name at TileX,TileY with Tile using sprite I` | Fill the object's tile area and hide its sprite layers |
 | `text screen` | Standard 32x24 text/tile bootstrap |
 | `tile screen` | Mode 2 tile bootstrap with duplicated patterns and 8 color bytes per tile |
 | `bitmap screen` / `bitmap screen color $F0` | Drawable bitmap surface for `pset`, `line`, `circle`; default color is `$F0` |
@@ -4740,6 +4825,8 @@ then restores the previous bank.
 
 ## Super Game Module AY sound
 
+For the module's memory see [Super Game Module RAM](#super-game-module-ram).
+
 A project that declares `target.hardware: ["sgm1"]` gains the `sgm-ay`,
 `sgm-ram-upper`, and `sgm-ram-lower` capabilities. The New Project dialog can
 create this configuration as **ColecoVision + SGM**. MegaCart projects may add
@@ -4766,3 +4853,70 @@ registers 8, 9, and 10. These commands use the SGM ports `$50` (register), `$51`
 (write), and `$52` (read), and are rejected when the project does not declare
 SGM hardware. Existing PSG, BIOS sound, Tiny Sound, and VoxPCM commands retain
 their original SN76489 behavior.
+
+### Friendly AY statements
+
+The same chip can be driven without register numbers. Channels are 0, 1 and 2
+(A, B and C on the chip) and must be constants.
+
+```basic
+ay mute
+ay mix tone 3 noise 4       ' channels 0 and 1 play tone, channel 2 plays noise
+ay tone 0, hz 440           ' constant frequency, converted at compile time
+ay tone 1, Period           ' or a 16-bit period, 1 to 4095
+ay volume 0, 12             ' 0 silent, 15 loudest
+ay noise 17                 ' 0 (hiss) to 31 (rumble)
+ay envelope 0, 6000         ' shape, period
+ay volume 1, 16             ' 16 = follow the envelope
+```
+
+| Statement | Effect |
+|---|---|
+| `ay tone Channel, Period` | Tone period, 1 to 4095. Period = 111861 / hertz |
+| `ay tone Channel, hz Frequency` | Constant frequency, 28 Hz and up; the compiler computes the period |
+| `ay volume Channel, Level` | 0 to 15, or 16 to follow the envelope. Unlike `psg volume`, a higher number is louder |
+| `ay noise Period` | Noise period, 0 to 31 |
+| `ay mix tone Mask noise Mask` | Which channels sound: add 1, 2 and 4 for channels 0, 1 and 2. Constant masks; the compiler handles the chip's inverted bits |
+| `ay envelope Shape, Period` | Starts the envelope. Shape 0 fades out once, 8 repeats a falling sawtooth, 12 a rising one, 14 a triangle. Period is 16-bit; a larger number is slower |
+
+Each statement compiles to inline port writes, the same code as the matching
+`ay write` lines, with no runtime routine. A tone is heard only when its channel
+is enabled in `ay mix` and its volume is above 0.
+
+## Super Game Module RAM
+
+One line gives a program the module's memory:
+
+```basic
+memory "colecovision-sgm"
+
+u8 Map[8192]
+u16 Scores[100]
+```
+
+- Program variables move to `$2000-$6FFF`: 20,480 bytes instead of about 900.
+- OS7, the stack and the Amy runtime keep their usual addresses at `$7000` and
+  above, so BIOS calls, sprites, sound and controllers work unchanged.
+- The line also enables the AY statements; no project setting is needed. The
+  New Project dialog's **ColecoVision + Super Game Module** template starts with it.
+- `if defined AMY_HAS_SGM_RAM` lets shared source adapt.
+
+What the compiler adds at the cartridge entry point (155 bytes):
+
+1. It turns the VDP interrupt off and copies the console's 1 KB of RAM into the
+   module, so the OS7 variables set up by the BIOS survive the switch.
+2. It maps the module's RAM with port `$53`.
+3. It checks that the RAM answers. On a console without the module it restores
+   the console's own RAM, shows **THIS GAME NEEDS THE SUPER GAME MODULE**, and
+   stops, instead of running with missing memory.
+
+Limits of this first version:
+
+- The BIOS stays mapped. The module's lower 8 KB (`$0000-$1FFF`, port `$7F`)
+  is not used, because Amy programs rely on OS7.
+- Tested with the `colecovision-cartridge` and `colecovision-megacart` targets.
+  MegaCart banking and module RAM are independent. FujiNet targets are untested.
+- Variables are cleared at start, which takes about a tenth of a second for
+  the whole window.
+- On an ADAM the same addresses are the computer's own RAM, so the program
+  runs without a module.

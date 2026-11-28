@@ -26,6 +26,7 @@ msc1_next:
     ld b,a
 msc1_literal_loop:
     outi
+    nop                     ; OUTI + JR NZ is 28 T; keep VRAM writes >= 29 T
     jr nz,msc1_literal_loop
     jr msc1_next
 
@@ -50,12 +51,15 @@ msc1_repeat_loop:
     ld a,(hl)
     out (c),a
     inc hl
+    nop                     ; next LD + OUT would otherwise arrive after only 25 T
     ld a,(hl)
     out (c),a
     inc hl
+    nop
     ld a,(hl)
     out (c),a
     inc hl
+    nop
     ld a,(hl)
     out (c),a
     dec hl

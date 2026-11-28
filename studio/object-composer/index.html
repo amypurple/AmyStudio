@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Amy Object Composer</title>
+  <link rel="icon" href="../favicon.ico" />
+  <link rel="stylesheet" href="./style.css?v=20261127-object-composer" />
+</head>
+<body>
+  <header class="bar">
+    <h1>Object Composer</h1>
+    <label class="field field--name">
+      <span>Name</span>
+      <input id="objectName" type="text" maxlength="24" spellcheck="false" autocomplete="off" />
+    </label>
+    <label class="field">
+      <span>Tiles wide</span>
+      <select id="objectWidth"></select>
+    </label>
+    <label class="field">
+      <span>Tiles high</span>
+      <select id="objectHeight"></select>
+    </label>
+    <label class="field">
+      <span>Sprite layers</span>
+      <select id="layerCount"></select>
+    </label>
+    <div class="bar__actions">
+      <button id="btnNew" type="button">New</button>
+      <button id="btnImportPicture" type="button" title="Turn a PNG, GIF or JPEG into this frame's tiles; colours that do not fit go to sprite layers">Import picture</button>
+      <button id="btnOpenFile" type="button">Open file</button>
+      <button id="btnSaveFile" type="button">Save file</button>
+      <button id="btnOpenStudio" type="button">Open from Studio</button>
+      <button id="btnSendStudio" type="button" class="primary">Send to Studio</button>
+    </div>
+    <input id="fileInput" type="file" accept=".json,application/json" hidden />
+    <input id="pictureInput" type="file" accept="image/*" hidden />
+  </header>
+
+  <main class="work">
+    <section class="tools" aria-label="Drawing tools">
+      <h2>Tool</h2>
+      <div class="toolgrid" role="radiogroup" aria-label="Tool">
+        <button type="button" class="tool" data-tool="pencil" role="radio" title="Pencil (B)">Pencil</button>
+        <button type="button" class="tool" data-tool="eraser" role="radio" title="Eraser (E)">Eraser</button>
+        <button type="button" class="tool" data-tool="fill" role="radio" title="Fill (F)">Fill</button>
+        <button type="button" class="tool" data-tool="pick" role="radio" title="Pick a colour (I)">Pick</button>
+        <button type="button" class="tool" data-tool="move" role="radio" title="Move the sprite layer (M)">Move</button>
+      </div>
+      <h2>Draw on</h2>
+      <div id="targets" class="targets" role="radiogroup" aria-label="Layer to draw on"></div>
+      <h2>Colour</h2>
+      <div id="palette" class="palette" role="radiogroup" aria-label="TMS9918A colour"></div>
+      <p id="colorHint" class="hint"></p>
+      <div class="row">
+        <button id="btnUndo" type="button" title="Undo (Ctrl+Z)">Undo</button>
+        <button id="btnRedo" type="button" title="Redo (Ctrl+Y)">Redo</button>
+      </div>
+      <h2>Change the layer</h2>
+      <div class="shapegrid" aria-label="Flip, shift, copy">
+        <button type="button" data-transform="flip-h" title="Mirror left to right">Flip ↔</button>
+        <button type="button" data-transform="flip-v" title="Mirror top to bottom">Flip ↕</button>
+        <button type="button" data-transform="left" aria-label="Shift pixels left">←</button>
+        <button type="button" data-transform="right" aria-label="Shift pixels right">→</button>
+        <button type="button" data-transform="up" aria-label="Shift pixels up">↑</button>
+        <button type="button" data-transform="down" aria-label="Shift pixels down">↓</button>
+        <button id="btnCopyLayer" type="button" title="Copy this layer of this frame (Ctrl+C)">Copy</button>
+        <button id="btnPasteLayer" type="button" title="Paste into this layer of this frame (Ctrl+V)">Paste</button>
+        <button type="button" data-transform="clear" title="Erase this layer in this frame">Clear</button>
+      </div>
+    </section>
+
+    <section class="stage" aria-label="Drawing">
+      <div class="stage__bar">
+        <button id="btnZoomOut" type="button" aria-label="Zoom out">−</button>
+        <output id="zoomLabel"></output>
+        <button id="btnZoomIn" type="button" aria-label="Zoom in">+</button>
+        <button id="btnGrid" type="button" class="tog" aria-pressed="true">Grid</button>
+        <button id="btnOnion" type="button" class="tog" aria-pressed="false" title="Show the previous frame faintly behind this one">Onion skin</button>
+        <label class="field field--inline">
+          <span>Backdrop</span>
+          <select id="backdrop"></select>
+        </label>
+        <span id="cursorLabel" class="stage__cursor"></span>
+      </div>
+      <div id="stageScroll" class="stage__scroll">
+        <canvas id="stageCanvas" aria-label="Object drawing area"></canvas>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="side" aria-label="Frames and export">
+      <h2>Frames</h2>
+      <div id="frames" class="frames"></div>
+      <div class="row">
+        <button id="btnAddFrame" type="button">Add</button>
+        <button id="btnCopyFrame" type="button">Duplicate</button>
+        <button id="btnDeleteFrame" type="button">Delete</button>
+        <button id="btnPlay" type="button" class="tog" aria-pressed="false">Play</button>
+      </div>
+      <label class="field field--inline">
+        <span>Frame time (ms)</span>
+        <input id="frameMs" type="number" min="20" max="2000" step="10" />
+      </label>
+
+      <h2>Sprite layer</h2>
+      <div id="layerPanel" class="layerpanel">
+        <div class="nudge">
+          <button type="button" data-nudge="0,-1" aria-label="Move layer up">▲</button>
+          <button type="button" data-nudge="-1,0" aria-label="Move layer left">◀</button>
+          <output id="layerOffset"></output>
+          <button type="button" data-nudge="1,0" aria-label="Move layer right">▶</button>
+          <button type="button" data-nudge="0,1" aria-label="Move layer down">▼</button>
+        </div>
+      </div>
+
+      <h2>In the game</h2>
+      <div class="grid2">
+        <label class="field"><span>First tile</span><input id="baseTile" type="number" min="0" max="255" /></label>
+        <label class="field"><span>Blank tile</span><input id="blankTile" type="number" min="0" max="255" /></label>
+        <label class="field"><span>First sprite pattern</span><input id="baseSpritePattern" type="number" min="0" max="252" step="4" /></label>
+        <label class="field"><span>First sprite</span><input id="firstSprite" type="number" min="0" max="31" /></label>
+      </div>
+      <ul id="checks" class="checks"></ul>
+
+      <h2>Amy source</h2>
+      <pre id="code" class="code" tabindex="0"></pre>
+      <div class="row">
+        <button id="btnCopyCode" type="button">Copy</button>
+        <button id="btnDownloadCode" type="button">Download .alexis</button>
+        <button id="btnDemo" type="button" title="A complete program that shows this object and moves it with the joystick">Demo program</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="studioDialog" class="dialog">
+    <form method="dialog">
+      <h2>Open from Studio</h2>
+      <div id="studioFiles" class="dialog__list"></div>
+      <div class="row row--end"><button type="submit">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="demoDialog" class="dialog dialog--wide">
+    <form method="dialog">
+      <h2>Demo program</h2>
+      <p class="hint">A complete Amy program: it loads this object and moves it with the joystick. Paste it into a new Studio project and compile.</p>
+      <pre id="demoCode" class="code" tabindex="0"></pre>
+      <div class="row row--end">
+        <button id="btnCopyDemo" type="button" class="primary">Copy</button>
+        <button id="btnDownloadDemo" type="button">Download .alexis</button>
+        <button type="submit">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./app.js?v=20261127-object-composer"></script>
+</body>
+</html>

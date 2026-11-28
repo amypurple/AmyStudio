@@ -1362,6 +1362,8 @@ export function finalizeAmyTranspile({
 
   const headerBlocks = [];
   if (declarations.length) headerBlocks.push(declarations.join("\n"));
+  // Tells the link step to emit the Super Game Module RAM startup.
+  if (ramLayout?.id === "colecovision-sgm") headerBlocks.push("AMY_SGM_RAM EQU 1");
   if (runtimeDeclarations.length) {
     const layoutLines = ["; --- Amy runtime RAM variables ---"];
     if (ramLayout) {
@@ -1673,7 +1675,7 @@ export function finalizeAmyTranspile({
     : initRoutine;
   const asmBody = [headerBlocks.join("\n\n"), runtimeMarkers.join("\n"), mappedOptimizedBody.join("\n"), emittedInitRoutine, mode2ThirdsHelperBlock, mode2ColorFillHelperBlock, numericHelperBlock, numericDefaultWidthHelperBlock, numericCompactHelperBlock, fp5FriendlyHelperBlock, textDataBlock, romDataBlock].filter(Boolean).join("\n\n");
   const stackHeadroomBytes = ramLayout?.stackTop != null
-    ? Math.max(0, ramLayout.stackTop - nextRamAddress)
+    ? Math.max(0, ramLayout.stackTop - (ramLayout.stackFloor ?? nextRamAddress))
     : null;
   const recommendedStackReserveBytes = ramLayout?.recommendedStackReserveBytes || 0;
   if (stackHeadroomBytes != null && recommendedStackReserveBytes > 0 && stackHeadroomBytes < recommendedStackReserveBytes) {

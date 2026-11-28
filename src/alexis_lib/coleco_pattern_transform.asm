@@ -3,7 +3,7 @@
 ; -----------------------------------------------------------------------------
 
 ; BIOS graphic transform helpers use the ROM header work buffer pointer.
-; Amy sets that pointer to AMY_BUFFER32/$7000 in the generated cartridge header.
+; Amy allocates that pointer safely in the generated cartridge header.
 ; Input: DE = source pattern index, HL = destination pattern index, BC = count.
 
 AMY_REFLECT_PATTERN_VERTICAL:
@@ -26,10 +26,14 @@ AMY_REFLECT_PATTERN_HORIZONTAL:
     pop hl
     pop de
     pop bc
+    ld a,($73C3)
+    bit 1,a
+    jr z,AMY_REFLECT_PATTERN_HORIZONTAL_DONE
     ; OS7's Graphics II color path reverses the bytes into WORK_BUFFER+8 but
     ; PUT_COLOR mistakenly uploads WORK_BUFFER. Flip the color table directly.
     ld a,4
     call $1F6D
+AMY_REFLECT_PATTERN_HORIZONTAL_DONE:
     pop iy
     pop ix
     ret

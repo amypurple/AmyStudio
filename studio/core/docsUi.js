@@ -55,6 +55,26 @@ export const DOCS = [
     path: "../docs/graphics-workflow.md"
   },
   {
+    id: "assets-and-tools",
+    label: "Assets and Tools",
+    path: "../docs/assets-and-tools.md"
+  },
+  {
+    id: "accuracy-and-speed",
+    label: "Accuracy and Speed",
+    path: "../docs/accuracy-and-speed.md"
+  },
+  {
+    id: "object-composer",
+    label: "Object Composer",
+    path: "../docs/object-composer.md"
+  },
+  {
+    id: "super-game-module",
+    label: "Super Game Module",
+    path: "../docs/super-game-module.md"
+  },
+  {
     id: "audio-workflow",
     label: "Audio Workflow",
     path: "../docs/audio-workflow.md"
@@ -344,7 +364,9 @@ export function createDocsUi({ els, setStatus }) {
   function prepareReleaseDoc(markdown, doc) {
     let text = String(markdown || "");
     if (doc?.id === "language") {
-      text = text.replace(/\n## Removed Forms Reference[\s\S]*$/i, "\n");
+      // Hide only that section. Cutting to the end of the file also hid every
+      // section after it: MegaCart banks, native ADAM, Super Game Module.
+      text = text.replace(/\n## Removed Forms Reference[\s\S]*?(?=\n## |$)/i, "\n");
     }
     return text;
   }

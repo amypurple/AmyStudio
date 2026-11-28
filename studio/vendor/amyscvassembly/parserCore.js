@@ -35,6 +35,43 @@ function startsSingleQuotedLiteral(line, index) {
     return false;
 }
 
+// Alternate spellings that other Z80 assemblers accept and that old sources
+// use. They are rewritten to the canonical form before tokenizing:
+//   sub a,b / and a,n / xor a,(hl) / or a,c / cp a,n   ->  sub b ...
+//   add b / adc n / sbc (hl)                           ->  add a,b ...
+//   jp hl / jp ix / jp iy                              ->  jp (hl) ...
+//   (ix) / (iy) with no displacement                   ->  (ix+0) / (iy+0)
+export function normalizeZ80Spelling(line) {
+    const text = String(line || '');
+    if (text.includes('"') || text.includes("'")) return text;
+    const match = /^(\s*(?:[A-Za-z_.@?$][\w.@?$]*:)?\s*)([A-Za-z]+)(\s+)(.*)$/.exec(text);
+    if (!match) return text;
+    const [, lead, mnemonic, gap] = match;
+    let operands = match[4];
+    const name = mnemonic.toLowerCase();
+    // A symbol that happens to be named like an instruction: `add EQU 5`.
+    if (/^(?:equ|=|set|defl|db|dw|ds|defb|defw|defs|macro)\b|^[:=]/i.test(operands)) return text;
+    if (name === 'jp') {
+        const pair = /^(hl|ix|iy)\s*$/i.exec(operands);
+        return pair ? `${lead}${mnemonic}${gap}(${pair[1]})` : text;
+    }
+    operands = operands.replace(/\(\s*(ix|iy)\s*\)/gi, '($1+0)');
+    if (/^(sub|and|xor|or|cp)$/.test(name)) {
+        operands = operands.replace(/^a\s*,\s*(?=\S)/i, '');
+    } else if (/^(add|adc|sbc)$/.test(name)) {
+        // One operand means the accumulator; commas inside parentheses do not count.
+        let depth = 0;
+        let hasComma = false;
+        for (const ch of operands) {
+            if (ch === '(') depth += 1;
+            else if (ch === ')') depth -= 1;
+            else if (ch === ',' && depth === 0) hasComma = true;
+        }
+        if (!hasComma && operands.trim()) operands = `a,${operands}`;
+    }
+    return `${lead}${mnemonic}${gap}${operands}`;
+}
+
 // Z80 uses both quoted literals and apostrophes in alternate registers (AF').
 // Only an apostrophe in operand position with a matching closer starts a literal.
 export function scanAsmLine(line, { maskQuoted = false } = {}) {
@@ -355,7 +392,7 @@ export class Lexer {
         const lines = this.code.split('\n');
         for (let lineNum = 0; lineNum < lines.length; lineNum++) {
             const line = lines[lineNum];
-            let trimmedLine = scanAsmLine(line).trim();
+            let trimmedLine = normalizeZ80Spelling(scanAsmLine(line)).trim();
             if (!trimmedLine) continue;
 
             // Match tokens, handling shadow register notation (A', B', BC', DE', HL', AF')

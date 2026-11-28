@@ -1,6 +1,7 @@
 import { createProjectFileCreationAddon } from "./addons/projectFileCreationAddon.js";
 import { createProjectFileDsoundAddon } from "./addons/projectFileDsoundAddon.js?v=20260918-files-audit";
 import { isGraphicsEditorsProjectFile, parseGraphicsEditorsConfig } from "./graphicsEditorMetadata.js?v=20260808-inline-byte-data";
+import { inferGraphicsEditorsFromSource, mergeInferredEditors } from "./graphicsEditorInference.js?v=20261127-source-inference";
 import { TMS9918_PALETTE, drawTmsTileToContext } from "./graphicsTms9918.js?v=20260724-compact-mode2-colors";
 import { isEditableProjectTextPath, openProjectTextEditor } from "./projectFileTextEditor.js?v=20260729-project-asm-editor";
 import { inspectProjectSoundFile, inspectSoundTableSource } from "./soundTableInspector.js?v=20260912-song-timeline";
@@ -2721,26 +2722,63 @@ export function createProjectFileUiHelpers({
     if (open) graphicsEditors.openGraphicsEditorsConfig(entry);
   }
   function scanEditorsJsonProjectFile({ open = false } = {}) {
-    const inferred = inferEditorsFromProjectFiles();
-    if (!inferred.length) {
-      createEditorsJsonProjectFile({ open: true });
-      setStatus("No obvious graphics project files found. Created a starter editors.json.");
+    // Two sources of truth: what the program uploads to the VDP (most
+    // reliable) and, for files the program does not mention, their names.
+    const project = getProject();
+    const fromSource = inferGraphicsEditorsFromSource(project.sourceText || "", {
+      files: (project.projectFiles || []).filter((file) => !isGraphicsEditorsProjectFile(file)).map((file) => {
+        const codec = String(file.codec || "raw").toLowerCase();
+        return {
+          name: normalizeProjectFilePath(file.path).slice("@project/".length),
+          length: codec === "raw" && !/\.(zx0|zx1|zx2|zx7|aplib|mlz|megalz|exo|exomizer|upkr|upk|msc1|dan1|dan2|dan3|pletter|plet5|lzf|rle|mdkrle|bitbuster|nibble|amyz)$/i.test(file.path)
+            ? projectFileBytes(file).length
+            : null
+        };
+      })
+    });
+    const inferred = [...fromSource.editors, ...mergeInferredEditors(fromSource.editors, inferEditorsFromProjectFiles())];
+    const unresolved = fromSource.skipped.map((item) => ({ line: item.line, statement: item.text, reason: item.reason }));
+    const unresolvedText = unresolved.length
+      ? " " + unresolved.length + " upload" + (unresolved.length === 1 ? "" : "s") + " could not be mapped (listed under \"unresolved\" in editors.json)."
+      : "";
+    const existing = editorsJsonEntry();
+    if (!inferred.length && !existing) {
+      createEditorsJsonProjectFile({ open });
+      setStatus("No graphics uploads or graphics files found. Created a starter editors.json." + unresolvedText);
       return;
     }
-    const existing = editorsJsonEntry();
     let editors = inferred;
+    let added = inferred.length;
+    let raw = {};
     if (existing) {
-      const config = parseGraphicsEditorsConfig(existing, projectFileBytes(existing));
-      const seen = new Set(config.editors.map((editor) => String(editor.name || "").toLowerCase()));
-      const additions = inferred.filter((editor) => !seen.has(String(editor.name || "").toLowerCase()));
-      if (!additions.length) {
-        setStatus("editors.json already has entries for detected graphics files.");
+      let config;
+      try {
+        const bytes = projectFileBytes(existing);
+        config = parseGraphicsEditorsConfig(existing, bytes);
+        raw = JSON.parse(new TextDecoder().decode(bytes));
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+          throw new Error("Expected an editors.json object.");
+        }
+      } catch (error) {
+        setStatus(`editors.json was not changed: ${error.message || error}`);
+        return;
+      }
+      const additions = mergeInferredEditors(Array.isArray(raw.editors) ? raw.editors : config.editors, inferred);
+      if (!additions.length && JSON.stringify(raw.unresolved) === JSON.stringify(unresolved.length ? unresolved : undefined)) {
+        setStatus("editors.json already covers every graphics upload found in the program." + unresolvedText);
         if (open) graphicsEditors.openGraphicsEditorsConfig(existing);
         return;
       }
-      editors = [...config.editors, ...additions];
+      editors = [...(Array.isArray(raw.editors) ? raw.editors : config.editors), ...additions];
+      added = additions.length;
     }
-    const entry = upsertEditorsJson({ version: 1, editors }, existing ? "Added detected editors to editors.json." : "Created editors.json from detected graphics files.");
+    const config = { ...raw, version: raw.version ?? 1, editors };
+    if (unresolved.length) config.unresolved = unresolved;
+    else delete config.unresolved;
+    const message = added
+      ? (existing ? "Added " : "Created editors.json with ") + added + " editor" + (added === 1 ? "" : "s") + " found in the program."
+      : "Updated editors.json scan diagnostics.";
+    const entry = upsertEditorsJson(config, message + unresolvedText);
     if (open) graphicsEditors.openGraphicsEditorsConfig(entry);
   }
 

@@ -1034,6 +1034,7 @@ export class Z80Optimizer {
                 const optimized = [];
                 let pc = this.assembler.firstOrg || 0;
                 const newSymbolTable = {};
+                let policySymbolNames = null;
                 let timingSensitiveRegion = false;
                 let userAsmRegion = false;
                 let relaxedUserAsmRegion = false;
@@ -1251,11 +1252,16 @@ export class Z80Optimizer {
                                 const targetAddr = resolveBranchTarget(lastOp);
                                 const targetNamesForPolicy = [targetLabel, String(lastOp.value || ''), token.sourceLine || ''];
                                 if (targetAddr !== null && targetAddr !== undefined) {
-                                    for (const [name, addr] of Object.entries(newSymbolTable || {})) {
-                                        if (addr === targetAddr) targetNamesForPolicy.push(name);
+                                    // Only names that can satisfy the timing policy below matter, and
+                                    // they are collected once per pass. Walking both whole symbol
+                                    // tables for every JP made this pass quadratic.
+                                    if (!policySymbolNames) {
+                                        const policyName = /^(?:mdkrle_|pletter_|bitbuster|zx[07]_|dan[0-3]?_|nibble_|lzf_)\S*(?:loop|copy|write|vram)/i;
+                                        policySymbolNames = Object.keys(this.symbolTable || {}).filter((name) => policyName.test(name));
                                     }
-                                    for (const [name, addr] of Object.entries(this.symbolTable || {})) {
-                                        if (addr === targetAddr) targetNamesForPolicy.push(name);
+                                    for (const name of policySymbolNames) {
+                                        if (newSymbolTable && newSymbolTable[name] === targetAddr) targetNamesForPolicy.push(name);
+                                        if (this.symbolTable[name] === targetAddr) targetNamesForPolicy.push(name);
                                     }
                                 }
                                 const isVdpTimingSensitiveTarget = /(?:^|\s)(?:mdkrle_|pletter_|bitbuster|zx[07]_|dan[0-3]?_|nibble_|lzf_)\S*(?:loop|copy|write|vram)/i.test(targetNamesForPolicy.join(' '));

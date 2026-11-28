@@ -254,8 +254,27 @@ export function createTypeSymbolHelpers(ctx) {
     return `${instruction[1]}${instruction[2]}${rewrittenOperands}${comment}`;
   }
 
+  // In Z80 assembly an operand wholly inside parentheses is a memory access:
+  // `ld de,(100 + 200)` reads the word stored at address 300. A constant
+  // expression the user wrote in parentheses must stay an immediate value, so
+  // it is emitted as `0+(100 + 200)`.
+  function isWhollyParenthesized(text) {
+    const trimmed = String(text || "").trim();
+    if (!trimmed.startsWith("(") || !trimmed.endsWith(")")) return false;
+    let depth = 0;
+    for (let index = 0; index < trimmed.length; index += 1) {
+      if (trimmed[index] === "(") depth += 1;
+      else if (trimmed[index] === ")") {
+        depth -= 1;
+        if (depth === 0 && index < trimmed.length - 1) return false;
+      }
+    }
+    return depth === 0;
+  }
+
   function symbolOrValue(token) {
-    return rewriteUserSymbolsInExpression(normalizeExpression(token));
+    const text = rewriteUserSymbolsInExpression(normalizeExpression(token));
+    return isWhollyParenthesized(text) ? `0+${String(text).trim()}` : text;
   }
 
   function resolveAddressSymbol(token) {

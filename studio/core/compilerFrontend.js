@@ -112,7 +112,14 @@ export function inferControllerBackendFromSource(sourceText) {
 
 export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
   const text = sourceText || "";
-  const codeText = stripAmyCommentsForCapabilityScan(text);
+  // Statements may follow "then", "else" or ":" on the same line. The scans
+  // below look for statements at the start of a line, so each inline
+  // statement gets its own line first; otherwise "if Ready then backdrop red"
+  // reserved no RAM for the backdrop shadow and the runtime cell landed on
+  // the first user variable.
+  const codeText = stripAmyCommentsForCapabilityScan(text)
+    .replace(/\b(then|else)[ \t]+(?=\S)/gi, "$1\n")
+    .replace(/[ \t]:[ \t]+(?=\S)/g, "\n");
   const needsCompleteDefaultAscii = Array.from(text.matchAll(/"(?:""|[^"])*"/g), (match) => match[0])
     .some((literal) => /[}~\x7F]/.test(literal));
   const constBytes = new Map();
@@ -138,7 +145,8 @@ export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
   const needs120c = /^\s*120\s+colors\s+(?:on|off)\s*$/im.test(codeText) ||
     /\bAMY_120C_(?:ON|OFF|UPDATE)\b/i.test(text);
   const needsEnlargePattern = /\bAMY_ENLARGE_PATTERN\b/i.test(text) ||
-    /^\s*enlarge\s+pattern\b/im.test(codeText);
+    /^\s*enlarge\s+pattern\b/im.test(codeText) ||
+    /\bcall\s+(?:\$1F73\b|ENLARGE_PATTERN\b)/i.test(codeText);
   const usesHalt = /\bhalt\b/i.test(text);
   const usesWaitVblank = /^\s*wait\s*(?:'.*)?$/im.test(text) ||
     /\bwait\s+vblanks?\b/i.test(text) ||

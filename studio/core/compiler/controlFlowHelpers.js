@@ -617,7 +617,11 @@ export function createControlFlowHelpers(ctx) {
     const value = numericEvaluator(raw);
     if (!Number.isFinite(value)) return token;
     const encoded = Math.round(value * (isFix16_16 ? 65536 : 256));
-    if (isFix16_16 && (encoded < -0x80000000 || encoded > 0x7FFFFFFF)) return token;
+    // A literal the fixed type cannot hold has no encoding. Returning the
+    // text unchanged let 32768.0 be compared as the raw integer 32768 (0.5 in
+    // 16.16); the comparison is refused instead.
+    if (isFix16_16 && (encoded < -0x80000000 || encoded > 0x7FFFFFFF)) return null;
+    if (isFix8_8 && (encoded < -0x8000 || encoded > 0xFFFF)) return null;
     return String(encoded);
   }
 
@@ -680,6 +684,7 @@ export function createControlFlowHelpers(ctx) {
     const initialRightDeclared = resolveDeclaredValueType(rightToken);
     leftToken = coerceSimpleLiteralForFixedCompare(leftToken, initialRightDeclared);
     rightToken = coerceSimpleLiteralForFixedCompare(rightToken, initialLeftDeclared);
+    if (leftToken === null || rightToken === null) return null;
     const leftDomainDeclared = initialLeftDeclared || inferLiteralDeclaredType(leftToken);
     const rightDomainDeclared = initialRightDeclared || inferLiteralDeclaredType(rightToken);
     const compareNumericEvaluator = typeof tryEvaluateCompileTimeNumericExpression === "function"

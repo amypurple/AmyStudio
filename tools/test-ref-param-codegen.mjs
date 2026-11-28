@@ -451,7 +451,7 @@ const sceneDeclarationResult = transpileAmy(sceneDeclarationSource);
 check("scene declarations create typed IDs and active-part metadata", () => {
   assert.equal(sceneDeclarationResult.ok, true, sceneDeclarationResult.log || "scene declaration transpile failed");
   assert.match(sceneDeclarationResult.asmBody, /AMY_ACTIVE_SCENE EQU \$[0-9A-F]{4}/i);
-  assert.match(sceneDeclarationResult.asmBody, /call AMY_VRAM_BEGIN[\s\S]*ld \(AMY_ACTIVE_SCENE\),a[\s\S]*ld \((?:AMY_SCENE_Menu_Selection|\$7020)\),a[\s\S]*ld a,1[\s\S]*call AMY_VRAM_END/i);
+  assert.match(sceneDeclarationResult.asmBody, /call AMY_VRAM_BEGIN[\s\S]*ld \(AMY_ACTIVE_SCENE\),a[\s\S]*ld \((?:AMY_SCENE_Menu_Selection|\$70[0-9A-F]{2})\),a[\s\S]*ld a,1[\s\S]*call AMY_VRAM_END/i);
   assert.match(sceneDeclarationResult.asmBody, /ld \(AMY_UVAR_Initial\),a/i);
   assert.equal(sceneDeclarationResult.metadata.onFrameHook.asmLabel, "AMY_SCENE_FRAME_DISPATCH");
   assert.match(sceneDeclarationResult.asmBody, /AMY_SCENE_FRAME_DISPATCH:[\s\S]*ld a,\(AMY_ACTIVE_SCENE\)[\s\S]*jp z,AMY_SCENE_FRAME_1[\s\S]*jp z,AMY_SCENE_FRAME_2/i);
@@ -471,7 +471,7 @@ check("scene poison is opt-in and runs before enter initialization", () => {
   const debugResult = transpileAmy(`define AMY_DEBUG_SCENE_POISON\n${sceneDeclarationSource}`);
   assert.equal(debugResult.ok, true, debugResult.log);
   assert.equal(debugResult.metadata.ramOverlays[0].debugPoison, 0xCD);
-  assert.match(debugResult.asmBody, /call AMY_VRAM_BEGIN[\s\S]*ld \(AMY_ACTIVE_SCENE\),a[\s\S]*call AMY_SCENE_DEBUG_POISON[\s\S]*ld a,3[\s\S]*ld \((?:AMY_SCENE_Menu_Selection|\$7020)\),a[\s\S]*ld \(AMY_ACTIVE_SCENE\),a[\s\S]*call AMY_VRAM_END/i);
+  assert.match(debugResult.asmBody, /call AMY_VRAM_BEGIN[\s\S]*ld \(AMY_ACTIVE_SCENE\),a[\s\S]*call AMY_SCENE_DEBUG_POISON[\s\S]*ld a,3[\s\S]*ld \((?:AMY_SCENE_Menu_Selection|\$70[0-9A-F]{2})\),a[\s\S]*ld \(AMY_ACTIVE_SCENE\),a[\s\S]*call AMY_VRAM_END/i);
   assert.match(debugResult.asmBody, /AMY_SCENE_DEBUG_POISON:\s*ld hl,\$[0-9A-F]{4}\s*ld \(hl\),\$CD\s*ret/i);
 
   const inactiveDefineResult = transpileAmy(`ifdef NEVER\ndefine AMY_DEBUG_SCENE_POISON\nend ifdef\n${sceneDeclarationSource}`);

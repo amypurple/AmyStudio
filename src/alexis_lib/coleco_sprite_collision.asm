@@ -136,13 +136,10 @@ AMY_CHECK_SPRITE_COLLISION_BOX:
     push iy
     push ix
     call AMY_CHECK_COLLISION_RAW
-    pop bc
-    pop bc
-    pop bc
-    pop bc
-    pop bc
-    pop bc
     ld a,l
+    ld hl,12
+    add hl,sp
+    ld sp,hl
     pop iy
     pop ix
     ret
@@ -191,13 +188,10 @@ AMY_CHECK_SPRITE_COLLISION_RECT:
     push iy
     push ix
     call AMY_CHECK_COLLISION_RAW
-    pop bc
-    pop bc
-    pop bc
-    pop bc
-    pop bc
-    pop bc
     ld a,l
+    ld hl,12
+    add hl,sp
+    ld sp,hl
     pop iy
     pop ix
     ret

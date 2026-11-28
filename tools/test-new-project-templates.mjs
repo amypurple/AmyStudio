@@ -12,7 +12,10 @@ import { transpileAmyForTest } from "./lib/transpile-amy-test.mjs";
 
 const base = { version: 2, sourceLang: "amy", projectFiles: [], generatedAsm: "old" };
 const templates = listNewProjectTemplates();
-assert.equal(templates.length, 8);
+assert.equal(templates.length, 9);
+const starter = createProjectFromTemplate(base, { templateId: "starter", projectName: "Starter" });
+assert.deepEqual(starter.projectFiles.map((file) => file.path), ["objects/Hero.amyobj.json"]);
+assert.match(starter.sourceText, /' >>> amy-tool object-composer:Hero[\s\S]*draw object Hero frame Pose at X,Y using sprite 0/);
 assert.equal(templates.find(({ id }) => id === "adam-eos").experimental, false);
 assert.equal(templates.find(({ id }) => id === "adam-hybrid").experimental, false);
 const cartridge = createProjectFromTemplate(base, { templateId: "cartridge", projectName: "Test" });

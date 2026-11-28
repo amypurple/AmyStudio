@@ -20,15 +20,13 @@ AMY_I32_TO_ASCII11:
     pop de
     pop hl
     bit 7,a
-    jr nz,AMY_I32_TO_ASCII11_NEGATIVE
     ld a,$20
-    ld (de),a
-    inc de
-    jp AMY_U32_TO_ASCII10
-AMY_I32_TO_ASCII11_NEGATIVE:
+    jr z,AMY_I32_TO_ASCII11_SIGN
     ld a,$2D
+AMY_I32_TO_ASCII11_SIGN:
     ld (de),a
     inc de
+    jp z,AMY_U32_TO_ASCII10
     push de
     ex de,hl
     ld hl,AMY_BUFFER32
@@ -52,5 +50,4 @@ AMY_I32_TO_ASCII11_NEGATIVE:
     ld (hl),a
     ld hl,AMY_BUFFER32
     call AMY_U32_INC
-    ld hl,AMY_BUFFER32
-    jp AMY_U32_TO_ASCII10
+    jp AMY_U32_TO_ASCII10_BUFFERED

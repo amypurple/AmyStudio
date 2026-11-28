@@ -51,6 +51,81 @@ export function handleSoundSpinnerStatement({
     return `${feature} requires an SGM project with '${capability}' support: ${rawLine}`;
   };
 
+  // Friendly AY-3-8910 forms. They compile to the same port writes as
+  // `ay write`, inline, so they cost no runtime routine.
+  const ayRegisterWrite = (register, valueRegister = "c") => [
+    `    ld a,${register}`, "    out (SGM_AY_REG_PORT),a", `    ld a,${valueRegister}`, "    out (SGM_AY_WRITE_PORT),a"
+  ];
+  const ayChannel = (expression) => {
+    const value = tryEvaluateCompileTimeNumericExpression(expression);
+    return Number.isInteger(value) && value >= 0 && value <= 2 ? value : null;
+  };
+  const ayFriendly = /^ay\s+(tone|volume|noise|mix|envelope)\b/i.exec(line);
+  if (ayFriendly) {
+    const capabilityError = requireCapability("sgm-ay", "AY sound");
+    if (capabilityError) return { ok: false, handled: true, log: capabilityError };
+    const fail = (log) => ({ ok: false, handled: true, log: `${log}: ${rawLine}` });
+    const ayTone = line.match(/^ay\s+tone\s+(.+?)\s*,\s*(.+)$/i);
+    if (ayTone) {
+      const channel = ayChannel(ayTone[1]);
+      if (channel === null) return fail("ay tone needs a constant channel 0, 1 or 2");
+      let periodExpression = ayTone[2].trim();
+      const hertz = /^hz\s+(.+)$/i.exec(periodExpression);
+      if (hertz) {
+        const frequency = tryEvaluateCompileTimeNumericExpression(hertz[1]);
+        if (!Number.isFinite(frequency) || frequency <= 0) return fail("ay tone ... hz needs a constant frequency");
+        // The SGM clocks its AY at 1.7897725 MHz; tone period = clock / (16 * Hz).
+        const period = Math.round(1789772.5 / (16 * frequency));
+        if (period < 1 || period > 4095) return fail(`ay tone hz ${frequency} is outside the chip's range (28 Hz to 111 kHz)`);
+        periodExpression = String(period);
+      }
+      const loadPeriod = emitLoadInt16IntoHL(periodExpression);
+      if (!loadPeriod) return fail("ay tone needs a 16-bit period or 'hz Frequency'");
+      return { ok: true, handled: true, lines: [...loadPeriod, ...ayRegisterWrite(channel * 2, "l"), ...ayRegisterWrite(channel * 2 + 1, "h")] };
+    }
+    const ayVolume = line.match(/^ay\s+volume\s+(.+?)\s*,\s*(.+)$/i);
+    if (ayVolume) {
+      const channel = ayChannel(ayVolume[1]);
+      if (channel === null) return fail("ay volume needs a constant channel 0, 1 or 2");
+      const constantLevel = tryEvaluateCompileTimeNumericExpression(ayVolume[2]);
+      if (Number.isFinite(constantLevel) && (constantLevel < 0 || constantLevel > 16)) {
+        return fail("ay volume levels are 0 (silent) to 15 (loudest), or 16 to follow the envelope");
+      }
+      const loadLevel = emitLoadInt8Into("c", ayVolume[2]);
+      if (!loadLevel) return fail("ay volume needs a byte level");
+      return { ok: true, handled: true, lines: [...loadLevel, ...ayRegisterWrite(8 + channel)] };
+    }
+    const ayNoise = line.match(/^ay\s+noise\s+(.+)$/i);
+    if (ayNoise) {
+      const constantPeriod = tryEvaluateCompileTimeNumericExpression(ayNoise[1]);
+      if (Number.isFinite(constantPeriod) && (constantPeriod < 0 || constantPeriod > 31)) return fail("ay noise periods are 0 to 31");
+      const loadPeriod = emitLoadInt8Into("c", ayNoise[1]);
+      if (!loadPeriod) return fail("ay noise needs a byte period");
+      return { ok: true, handled: true, lines: [...loadPeriod, ...ayRegisterWrite(6)] };
+    }
+    const ayMix = line.match(/^ay\s+mix\s+tone\s+(.+?)\s+noise\s+(.+)$/i);
+    if (ayMix) {
+      const tone = tryEvaluateCompileTimeNumericExpression(ayMix[1]);
+      const noise = tryEvaluateCompileTimeNumericExpression(ayMix[2]);
+      if (![tone, noise].every((mask) => Number.isInteger(mask) && mask >= 0 && mask <= 7)) {
+        return fail("ay mix needs constant masks 0 to 7 (1 = channel 0, 2 = channel 1, 4 = channel 2)");
+      }
+      // Register 7 is active low: a 0 bit lets the tone or the noise through.
+      return { ok: true, handled: true, lines: [`    ld c,${((~tone & 7) | ((~noise & 7) << 3)) & 0x3F}`, ...ayRegisterWrite(7)] };
+    }
+    const ayEnvelope = line.match(/^ay\s+envelope\s+(.+?)\s*,\s*(.+)$/i);
+    if (ayEnvelope) {
+      const constantShape = tryEvaluateCompileTimeNumericExpression(ayEnvelope[1]);
+      if (Number.isFinite(constantShape) && (constantShape < 0 || constantShape > 15)) return fail("ay envelope shapes are 0 to 15");
+      const loadPeriod = emitLoadInt16IntoHL(ayEnvelope[2]);
+      const loadShape = emitLoadInt8Into("c", ayEnvelope[1]);
+      if (!loadPeriod || !loadShape) return fail("ay envelope needs a byte shape and a 16-bit period");
+      // Writing the shape register last restarts the envelope.
+      return { ok: true, handled: true, lines: [...loadPeriod, ...ayRegisterWrite(11, "l"), ...ayRegisterWrite(12, "h"), ...loadShape, ...ayRegisterWrite(13)] };
+    }
+    return fail("Expected 'ay tone Channel, Period', 'ay tone Channel, hz Frequency', 'ay volume Channel, Level', 'ay noise Period', 'ay mix tone Mask noise Mask' or 'ay envelope Shape, Period'");
+  }
+
   const ayWrite = line.match(/^ay\s+write\s+(.+?)\s*,\s*(.+)$/i);
   if (ayWrite) {
     const capabilityError = requireCapability("sgm-ay", "AY sound");
@@ -312,6 +387,11 @@ export function handleSoundSpinnerStatement({
       lines: ["    xor a", "    ld (AMY_MUSIC_ENABLED),a", "    call AMY_MUTE_ALL"]
     };
   }
+
+  // The language reference documents `halt` (stop until the next NMI). It is
+  // the bare Z80 instruction: with NMI off it never returns, so `wait` is the
+  // statement for ordinary frame timing.
+  if (/^halt$/i.test(line)) return { ok: true, handled: true, lines: ["    halt"] };
 
   const waitAlone = line.match(/^wait$/i);
   const waitVblank = waitAlone

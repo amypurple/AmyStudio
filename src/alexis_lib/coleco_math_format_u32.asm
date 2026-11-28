@@ -16,45 +16,35 @@ AMY_U32_TO_ASCII10:
     ld hl,AMY_BUFFER32
     call AMY_U32_COPY
     pop de
-    ld hl,AMY_U32_TO_ASCII10_PLACES
+AMY_U32_TO_ASCII10_BUFFERED:
+    push ix
+    push de
+    pop ix
+    ld de,AMY_U32_TO_ASCII10_PLACES
     ld b,10
 AMY_U32_TO_ASCII10_NEXT_DIGIT:
-    push bc
-    push hl
     ld c,$30
 AMY_U32_TO_ASCII10_COUNT_LOOP:
-    push de
-    push hl
-    push hl
-    pop de
     ld hl,AMY_BUFFER32
     push bc
     call AMY_CMP_U32_MEM
     pop bc
-    pop hl
-    pop de
     jr c,AMY_U32_TO_ASCII10_STORE_DIGIT
-    push de
-    push hl
-    push hl
-    pop de
     ld hl,AMY_BUFFER32
     push bc
     call AMY_U32_SUB
     pop bc
-    pop hl
-    pop de
     inc c
     jr AMY_U32_TO_ASCII10_COUNT_LOOP
 AMY_U32_TO_ASCII10_STORE_DIGIT:
-    ld a,c
-    ld (de),a
+    ld (ix+0),c
+    inc ix
     inc de
-    pop hl
-    ld bc,4
-    add hl,bc
-    pop bc
+    inc de
+    inc de
+    inc de
     djnz AMY_U32_TO_ASCII10_NEXT_DIGIT
+    pop ix
     ret
 
 AMY_U32_TO_ASCII10_PLACES:

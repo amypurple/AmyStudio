@@ -13,7 +13,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "amy-tiny-arpeggio-"));
 const sourcePath = path.join(temp, "tiny-arpeggio.alexis");
 const romPath = path.join(temp, "tiny-arpeggio.rom");
 const baseCode = 0x5f;
-const secondCode = 0x13;
+const secondCode = 0x3c;
 
 fs.writeFileSync(sourcePath, `sub start:
   text screen
@@ -28,7 +28,7 @@ TinyTable:
 Arpeggio:
   db $44
   dw sndtiny_1
-  db $10,$02,$00,$00,$00,$5F,$13,$01,$FF
+  db $03,$02,$00,$00,$00,$5F,$3C,$00,$00,$00,$00,$01,$FF
 }
 `);
 
@@ -45,6 +45,7 @@ try {
       if (area[0] !== 0xff && (area[4] >> 4) < 15) observed.push(area[3] | ((area[4] & 3) << 8));
     }
     assert.equal(observed.length, 12, "arpeggio must remain active long enough to observe its phase cycle");
+    assert.ok(observed.includes(0x28), "note $3C must use the extended period table");
     const cycle = Array.from({ length: 8 }, (_, frame) => tinyNotePeriodAtFrame(baseCode, secondCode, frame));
     const matchesRotation = cycle.some((_, phase) => observed.every((period, index) => period === cycle[(phase + index) & 7]));
     assert.ok(matchesRotation, `preview arpeggio must match Tiny runtime: observed ${observed.join(",")}, expected a rotation of ${cycle.join(",")}`);

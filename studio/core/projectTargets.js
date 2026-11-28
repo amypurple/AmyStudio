@@ -69,6 +69,15 @@ export const AMY_MEMORY_MAPS = Object.freeze({
       { name: "cartridge-rom", start: 0x8000, endExclusive: 0x10000, access: "rom" }
     ])
   }),
+  "colecovision-sgm": Object.freeze({
+    id: "colecovision-sgm",
+    addressSpace: 0x10000,
+    regions: Object.freeze([
+      { name: "os7", start: 0x0000, endExclusive: 0x2000, access: "mapped" },
+      { name: "sgm-ram", start: 0x2000, endExclusive: 0x8000, access: "ram" },
+      { name: "cartridge-rom", start: 0x8000, endExclusive: 0x10000, access: "rom" }
+    ])
+  }),
   "colecovision-megacart": Object.freeze({
     id: "colecovision-megacart",
     addressSpace: 0x10000,
@@ -229,6 +238,10 @@ export function getTargetOptimizationPolicy(targetId) {
   };
 }
 
+export function sourceRequestsSgmRam(sourceText) {
+  return /^[ \t]*memory[ \t]+["']colecovision-sgm["'][ \t]*(?:'.*)?$/im.test(String(sourceText || ""));
+}
+
 export function resolveAmyBuildContext(project = {}, manifest = null) {
   const projectPlatform = String(project?.target?.platform || "").trim();
   const manifestPlatform = String(manifest?.target?.platform || "").trim();
@@ -245,12 +258,19 @@ export function resolveAmyBuildContext(project = {}, manifest = null) {
   if (projectPlatform && manifestPlatform && projectPlatform !== manifestPlatform) {
     warnings.push(`Project target '${projectPlatform}' is overridden by manifest target '${manifestPlatform}'.`);
   }
-  const memoryProfile = String(
-    manifest?.memoryProfile
-      || target.memoryProfile
-      || project?.memoryProfile
-      || ""
-  ).trim() || null;
+  // `memory "colecovision-sgm"` in the main source is enough to ask for Super
+  // Game Module RAM; the project setting and the CLI flag say the same thing.
+  const requestsSgmRam = sourceRequestsSgmRam(project?.sourceText)
+    || manifest?.memoryProfile === "colecovision-sgm"
+    || project?.memoryProfile === "colecovision-sgm";
+  const memoryProfile = requestsSgmRam && target.id === "colecovision-cartridge"
+    ? "colecovision-sgm"
+    : String(
+      (manifest?.memoryProfile === "colecovision-sgm" ? "" : manifest?.memoryProfile)
+        || target.memoryProfile
+        || project?.memoryProfile
+        || ""
+    ).trim() || null;
   const memoryMap = memoryProfile ? (AMY_MEMORY_MAPS[memoryProfile] || null) : null;
   if (memoryProfile && !memoryMap && memoryProfile !== "colecovision_legacy_sdcc") {
     warnings.push(`Target '${platform}' uses unknown memory profile '${memoryProfile}'.`);
@@ -261,6 +281,13 @@ export function resolveAmyBuildContext(project = {}, manifest = null) {
     ...(Array.isArray(project?.target?.hardware) ? project.target.hardware : []),
     ...(Array.isArray(manifest?.target?.hardware) ? manifest.target.hardware : [])
   ].map((value) => String(value).trim().toLowerCase()));
+  if (requestsSgmRam) {
+    if (target.machine && target.machine !== "colecovision") {
+      warnings.push("Super Game Module RAM applies to ColecoVision targets; ADAM targets already have this RAM.");
+    }
+    hardware.add("sgm");
+    capabilities.add("sgm-ram");
+  }
   if (hardware.has("sgm") || hardware.has("sgm1")) {
     for (const capability of ["sgm", "sgm-ay", "sgm-ram-upper", "sgm-ram-lower"]) capabilities.add(capability);
   }
@@ -319,6 +346,7 @@ export function getBuildContextDefines(context) {
   if (capabilities.has("file-io")) defines.push("AMY_HAS_FILE_IO");
   if (capabilities.has("sgm")) defines.push("AMY_HAS_SGM");
   if (capabilities.has("sgm-ay")) defines.push("AMY_HAS_SGM_AY");
+  if (capabilities.has("sgm-ram")) defines.push("AMY_HAS_SGM_RAM");
   if (capabilities.has("serial")) defines.push("AMY_HAS_SERIAL");
   return Object.freeze(defines);
 }
