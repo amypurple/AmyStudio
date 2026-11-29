@@ -1,4 +1,5 @@
 import { createProjectFileCreationAddon } from "./addons/projectFileCreationAddon.js";
+import { summarizeCodecDecodeTiming } from "./codecDecodeTiming.js";
 import { createProjectFileDsoundAddon } from "./addons/projectFileDsoundAddon.js?v=20260918-files-audit";
 import { isGraphicsEditorsProjectFile, parseGraphicsEditorsConfig } from "./graphicsEditorMetadata.js?v=20260808-inline-byte-data";
 import { inferGraphicsEditorsFromSource, mergeInferredEditors } from "./graphicsEditorInference.js?v=20261127-source-inference";
@@ -1642,7 +1643,7 @@ export function createProjectFileUiHelpers({
     const rawCandidates = rawCodecs.length
       ? await evaluatePictureCompressionCandidates(tables, { codecs: rawCodecs, compressBytes, decompressBytes })
       : [];
-    const workerUrl = new URL("./pictureCompressionWorker.js", import.meta.url);
+    const workerUrl = new URL("./pictureCompressionWorker.js?v=20261129-z80-timing", import.meta.url);
     const jobs = workerCodecs.map((codec, index) => new Promise((resolve) => {
       const worker = new Worker(workerUrl, { type: "module" });
       const id = `${Date.now()}-${index}-${codec}`;
@@ -1674,7 +1675,7 @@ export function createProjectFileUiHelpers({
     const rawCodecs = requestedCodecs.filter((codec) => codec === "raw");
     const workerCodecs = requestedCodecs.filter((codec) => codec !== "raw");
     const rawCandidates = rawCodecs.length ? await fallbackEvaluate(rawCodecs) : [];
-    const workerUrl = new URL("./pictureCompressionWorker.js", import.meta.url);
+    const workerUrl = new URL("./pictureCompressionWorker.js?v=20261129-z80-timing", import.meta.url);
     const jobs = workerCodecs.map((codec, index) => new Promise((resolve) => {
       const option = optionByCodec.get(codec);
       if (!option) {
@@ -1824,6 +1825,14 @@ export function createProjectFileUiHelpers({
           card.disabled = !!candidate.error;
           const badge = candidate === bestTotal ? "BEST TOTAL" : (candidate === bestData ? "SMALLEST DATA" : "");
           const runtime = z80RuntimeForCandidate(candidate);
+          const timing = candidate.z80DecodeTiming || {};
+          const timingLines = [["direct", "Direct to VRAM"], ["ram", "Decode to RAM"], ["ram-upload", "RAM + VRAM upload"]]
+            .filter(([path]) => Number.isSafeInteger(timing[path]?.totalCycles))
+            .map(([path, label]) => {
+              const { totalCycles, target, stagingBytes, evidence } = timing[path];
+              const buffer = stagingBytes ? `; ${formatByteSize(stagingBytes)} buffer` : "";
+              return `<small title="${escapeHtml(`${target}; ${evidence}`)}">${label}: ~${totalCycles.toLocaleString()} T${buffer} (Z80)</small><br>`;
+            }).join("");
           card.innerHTML = candidate.error
             ? `<strong>${escapeHtml(candidate.label)}</strong><br><small>${escapeHtml(candidate.error)}</small>`
             : `<strong>${escapeHtml(candidate.label)}</strong> ${badge ? `<small>${badge}</small>` : ""}<br>` +
@@ -1836,6 +1845,7 @@ export function createProjectFileUiHelpers({
               `<small>Compress JS: ${(candidate.compressionMs || 0).toFixed(1)} ms</small><br>` +
               `<small>Verify JS: ${(candidate.decompressionMs || 0).toFixed(1)} ms</small><br>` +
               `<small title="${escapeHtml(runtime.note)}">Z80/VDP: ${escapeHtml(runtime.label)}</small><br>` +
+              timingLines +
               `<small>${formatSignedBytes(candidate.totalSavingsBytes)} vs raw first use</small><br>` +
               `<small>${escapeHtml(candidate.description || "")}</small>`;
           card.addEventListener("click", () => closeWith(candidate));
@@ -2021,6 +2031,9 @@ export function createProjectFileUiHelpers({
           totalSavingsBytes: rawBytes - dataBytes - option.routineBytes,
           compressionMs,
           decompressionMs,
+          z80DecodeTiming: summarizeCodecDecodeTiming(codec, components.map(([name, bytes]) => ({
+            name, bytes: encoded[name], outputBytes: bytes?.length || 0
+          }))),
           z80RuntimeRank: z80RuntimeForCodec(codec).rank,
           z80RuntimeLabel: z80RuntimeForCodec(codec).label,
           z80RuntimeNote: z80RuntimeForCodec(codec).note,

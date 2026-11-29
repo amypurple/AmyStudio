@@ -11,7 +11,7 @@ function loadPictureConvert() {
 }
 
 function loadPictureCompression() {
-  if (!pictureCompressionPromise) pictureCompressionPromise = import("../pictureCompressionReport.js");
+  if (!pictureCompressionPromise) pictureCompressionPromise = import("../pictureCompressionReport.js?v=20261129-z80-timing");
   return pictureCompressionPromise;
 }
 

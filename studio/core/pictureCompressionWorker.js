@@ -1,9 +1,10 @@
 import { compressBytes, decompressBytes } from "./compression.js";
+import { summarizeCodecDecodeTiming } from "./codecDecodeTiming.js";
 import {
   evaluatePictureCompressionCandidates,
   getPictureZ80RuntimeInfo,
   PICTURE_DECOMPRESSOR_ROUTINE_BYTES
-} from "./pictureCompressionReport.js";
+} from "./pictureCompressionReport.js?v=20261129-z80-timing";
 
 const DEFAULT_ROUTINE_BYTES = {
   raw: 0,
@@ -75,6 +76,11 @@ async function evaluateGenericComponents({ codec, option = {}, components = [] }
     totalSavingsBytes: rawBytes - dataBytes - routineBytes,
     compressionMs,
     decompressionMs,
+    z80DecodeTiming: summarizeCodecDecodeTiming(codec, components.map(({ name, bytes }) => ({
+      name,
+      bytes: encoded[name],
+      outputBytes: bytes?.byteLength || 0
+    }))),
     z80RuntimeRank: z80Runtime.rank,
     z80RuntimeLabel: z80Runtime.label,
     z80RuntimeNote: z80Runtime.note,

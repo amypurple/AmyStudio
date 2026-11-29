@@ -1,3 +1,5 @@
+import { summarizeCodecDecodeTiming } from "./codecDecodeTiming.js";
+
 const PICTURE_CODEC_OPTIONS = [
   { codec: "raw", label: "Raw", description: "No decompressor, largest data, simplest runtime." },
   { codec: "mdkrle", label: "RLE", description: "Tiny 46-byte routine; often best total cost for simple pictures." },
@@ -250,6 +252,10 @@ export async function evaluatePictureCompressionCandidates(tables, options = {})
       const routineBytes = PICTURE_DECOMPRESSOR_ROUTINE_BYTES[codec] ?? 0;
       const compressionMs = pattern.compressionMs + color.compressionMs;
       const decompressionMs = pattern.decompressionMs + color.decompressionMs;
+      const z80DecodeTiming = summarizeCodecDecodeTiming(codec, [
+        { name: "pattern", bytes: pattern.bytes, outputBytes: toBytes(tables.pattern).length },
+        { name: "color", bytes: color.bytes, outputBytes: toBytes(tables.color).length }
+      ]);
       candidates.push({
         ...option,
         extension: codecExtension(codec),
@@ -262,6 +268,7 @@ export async function evaluatePictureCompressionCandidates(tables, options = {})
         totalSavingsBytes: RAW_PICTURE_BYTES - dataBytes - routineBytes,
         compressionMs,
         decompressionMs,
+        z80DecodeTiming,
         ...pictureZ80RuntimeFields(codec),
         verified: pattern.verified && color.verified,
         components: {
