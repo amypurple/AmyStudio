@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { estimateCodecDecodeTiming as estimate } from "../studio/core/codecDecodeTiming.js";
+import { codecDecodeTimingSortKey, estimateCodecDecodeTiming as estimate } from "../studio/core/codecDecodeTiming.js";
 import { evaluatePictureCompressionCandidates } from "../studio/core/pictureCompressionReport.js";
 import { compressBytes, decompressBytes } from "../studio/core/compression.js";
 
 const repeat = Uint8Array.of(0x80, 0x7f, 0xff);
+const ordered = [{}, { z80DecodeTiming: { ram: { totalCycles: 80 } } }, { z80DecodeTiming: { ram: { totalCycles: 30 } } }];
+ordered.sort((a, b) => codecDecodeTimingSortKey(a, "ram") - codecDecodeTimingSortKey(b, "ram"));
+assert.deepEqual(ordered.map((item) => codecDecodeTimingSortKey(item, "ram")), [30, 80, Infinity]);
 for (const [path, cycles] of [["direct", 289], ["ram", 192], ["ram-upload", 504]]) {
   const result = estimate("mdkrle", repeat, { path, outputBytes: 1 });
   assert.equal(result.cycles, cycles);

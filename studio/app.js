@@ -95,7 +95,7 @@ import {
   previewDinaBiosTitleFromMetadata
 } from "./core/colecoBiosPreview.js?v=20260721-diamond-sprite-frames";
 import { analyzeLibraryResolution, generateAsm } from "./core/project.js?v=20260804-compact-asm-comments";
-import { createProjectFileUiHelpers } from "./core/projectFileUi.js?v=20261129-z80-timing";
+import { createProjectFileUiHelpers } from "./core/projectFileUi.js?v=20261129-timing-sort";
 import { createMode2RepackerUi } from "./core/mode2RepackerUi.js?v=20261012-mode2-repacker1";
 import { createProjectFileAddonBundle } from "./core/addons/projectFileAddonBundle.js?v=20260729-reversi-menu-preview";
 import { createProjectEditorUiHelpers } from "./core/projectEditorUi.js?v=20260708-bunny-v2-aliases";

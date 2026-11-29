@@ -1,5 +1,5 @@
 import { createProjectFileCreationAddon } from "./addons/projectFileCreationAddon.js";
-import { summarizeCodecDecodeTiming } from "./codecDecodeTiming.js";
+import { codecDecodeTimingSortKey, summarizeCodecDecodeTiming } from "./codecDecodeTiming.js?v=20261129-timing-sort";
 import { createProjectFileDsoundAddon } from "./addons/projectFileDsoundAddon.js?v=20260918-files-audit";
 import { isGraphicsEditorsProjectFile, parseGraphicsEditorsConfig } from "./graphicsEditorMetadata.js?v=20260808-inline-byte-data";
 import { inferGraphicsEditorsFromSource, mergeInferredEditors } from "./graphicsEditorInference.js?v=20261127-source-inference";
@@ -1796,7 +1796,10 @@ export function createProjectFileUiHelpers({
         { mode: "total", label: "Total ROM" },
         { mode: "data", label: "Data only" },
         { mode: "compress", label: "Compress speed" },
-        { mode: "runtime", label: "Z80/VDP runtime" }
+        { mode: "runtime", label: "Z80/VDP runtime class" },
+        { mode: "z80-direct", label: "Z80: Direct to VRAM" },
+        { mode: "z80-ram", label: "Z80: Decode to RAM" },
+        { mode: "z80-ram-upload", label: "Z80: RAM + upload" }
       ];
       content.appendChild(sortBar);
 
@@ -1809,6 +1812,7 @@ export function createProjectFileUiHelpers({
           if (sortMode === "data") return candidate.dataBytes;
           if (sortMode === "compress") return candidate.compressionMs ?? Number.POSITIVE_INFINITY;
           if (sortMode === "runtime") return z80RuntimeForCandidate(candidate).rank;
+          if (sortMode.startsWith("z80-")) return codecDecodeTimingSortKey(candidate, sortMode.slice(4));
           return candidate.totalFirstUseBytes;
         };
         return sorted.sort((a, b) => valueFor(a) - valueFor(b) || (a.dataBytes ?? 0) - (b.dataBytes ?? 0));

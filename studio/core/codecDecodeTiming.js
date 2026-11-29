@@ -121,3 +121,8 @@ export function summarizeCodecDecodeTiming(codec, components) {
   }
   return summary;
 }
+
+export function codecDecodeTimingSortKey(result, path) {
+  const cycles = result.z80DecodeTiming?.[path]?.totalCycles;
+  return Number.isSafeInteger(cycles) && cycles > 0 ? cycles : Number.POSITIVE_INFINITY;
+}
