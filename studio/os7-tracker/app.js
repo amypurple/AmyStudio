@@ -4,7 +4,7 @@ import { T, $, esc, sc, commit, load, save, status, undoLast, redoLast, rebuildP
 import { COLS, colTitle, voiceOf, secStart, laneCells, cellsToTokens } from './grid.js';
 import { parse, midi, noteName, isTiny, songFrames, FPS } from './music-core.js';
 import { playSong, stop, isPlaying, getAnalyser, previewNote, tryDrum, secStartStep } from './audio.js';
-import { renderInspector, renderWorkspace, openNew, openImport, openExport, openHelp } from './panels.js';
+import { renderInspector, renderWorkspace, openNew, openImport, openExport, openHelp, openLibrary } from './panels.js?v=20261129-os7-library';
 import { projectJSON } from './state.js';
 import { TRACKER_BLOCK_ID, TRACKER_FILE, describeProject, parseTrackerProject, studioBlockText } from './studio-link.js';
 import { createToolBridgeClient, toolBridgeText } from '../core/toolBridge.js?v=20261127-tool-bridge';
@@ -294,6 +294,7 @@ $('mNew').onclick = openNew; $('mImport').onclick = () => openImport(); $('mExpo
 // Send to Studio replaces one managed block in the project's Amy source and
 // saves the tracker project beside it, so the music can be opened again later.
 const studio = createToolBridgeClient({ tool: 'OS7 Music Tracker' });
+$('mLibrary').onclick = openLibrary;
 const studioTarget = new URLSearchParams(location.search);
 $('backToStudio').addEventListener('click', (event) => {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;

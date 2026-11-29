@@ -2,9 +2,10 @@
 // the effects/raw workspace, and the New / Import / Export / Help dialogs.
 import { parse, buildProject, toAmy, INST_DEFAULTS, songFrames, disasm, disasmTiny, parseBytes, isTiny, FPS , asmToScore, isTable, tinyProblems} from './music-core.js';
 import { render, wavBytes, envValues, timeline } from './music-play.js';
+import { libraryEntryScore, parseLibraryBank } from './bank-library.js';
 import { T, $, esc, sc, song, commit, setText, status, addSong, freePrefix, load, save, resetStore, projectJSON, hasPattern } from './state.js';
 import { voiceOf } from './grid.js';
-import { tryInst, tryDrum, playEntry, instTimeline, songStates, applyMutes, entryStates , playSong } from './audio.js';
+import { tryInst, tryDrum, playEntry, instTimeline, songStates, applyMutes, entryStates, playSong, playStates, stop } from './audio.js';
 
 const hex = (b) => b.toString(16).toUpperCase().padStart(2, '0');
 const on = (root, sel, ev, fn) => root.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, () => fn(el)));
@@ -361,6 +362,76 @@ export function openImport(mode = 'score') {
       else addSong(t, 'imported');
       d.close(); T.refresh(); status('Imported');
     } catch (e) { $('iErr').textContent = e.message; }
+  };
+}
+
+export function openLibrary() {
+  let bank = null;
+  let loadId = 0;
+  const d = dialog('OS7 Sound & Music Library', `<p class="note">Open an AmysCVSoundStudio bank (.txt or .txt.gz). Listen before accepting suggested categories. Incompatible cues are skipped.</p>
+    <input type="file" id="bankFile" accept=".txt,.gz" aria-label="Open OS7 library bank">
+    <p id="bankInfo" class="note" aria-live="polite"></p>
+    <label>Entry <select id="bankEntry"></select></label>
+    <label>Category <select id="bankCategory"></select></label>
+    <div class="row"><button id="bankPreview" disabled>Preview</button><button id="bankStop">Stop</button><button id="bankAdd" class="primary" disabled>Add selected</button></div>`);
+  const selected = () => bank?.entries[Number($('bankEntry').value)];
+  const option = (label, value = label) => new Option(label, value);
+  const update = () => {
+    const entry = selected();
+    $('bankPreview').disabled = $('bankAdd').disabled = !entry;
+    const categories = entry ? [...new Set([entry.category, 'Jingle', 'Music loop', 'Full music',
+      ...(entry.streams.length === 1 ? ['Sound effect'] : [])])] : [];
+    $('bankCategory').replaceChildren(...categories.map((label) => option(label)));
+  };
+  $('bankFile').onchange = async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    const request = ++loadId;
+    bank = null;
+    $('bankEntry').replaceChildren();
+    update();
+    try {
+      if (file.size > 1024 * 1024) throw new Error('Bank file is too large.');
+      const stream = file.name.toLowerCase().endsWith('.gz')
+        ? file.stream().pipeThrough(new DecompressionStream('gzip')) : file.stream();
+      const reader = stream.getReader();
+      const decoder = new TextDecoder();
+      let size = 0, text = '';
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > 1024 * 1024) throw new Error('Unpacked bank exceeds 1 MB.');
+          text += decoder.decode(value, { stream: true });
+        }
+      } finally {
+        await reader.cancel();
+      }
+      if (request !== loadId || !d.open) return;
+      bank = parseLibraryBank(text + decoder.decode());
+      $('bankInfo').textContent = `${Object.values(bank.metadata).join(' / ') || file.name}: ${bank.entries.length} available, ${bank.skipped.length} skipped.`;
+      $('bankEntry').replaceChildren(...bank.entries.map((entry, i) =>
+        option(`${entry.label} - ${entry.category} (${entry.streams.length} ch, ${(entry.frames / 60).toFixed(1)} s)`, i)));
+      update();
+    } catch (error) {
+      if (request === loadId && d.open) $('bankInfo').textContent = error.message;
+    }
+  };
+  $('bankEntry').onchange = update;
+  const selectedScore = () => libraryEntryScore(bank, selected(), freePrefix('Bank'), $('bankCategory').value);
+  $('bankPreview').onclick = () => {
+    try {
+      const score = parse(selectedScore());
+      if ($('bankCategory').value === 'Sound effect') playEntry(buildProject([score]).entries[0]);
+      else playStates(songStates(score).states);
+    } catch (error) { $('bankInfo').textContent = error.message; }
+  };
+  $('bankStop').onclick = stop;
+  d.addEventListener('close', () => { loadId++; stop(); }, { once: true });
+  $('bankAdd').onclick = () => {
+    try { addSong(selectedScore(), 'os7-bank'); stop(); d.close(); T.refresh(); status('Library entry added'); }
+    catch (error) { $('bankInfo').textContent = error.message; }
   };
 }
 
