@@ -294,6 +294,12 @@ $('mNew').onclick = openNew; $('mImport').onclick = () => openImport(); $('mExpo
 // Send to Studio replaces one managed block in the project's Amy source and
 // saves the tracker project beside it, so the music can be opened again later.
 const studio = createToolBridgeClient({ tool: 'OS7 Music Tracker' });
+const studioTarget = new URLSearchParams(location.search);
+$('backToStudio').addEventListener('click', (event) => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  // Use the link as a fallback when the browser won't close this view.
+  if (studioTarget.has('studioHost') && studioTarget.has('studioProject')) window.close();
+});
 $('mToStudio').onclick = async () => {
   try {
     const description = describeProject(T.songs);
