@@ -16,6 +16,12 @@ const els = Object.fromEntries([
 ].map((id) => [id, $(id)]));
 
 const bridge = createToolBridgeClient({ tool: "Object Composer" });
+const studioTarget = new URLSearchParams(location.search);
+$("backToStudio").addEventListener("click", (event) => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  // Close Studio's tool tab when allowed; the link is the fallback.
+  if (studioTarget.has("studioHost") && studioTarget.has("studioProject")) window.close();
+});
 const cssColor = (index) => `rgb(${core.TMS_PALETTE[index].join(",")})`;
 
 const state = {

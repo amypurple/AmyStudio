@@ -189,6 +189,10 @@ try {
   });
   assert.equal(tapped, 15, "a finger tap paints the pixel under it");
   if (screenshotDir) await touchPage.screenshot({ path: join(screenshotDir, "object-composer-phone.png"), fullPage: true });
+  await Promise.all([
+    touchPage.waitForURL(`${base}/`),
+    touchPage.locator("#backToStudio").tap()
+  ]);
   await phone.close();
 
   assert.deepEqual(errors, [], "no uncaught page errors");
