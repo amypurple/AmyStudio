@@ -144,7 +144,7 @@ def header_footer(canvas, doc):
     canvas.drawString(MARGIN, height - 0.17 * inch, "AMY STUDIO  /  COLECOVISION TOOLCHAIN COMPARISON")
     canvas.setFillColor(MUTED)
     canvas.setFont("Helvetica", 7)
-    canvas.drawRightString(width - MARGIN, 0.24 * inch, f"NOVEMBER 2026   |   {doc.page}")
+    canvas.drawRightString(width - MARGIN, 0.24 * inch, f"DECEMBER 2026   |   {doc.page}")
     canvas.restoreState()
 
 
@@ -277,45 +277,45 @@ def amy_sample_pages(screenshot_dir):
     samples = [
         (
             "Hello World",
-            ROOT / "competition" / "benchmarks" / "hello-world" / "amy-hello.alexis",
+            ROOT / "studio" / "examples-src" / "toolchain-benchmark-hello.alexis",
             screenshot_dir / "amy-hello.png",
             None,
             "GearColeco output after 180 NTSC frames",
         ),
         (
             "Warrior Graphics II Bitmap",
-            ROOT / "build" / "competition" / "bitmap-picture" / "generated" / "amy-bitmap.alexis",
+            ROOT / "studio" / "examples-src" / "toolchain-benchmark-warrior-bitmap.alexis",
             screenshot_dir / "amy-warrior.png",
             None,
             "Exact GearColeco output; all eight tools reproduce the same target image",
         ),
         (
             "Visual Controller Input",
-            ROOT / "competition" / "benchmarks" / "controller-input" / "amy-controller-visual.alexis",
+            ROOT / "studio" / "examples-src" / "toolchain-benchmark-controller.alexis",
             screenshot_dir / "amy-controller.png",
             None,
             "GearColeco output at the neutral controller state",
         ),
         (
             "Animated Three-Color Metasprite",
-            ROOT / "competition" / "benchmarks" / "sprite-metasprite" / "amy-sprite-metasprite.alexis",
+            ROOT / "studio" / "examples-src" / "toolchain-benchmark-sprite-metasprite.alexis",
             screenshot_dir / "amy-sprite-metasprite.png",
             None,
             "A metasprite is one visual actor assembled here from three overlapping hardware sprites",
         ),
         (
             "Gameplay State Update",
-            ROOT / "competition" / "benchmarks" / "state-update" / "amy-state-update.alexis",
+            ROOT / "studio" / "examples-src" / "toolchain-benchmark-state-update.alexis",
             screenshot_dir / "amy-state-update.png",
             None,
-            "Experimental: 1,156 occupied bytes; exact oracle: state 1, collisions 13, score 425, checksum 1478",
+            "Balanced: 1,138 occupied bytes; reference checksum 1478",
         ),
         (
             "Graphics II Tile Animation",
-            ROOT / "competition" / "benchmarks" / "tile-animation" / "amy-tile-animation.alexis",
-            screenshot_dir / "amy-studio-tile-animation.png",
+            ROOT / "studio" / "examples-src" / "toolchain-benchmark-tile-animation.alexis",
+            screenshot_dir / "amy-tile-animation.png",
             None,
-            "Experimental: 1,316 occupied bytes; continuous shared-pattern and six-ship Name Table animation verified",
+            "Balanced: 1,252 occupied bytes; shared-pattern and six-ship Name Table animation",
         ),
     ]
     flow = [Paragraph("Amy Studio source and GearColeco results", styles["H1x"])]
@@ -444,6 +444,8 @@ goto AnimationLoop"""
 def pure_asm_reference_page(screenshot_dir):
     source = ROOT / "competition" / "benchmarks" / "hello-world" / "asm-hello-world-2010.asm"
     screenshot = screenshot_dir / "asm-hello-world-2010.png"
+    if not screenshot.exists():
+        screenshot = ROOT / "competition" / "benchmarks" / "screenshots" / screenshot.name
     for required in (source, screenshot):
         if not required.exists():
             raise FileNotFoundError(required)
@@ -665,7 +667,7 @@ def build(source, chart, screenshots, output):
         Paragraph("AMY STUDIO", styles["CoverVersion"]),
         Paragraph(colecovision_word(), styles["CoverWord"]),
         Paragraph("TOOLCHAIN COMPARISON", styles["CoverSubject"]),
-        Paragraph("Version November 23, 2026", styles["CoverVersion"]),
+        Paragraph("Version December 1, 2026", styles["CoverVersion"]),
         Spacer(1, 0.22 * inch),
         Paragraph("Measured ROM size, runtime validation, graphics compression, capabilities, and development tradeoffs across nine ColecoVision approaches.", styles["CoverBody"]),
         Spacer(1, 0.18 * inch),

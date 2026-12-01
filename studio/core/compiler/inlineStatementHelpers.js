@@ -1,4 +1,5 @@
 import { emitLoadRoutineByteInputsFromTokens } from "./routineRegisterLoadHelpers.js";
+import { handlePrintFormatStatement } from "./printFormatStatementHelpers.js";
 
 export function createInlineStatementCompiler(ctx) {
   const {
@@ -22,6 +23,7 @@ export function createInlineStatementCompiler(ctx) {
     formatHex16,
     splitTopLevelArgs,
     emitPrintAtDense,
+    emitPrintLiteralAt,
     emitPrintAutoAt,
     isKnownProcedureStatementName,
     procSignatures,
@@ -61,6 +63,19 @@ export function createInlineStatementCompiler(ctx) {
   } = ctx;
 
   return function compileInlineStatement(inlineStmt, rawLineText) {
+    if (/^print\s+centered\s+at\b/i.test(inlineStmt)) {
+      if (!/^print\s+centered\s+at\s+.+?,\s*"[^"]*"\s*$/i.test(inlineStmt)) {
+        return { ok: false, lines: [], log: `Expected print centered at Y, "text": ${rawLineText}` };
+      }
+      const lines = [];
+      const result = handlePrintFormatStatement({
+        line: inlineStmt,
+        rawLine: inlineStmt,
+        body: lines,
+        emitPrintLiteralAt
+      });
+      if (result.handled) return { ...result, lines };
+    }
     let inlineLines = null;
     const qualifiedOperand = "[A-Za-z_][A-Za-z0-9_]*(?:\\[[^\\]]+\\])?(?:\\.[A-Za-z_][A-Za-z0-9_]*(?:\\[[^\\]]+\\])?)*";
     const currentFunction = currentFunctionRef();

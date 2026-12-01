@@ -1158,6 +1158,14 @@ export function createExpressionComputeHelpers({
         if (!loadLeft) return null;
         const leftType = resolveExpressionAstComputationType(node.left);
         const signedRightShift = node.op === ">>" && isSignedDeclaredType(leftType?.declaredType);
+        if (node.op === "<<" && shiftCount >= 8 && shiftCount < 16) {
+          return [
+            ...loadLeft,
+            "    ld h,l",
+            "    ld l,0",
+            ...Array.from({ length: shiftCount - 8 }, () => "    add hl,hl")
+          ];
+        }
         if (node.op === ">>" && shiftCount === 8) {
           if (!isSignedDeclaredType(leftType?.declaredType) && !isAnyFixedDeclaredType(leftType?.declaredType)) {
             return [...loadLeft, "    ld l,h", "    ld h,0"];

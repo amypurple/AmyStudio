@@ -30,6 +30,28 @@ export const exampleOriginLabels = {
 
 export const exampleManifest = [
   {
+    "id": "sunstone",
+    "label": "Sunstone (2026)",
+    "detail": "A first-person ColecoVision adventure through an Egyptian desert and pyramid. Open doors and collect four relics to unlock the lapis gate.",
+    "projectName": "Sunstone",
+    "sourceLang": "amy",
+    "memoryProfile": "colecovision_legacy_sdcc",
+    "editorialTrack": "manual-canon",
+    "category": "Games",
+    "tags": [
+      "amy",
+      "colecovision",
+      "original",
+      "egypt",
+      "raycasting",
+      "adventure",
+      "zx0",
+      "game"
+    ],
+    "originKind": "original",
+    "originLabel": "Original"
+  },
+  {
     "id": "coleco-bios-options",
     "label": "Coleco BIOS Options",
     "detail": "Displays the authentic eight-choice OS7 skill/player screen, then uses Amy's menu command for cursor and input handling.",

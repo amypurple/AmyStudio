@@ -6577,6 +6577,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
       splitTopLevelArgs,
       emitPrintAtDense,
       emitPrintAutoAt,
+      emitPrintLiteralAt,
       isKnownProcedureStatementName,
       procSignatures,
       emitRoutineArgumentPushes,

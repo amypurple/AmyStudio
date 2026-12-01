@@ -95,13 +95,17 @@ All published ROMs are retained in the evidence archive with SHA-256 hashes.
 
 | Sample | Pure ASM* | Amy Studio | NewColeco | PkK's devkit | PVColLib | CVBasic | devkitSMS | z88dk | ugBASIC |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Hello World | **184** | 234 | 795 | 1,001 | 1,106 | 816 | 1,397 | 1,980 | 781 |
-| Warrior bitmap | **3,066** | 3,203 | 3,643 | 4,682 | 4,525 | 4,313 | 4,676 | 4,976 | 7,040 |
-| Controller Visual | **264** | 604 | 932 | 812 | 1,194 | 1,086 | 1,399 | 2,272 | 1,905 |
-| Sprite Metasprite | **482** | 797 | 1,166 | 1,413 | 1,201 | 1,261 | 1,652 | 2,492 | 2,883 |
-| Gameplay State Update* | **508** | 1,141 | 1,253 | 1,225 | 1,229 | 1,890 | 2,039 | 2,667 | 3,683 |
-| Tile Animation | **761** | 1,255 | 1,376 | 1,627 | 1,516 | 2,332 | 1,834 | 2,729 | 1,763 |
-| **Six-sample total*** | **5,265** | **7,234** | **9,165** | **10,760** | **10,771** | **11,698** | **12,997** | **17,116** | **18,055** |
+| Hello World | **184** | 218 | 795 | 1,001 | 1,106 | 816 | 1,397 | 1,980 | 781 |
+| Warrior bitmap | **3,066** | 3,210 | 3,643 | 4,682 | 4,525 | 4,313 | 4,676 | 4,976 | 7,040 |
+| Controller Visual | **264** | 588 | 932 | 812 | 1,194 | 1,086 | 1,399 | 2,272 | 1,905 |
+| Sprite Metasprite | **482** | 831 | 1,166 | 1,413 | 1,201 | 1,261 | 1,652 | 2,492 | 2,883 |
+| Gameplay State Update* | **508** | 1,138 | 1,253 | 1,225 | 1,229 | 1,890 | 2,039 | 2,667 | 3,683 |
+| Tile Animation | **761** | 1,252 | 1,376 | 1,627 | 1,516 | 2,332 | 1,834 | 2,729 | 1,763 |
+| **Six-sample total*** | **5,265** | **7,237** | **9,165** | **10,760** | **10,771** | **11,698** | **12,997** | **17,116** | **18,055** |
+
+The Amy Studio column uses the built-in examples rebuilt in Balanced mode on
+2026-12-01. Its Warrior sample uses ZX0. The historical evidence ZIP retains
+the separately measured 3,203-byte AMYZ variant and older Amy Studio ROMs.
 
 `*` Pure ASM is a lower-level diagnostic baseline; its State Update omits Amy Studio's status display.
 
@@ -161,13 +165,13 @@ behavior allowed to Amy Studio, and pass their GearColeco runtime oracles.
 
 | Sample | Pure ASM | Amy Studio | ASM difference |
 |---|---:|---:|---:|
-| Hello World | 184 | 234 | -50 |
-| Warrior bitmap | 3,066 | 3,203 | -137 |
-| Controller Visual | 264 | 604 | -340 |
-| Sprite Metasprite | 482 | 797 | -315 |
-| Gameplay State Update | 508 | 1,141 | -633 |
-| Tile Animation | 761 | 1,255 | -494 |
-| **Six-sample total** | **5,265** | **7,234** | **-1,969** |
+| Hello World | 184 | 218 | -34 |
+| Warrior bitmap | 3,066 | 3,210 | -144 |
+| Controller Visual | 264 | 588 | -324 |
+| Sprite Metasprite | 482 | 831 | -349 |
+| Gameplay State Update | 508 | 1,138 | -630 |
+| Tile Animation | 761 | 1,252 | -491 |
+| **Six-sample total** | **5,265** | **7,237** | **-1,972** |
 
 The controller fixture originally occupied 297 bytes using BIOS `CONT_SCAN`, cartridge-side
 decoding, and a 16-byte keypad table. The optimized 264-byte version calls BIOS `DECODER` once for

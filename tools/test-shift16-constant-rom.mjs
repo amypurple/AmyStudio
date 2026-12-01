@@ -21,8 +21,10 @@ for (const count of counts) {
     checks.push({ name, expression, expected });
   }
 }
-source.push("u8 Complete = 0", "", "sub start:");
+source.push("u8 HistoryByte = $EF", "u16 HistoryReadA = $42A5", "u8 Complete = 0", "", "sub start:");
 for (const check of checks) source.push(`  ${check.name} = ${check.expression}`);
+source.push("  HistoryReadA += HistoryByte << 8");
+checks.push({ name: "HistoryReadA", expression: "HistoryReadA += HistoryByte << 8", expected: 0x31A5 });
 source.push("  Complete = 1", "  loop forever", "end sub", "");
 
 function addressOf(asm, symbol) {
@@ -52,6 +54,12 @@ try {
       `${profile}: u16 >> 11 did not use the high-byte specialization`);
     assert.doesNotMatch(optimizedUnsigned, /srl h\s+rr l/i,
       `${profile}: u16 >> 11 retained full-width shift pairs`);
+    const historyStart = asm.indexOf("ld a,(AMY_UVAR_HistoryByte)");
+    const historyEnd = asm.indexOf("ld (AMY_UVAR_HistoryReadA),hl", historyStart);
+    assert.ok(historyStart >= 0 && historyEnd > historyStart, `${profile}: missing history update`);
+    const history = asm.slice(historyStart, historyEnd);
+    assert.match(history, /ld h,l\s+ld l,0/i, `${profile}: missing byte placement for compound shift`);
+    assert.doesNotMatch(history, /add hl,hl/i, `${profile}: compound shift still doubles HL`);
     const core = await GearcolecoTestCore.create({ seed: 0x53484946 });
     try {
       core.loadBios(bios);
