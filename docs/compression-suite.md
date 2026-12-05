@@ -34,7 +34,19 @@ assets/
 
 ## Official Studio Codecs
 
-Amy Studio currently enables 15 compressors in the picture/tiles import chooser: `mdkrle`, `nibble`, `lzf`, `dan3`, `dan1`, `dan2`, `pletter`, `bitbuster`, `zx7`, `zx0`, `zx1`, `zx2`, `aplib`, `megalz`, and `exomizer`.
+Amy Studio's picture and tile import chooser includes AMYZ, UPKR, MSC1,
+DAN1/DAN2/DAN3, ZX0/ZX1/ZX2/ZX7, aPLib, MegaLZ, Exomizer, Pletter, BitBuster,
+Nibble, LZF, and MDK-RLE.
+
+### AMYZ
+
+AMYZ is Amy's compression format for direct-to-VRAM asset uploads. Select
+**AMYZ** when comparing codecs for an asset or use one of these forms in Amy:
+
+- `decompress amyz Packed to vram.pattern` uses an embedded 15-byte table.
+- `decompress amyzt Packed to vram.pattern` uses fixed buckets with no table.
+- `decompress amyzshared Packed with table Widths to vram.pattern` uses a shared 15-byte table.
+- `decompress amyzfast Packed with table Expanded to vram.pattern` uses an expanded 45-byte table.
 
 `zx1` is byte-compatible with Einar Saukas' official ZX1 standard stream. Amy's 127-byte decoder writes directly to ColecoVision VRAM. Four complete 12,288-byte bitmap pictures pass exact round-trip checks and GearColeco VRAM validation; Warrior and a long-literal stress case also pass every optimizer profile.
 
@@ -58,7 +70,7 @@ found a 4,098-byte median payload, usually ranking 14th or 15th among the measur
 methods. A separate compact canonical-model experiment also lost to ZX2 before
 decoder cost, so no Amy runtime was adopted.
 
-The quick image-import pass keeps the established fastest candidates. The full "Compare all codecs" pass evaluates all 15 compressors. Browser compression/verification timings are not presented as Z80 decompression speed; the chooser uses a separate `Z80/VDP runtime` class so direct streams are not unfairly compared with LZ codecs that can do VRAM back-copy.
+The quick image-import pass keeps the established fastest candidates. The full "Compare all codecs" pass evaluates the enabled compressors. Browser compression/verification timings are not presented as Z80 decompression speed; the chooser uses a separate `Z80/VDP runtime` class so direct streams are not unfairly compared with LZ codecs that can do VRAM back-copy.
 
 ## Workflow
 1. Export/compress assets with standalone tools (e.g., `zx0.exe`) or reuse Warrior binaries for validation.

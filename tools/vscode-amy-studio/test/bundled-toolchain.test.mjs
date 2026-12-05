@@ -56,6 +56,13 @@ function compile(name, source, expected = {}) {
   }
 }
 
+compile("AMYZ direct to VRAM", `
+data Packed bytes = ${Array.from(amyzPacked).join(",")}
+  screen off
+  decompress amyz Packed to vram.pattern
+  loop forever
+`);
+
 compile("digits expression concatenation", `
 u8 Lv = 1
   text screen
