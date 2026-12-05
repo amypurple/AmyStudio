@@ -18,6 +18,10 @@ u8 Passed = 0
 sub start:
   tile screen
   screen on
+  nmi off
+  Passed = 0
+  nmi on
+  nmi off
   nmi on
   wait
   call asm GuardedWrite
@@ -65,6 +69,8 @@ try {
     ], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
     assert.equal(build.status, 0, `${profile}: ${build.error?.stack || ""}${build.stdout || ""}${build.stderr || ""}`);
     const assembly = readFileSync(asm, "utf8");
+    assert.match(assembly, /call AMY_ENABLE_NMI\s+call AMY_DISABLE_NMI\s+call AMY_ENABLE_NMI/i,
+      `${profile}: explicit NMI transitions must preserve delivery of a pending vblank`);
     assert.match(assembly,
       /Nmi:\s+push af\s+ld a,\(\$701F\)\s+cp \$A5\s+jr nz,AMY_NMI_[A-Z_]*READ_STATUS\s+ld a,1\s+ld \(VDP_GUARD_PENDING\),a\s+pop af\s+ret\s+AMY_NMI_[A-Z_]*READ_STATUS:\s+in a,\(VDP_CTRL_PORT\)/i,
       `${profile}: NMI must test the VDP guard before reading status`);

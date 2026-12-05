@@ -77,7 +77,7 @@ import { createTypeSymbolHelpers } from "./core/compiler/typeSymbolHelpers.js?v=
 import { createU32Helpers } from "./core/compiler/u32Helpers.js";
 import { createValueParseHelpers } from "./core/compiler/valueParseHelpers.js?v=20261103-claude-open6";
 import { finalizeAmyTranspile } from "./core/compiler/transpileFinalizationHelpers.js?v=20261007-adam-dual-reset1";
-import { handleVramTextStatement } from "./core/compiler/vramTextStatementHelpers.js?v=20261103-ram-copy-offset";
+import { handleVramTextStatement } from "./core/compiler/vramTextStatementHelpers.js?v=20261204-amyz";
 import { handleVramPixelInputStatement } from "./core/compiler/vramPixelInputStatementHelpers.js?v=20260802-keypad-blank";
 import { transpileAmySource } from "./core/amyCompiler.js?v=20260621-source-lang-amy";
 import {
@@ -118,8 +118,8 @@ import {
 import { createPreviewShellHelpers } from "./core/previewShell.js";
 import { exportProject as exportProjectCore, importProjectObject as importProjectObjectCore } from "./core/projectPersistence.js";
 import { createStatusAsmUiHelpers } from "./core/statusAsmUi.js";
-import { transpileAmyCore } from "./core/compiler/transpileAmyCore.js?v=20261103-claude-open6";
-import { bindAsmViewEvents, bindTopUiEvents, bindStudioRuntimeEvents } from "./core/uiEvents.js?v=20260926-adam-quebec16";
+import { transpileAmyCore } from "./core/compiler/transpileAmyCore.js?v=20261204-nmi";
+import { bindAsmViewEvents, bindTopUiEvents, bindStudioRuntimeEvents } from "./core/uiEvents.js?v=20261204-megacart";
 import { bindStudioShellEvents } from "./core/bindStudioEvents.js?v=20260911-tripcm";
 import { bytesToBase64, formatByteSize } from "./core/utils/bytes.js";
 import { getCartridgeNormalizationWarning, appendCartridgeNormalizationWarning } from "./core/utils/cartridgeMeta.js";
@@ -1540,6 +1540,7 @@ function bindEvents() {
         exportProject,
         downloadText,
         transpileSource: (...args) => transpileSource(...args),
+        transpileAmy: (...args) => transpileAmy(...args),
         analyzeLibraryResolution,
         updatePreviewActions,
         generateAsm,

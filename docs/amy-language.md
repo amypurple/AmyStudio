@@ -924,13 +924,18 @@ i8 SpeedY  = V8   ' signed integer byte, same as highbyte V8
 This is compiled as a high-byte load from the 8.8 value. It has no runtime helper.
 Amy keeps the rule narrow on purpose: unsigned 8.8 casts to `u8`, signed 8.8 casts to `i8`. Use `highbyte`, `whole`, or an explicit temporary when the signedness is intentionally different.
 
-Fixed 8.8 assignments use fixed-point meaning, not raw `u16` meaning:
+Fixed 8.8 numeric literals and supported byte conversions use fixed-point values:
 
 ```basic
 ufixed X = 8      ' stores $0800
 ufixed Half = 1.5 ' stores $0180
 u8 ScreenX = X    ' reads the integer byte, 8
 ```
+
+Direct assignments between a 16-bit integer variable and an 8.8 fixed-point
+variable currently copy the stored word. For example, a stored integer word
+`$0200` becomes `2.0` in 8.8 format. Use `whole` for the integer part when
+converting an 8.8 value to an integer by value.
 
 Comparisons keep full fixed-point precision. `if X > 8 then` compares `X` against `$0800`, so `8.5 > 8` is true. Use `if whole X > 8 then` only when you intentionally want to ignore the fractional byte.
 
@@ -1855,6 +1860,9 @@ FloatNoise = random(10, 20)
 Preferred current direction:
 - use expression-style `random(N)` when you want a bounded integer in an assignment or formula
 - `random(N)` returns `0..N-1`
+- On ColecoVision OS7, back-to-back bounded draws can be strongly correlated.
+  For example, consecutive `random(3)` calls can omit some pairs entirely.
+  Avoid relying on independent draws when generating several choices in one loop.
 - `random(A, B)` returns an inclusive integer value in `A..B` for byte-style integer targets
 - equal bounds are valid and return that value directly (`random(3, 3)` is always `3`)
 - constant reversed bounds are rejected; the lower bound must not exceed the upper bound

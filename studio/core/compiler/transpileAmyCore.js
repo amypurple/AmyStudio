@@ -2168,7 +2168,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
   }
 
   function isBufferableVdpR1PureModifier(classification) {
-    return classification?.kind === "modifier";
+    return classification?.kind === "modifier" && classification.category !== "nmi";
   }
 
   function flushBufferedVdpR1PureModifiers() {
@@ -5259,7 +5259,11 @@ function transpileAmyCoreOnce(sourceText, deps) {
     }
 
     const currentVdpR1Classification = classifyVdpR1SemanticStatement(line);
-    if (!currentVdpR1Classification && line) {
+    if (line && (!currentVdpR1Classification ||
+        (currentVdpR1Classification.kind === "modifier" &&
+         !isBufferableVdpR1PureModifier(currentVdpR1Classification)))) {
+      // Enabling NMI can deliver a latched vblank immediately. Flush using
+      // the pre-transition R1 state so these writes stay in source order.
       flushBufferedVdpR1PureModifiers();
     }
     {
@@ -6183,6 +6187,9 @@ function transpileAmyCoreOnce(sourceText, deps) {
         if (/^(?:nmi\s+on|enable\s+nmi)$/i.test(line)) nmiExplicitlyOff = false;
         if (/^screen\s+on$/i.test(line)) nmiExplicitlyOff = false;
         const vdpR1WarningResult = trackVdpR1SemanticWarning(line, sourceLineNumber + 1);
+        if (currentVdpR1Classification?.label === "nmi off" && vdpR1WarningResult.redundant) {
+          continue;
+        }
         if (currentVdpR1Classification?.kind === "authoritative") {
           discardBufferedVdpR1PureModifiersBecauseOfAuthoritative(currentVdpR1Classification.label);
         }

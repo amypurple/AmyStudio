@@ -19,6 +19,16 @@ try {
     /'TBx'.*variable 'TBX'.*names are case-insensitive/i,
     "diagnostic did not identify both spellings and the case-insensitive rule",
   );
+
+  const assembly = join(temp, "inline-collision.alexis");
+  writeFileSync(assembly, "asm {\n  jp lbl_target\nLBL_TARGET equ 48\nlbl_target:\n  ret\n}\nloop forever\n");
+  const assembled = spawnSync(process.execPath, [
+    "tools/amyc.mjs", assembly, "--opt", "balanced", "--rom", join(temp, "collision.rom")
+  ], { cwd: root, encoding: "utf8" });
+  assert.equal(assembled.error, undefined);
+  assert.notEqual(assembled.status, 0, "case-insensitive ASM collision assembled");
+  assert.match(`${assembled.stdout}${assembled.stderr}`,
+    /Label 'lbl_target' collides with EQU 'LBL_TARGET'.*names are case-insensitive/);
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

@@ -251,7 +251,34 @@ export function handleVramTextStatement({
     };
   }
 
-  const decomp = line.match(/^decompress\s+(zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle)\s+([A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]+\])?)\s+to\s+(vram\.(?:pattern|color|name|spr_pat|spr_attr)(?:\s*\+\s*.+)?|vram\s+(?:\$[0-9A-Fa-f]+|[0-9]+))$/i);
+  const amyzTableDecomp = line.match(/^decompress\s+(amyzshared|amyzfast)\s+([A-Za-z_][A-Za-z0-9_]*)\s+with\s+table\s+([A-Za-z_][A-Za-z0-9_]*)\s+to\s+(vram\.(?:pattern|color|name|spr_pat|spr_attr)(?:\s*\+\s*.+)?|vram\s+(?:\$[0-9A-Fa-f]+|[0-9]+))$/i);
+  if (amyzTableDecomp) {
+    const codec = amyzTableDecomp[1].toLowerCase();
+    const sourceName = amyzTableDecomp[2];
+    const tableName = amyzTableDecomp[3];
+    const targetExpr = amyzTableDecomp[4].trim();
+    const targetCode = emitLoadVramAddressIntoDE(targetExpr);
+    if (!targetCode) return { ok: false, handled: true, log: `Invalid VRAM decompression destination: ${rawLine}` };
+    const sourceAsset = assets.find((asset) => asset.name === sourceName);
+    const tableAsset = assets.find((asset) => asset.name === tableName);
+    const sourceSymbol = sourceAsset ? `Asset_${sourceName}` : resolveAddressSymbol(sourceName);
+    const tableSymbol = tableAsset ? `Asset_${tableName}` : resolveAddressSymbol(tableName);
+    return {
+      ok: true,
+      handled: true,
+      lines: wrapVramUploadLines([
+        ...targetCode,
+        "    push de",
+        `    ld hl,${tableSymbol}`,
+        "    ld (AMY_BUFFER32),hl",
+        `    ld hl,${sourceSymbol}`,
+        "    pop de",
+        `    call ${codec}_decompress`
+      ])
+    };
+  }
+
+  const decomp = line.match(/^decompress\s+(amyz|amyzt|zx0|zx1|zx2|zx7|aplib|megalz|exomizer|upkr|msc1|dan1|dan2|dan3|mdkrle|pletter|lzf|bitbuster|nibble|rle)\s+([A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]+\])?)\s+to\s+(vram\.(?:pattern|color|name|spr_pat|spr_attr)(?:\s*\+\s*.+)?|vram\s+(?:\$[0-9A-Fa-f]+|[0-9]+))$/i);
   if (decomp) {
     const codec = decomp[1].toLowerCase() === "rle" ? "mdkrle" : decomp[1].toLowerCase();
     const sourceName = decomp[2];

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -16,7 +16,10 @@ for (const test of selected) {
   const symbols = resolve(runtimeDir, `${test.id}.sym`);
   if (!existsSync(rom)) throw new Error(`Missing MDL ROM for ${test.id}: ${rom}`);
   if (!existsSync(symbols)) throw new Error(`Missing Amy symbol map for ${test.id}: ${symbols}`);
-  const args = ["tools/test-rom-gearcoleco.mjs", "--rom", rom, "--symbols", symbols, "--frames", String(test.frames ?? 120)];
+  // The native GearColeco loader needs a cartridge extension for raw MDL output.
+  const cartridge = resolve(postDir, "mdl", `${test.id}.po.rom`);
+  copyFileSync(rom, cartridge);
+  const args = ["tools/test-rom-gearcoleco.mjs", "--rom", cartridge, "--symbols", symbols, "--frames", String(test.frames ?? 120)];
   for (const [symbol, value] of Object.entries(test.expectBytes)) args.push("--expect-byte", `${symbol}=${value}`);
   for (const input of test.inputs || []) args.push("--input", `${input.frame}:${input.player || 1}:${input.button}:${input.action || "press_and_release"}`);
   const result = spawnSync(process.execPath, args, { cwd: repoRoot, stdio: "inherit" });

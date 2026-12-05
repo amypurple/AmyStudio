@@ -7,6 +7,10 @@ import { compileGeneratedAsm } from "../studio/core/internalCompiler.js";
 
 assert.equal(normalizeCompressionInclude("zx0"), "src/compression/zx0_vram.asm");
 assert.equal(normalizeCompressionInclude("ZX0"), "src/compression/zx0_vram.asm");
+assert.equal(normalizeCompressionInclude("AMYZ"), "src/compression/amyz_vram.asm");
+assert.equal(normalizeCompressionInclude("amyzshared"), "src/compression/amyzshared_vram.asm");
+assert.equal(normalizeCompressionInclude("amyzfast"), "src/compression/amyzfast_vram.asm");
+assert.equal(normalizeCompressionInclude("amyzt"), "src/compression/amyzt_vram.asm");
 assert.equal(normalizeCompressionInclude("bitbuster12"), "src/compression/bitbuster_vram.asm");
 assert.equal(normalizeCompressionInclude("src\\compression\\zx7_vram.asm"), "src/compression/zx7_vram.asm");
 assert.equal(normalizeCompressionInclude("custom/decompressor.asm"), "custom/decompressor.asm");

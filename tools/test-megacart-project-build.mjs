@@ -85,7 +85,8 @@ const built = await buildMegaCartProject({
       linkMap
     });
     const source = fixedSource
-      .replace("org $8000", "AMY_MEGACART_CURRENT_BANK equ $7003\norg $8000")
+      .replace("org $8000", "AMY_MEGACART_CURRENT_BANK equ $7003\nVDP_GUARD_PENDING equ $701E\nVDP_GUARD_ACTIVE equ $701F\norg $8000")
+      .replace("Start:\n", "Start:\n    xor a\n    ld (VDP_GUARD_PENDING),a\n    ld (VDP_GUARD_ACTIVE),a\n")
       .replace("ld a,($FFC1)\n    ld hl,$C000", `ld a,($FFC1)\n    ld hl,$${bank2Text.address.toString(16).toUpperCase()}`)
       .replace("Forever:\n", "    ld a,1\n    ld (AMY_MEGACART_CURRENT_BANK),a\n    ld a,($FFC0)\n    call AMY_MEGACART_CALL_BANK_2_MarkBankCall\n    ld de,$1A00\n    call AMY_MEGACART_DECOMPRESS_MDKRLE_BANK_2_Bank2Compressed\n    ld de,$1A40\n    ld bc,16\n    call AMY_MEGACART_COPY_BANK_2_Bank2Text_TO_VRAM\n    ld de,$7004\n    ld bc,16\n    call AMY_MEGACART_COPY_BANK_2_Bank2Text_TO_RAM\nForever:\n");
     return assemble(`${source}\n${trampoline}\n${mdkrleSource}\nVDP_DATA_PORT equ $BE\nVDP_CTRL_PORT equ $BF\nNMI_FLAG equ $73C4\nVDP_STATUS equ $73C5\nAMY_BUFFER32 equ $7020\n${vdpGuardSource}\n${vdpRwSource}`, "fixed-linked.asm");

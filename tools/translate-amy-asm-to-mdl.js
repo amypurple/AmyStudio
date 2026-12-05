@@ -119,7 +119,17 @@ async function translateAmyAsm(text, inputPath, { projectRoot = null, target = "
   }
   const translatedLines = [];
   for (const line of text.split(/\r?\n/)) {
-    const { code, comment } = splitComment(line);
+    let { code, comment } = splitComment(line);
+    if (target === "mdl") {
+      // Recompute padding from the current address after optimization.
+      const align = code.match(/^(\s*(?:(?:[A-Za-z_?$][\w.$?]*|\.[\w?]+)\s*:\s*)?)align\s+(\d+)\s*$/i);
+      if (align) {
+        const boundary = Number(align[2]);
+        if (boundary >= 1 && boundary <= 65536) {
+          code = `${align[1]}ds (${boundary} - ($ % ${boundary})) % ${boundary}, 0`;
+        }
+      }
+    }
     const incbinMatch = code.match(/^(\s*)incbin\s+"([^"]+)"\s*$/i);
     if (incbinMatch) {
       const indent = incbinMatch[1] || "";

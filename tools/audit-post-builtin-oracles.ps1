@@ -63,33 +63,31 @@ function Resolve-CoptPath {
   return ""
 }
 
-function Resolve-RequiredFile {
-  param([string]$RelPath)
-  $abs = Join-Path $repoRoot $RelPath
-  if (!(Test-Path $abs)) {
-    throw "Missing required file: $RelPath"
-  }
-  return (Resolve-Path $abs).Path
-}
-
 function Resolve-RuleSets {
+  param([string]$LibraryPath)
   $sets = [ordered]@{
     sdcc = @(
-      "tools/z88dk/lib/sdcc/sdcc_peeph.0",
-      "tools/z88dk/lib/sdcc/sdcc_peeph.1",
-      "tools/z88dk/lib/sdcc/sdcc_peeph.2",
-      "tools/z88dk/lib/sdcc/sdcc_peeph.3"
+      "sdcc/sdcc_peeph.0",
+      "sdcc/sdcc_peeph.1",
+      "sdcc/sdcc_peeph.2",
+      "sdcc/sdcc_peeph.3"
     )
     "z88dk-so3" = @(
-      "tools/z88dk/lib/z80rules.0",
-      "tools/z88dk/lib/z80rules.1",
-      "tools/z88dk/lib/z80rules.2"
+      "z80rules.0",
+      "z80rules.1",
+      "z80rules.2"
     )
   }
 
   $resolved = [ordered]@{}
   foreach ($name in $sets.Keys) {
-    $resolved[$name] = @($sets[$name] | ForEach-Object { Resolve-RequiredFile $_ })
+    $resolved[$name] = @($sets[$name] | ForEach-Object {
+      $rule = Join-Path $LibraryPath $_
+      if (!(Test-Path -LiteralPath $rule -PathType Leaf)) {
+        throw "Missing optimizer rule file: $rule. Set z88dkLibraryPath in optimizer-config.local.json."
+      }
+      (Resolve-Path -LiteralPath $rule).Path
+    })
   }
   return $resolved
 }
@@ -161,7 +159,12 @@ if (!$coptResolved) {
   throw "Neither z88dk-copt nor copt was found. Expected tools/z88dk/bin/z88dk-copt.exe or pass -CoptPath."
 }
 
-$allRuleSets = Resolve-RuleSets
+$z88dkLibraryPath = if ($config.z88dkLibraryPath) {
+  $config.z88dkLibraryPath
+} else {
+  Join-Path $repoRoot "tools/z88dk/lib"
+}
+$allRuleSets = Resolve-RuleSets $z88dkLibraryPath
 $selectedRuleSetNames = @()
 if ($RuleSet -eq "all") {
   $selectedRuleSetNames = @($allRuleSets.Keys)

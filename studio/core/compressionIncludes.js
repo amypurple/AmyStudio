@@ -1,5 +1,9 @@
 const COMPRESSION_INCLUDE_BY_CODEC = Object.freeze({
   aplib: "src/compression/aplib_vram.asm",
+  amyz: "src/compression/amyz_vram.asm",
+  amyzshared: "src/compression/amyzshared_vram.asm",
+  amyzfast: "src/compression/amyzfast_vram.asm",
+  amyzt: "src/compression/amyzt_vram.asm",
   bitbuster: "src/compression/bitbuster_vram.asm",
   bitbuster12: "src/compression/bitbuster_vram.asm",
   dan1: "src/compression/dan1_vram.asm",
