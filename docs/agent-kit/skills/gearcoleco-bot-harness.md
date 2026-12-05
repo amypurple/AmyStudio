@@ -16,6 +16,10 @@ OS7 BIOS. Keep game rules and human decisions outside the emulator adapter.
 
 ## Visible observation boundary
 
+Keep rule-model, human-like and stress-test results separate. Use a skilled bot
+to prove each stage is reachable and winnable. Exercise idle input and repeated
+buttons to expose soft-locks. A RAM-aware bot provides a reachability check.
+
 The emulator adapter may read the framebuffer, NAME table, sprite attribute table,
 and controller-visible state. Convert those into a small observation object. The
 pure human policy must not read user RAM, compiler symbols, hidden object state, or
@@ -50,3 +54,11 @@ The model proves rules; the ROM runs prove implementation and variation.
 - Exercise direction holds of 2, 6, 14, and 30 frames.
 - For OS7 audio, inspect only the assigned ten-byte areas in RAM. Prove activation,
   bounded progress, `$FF` release, and no adjacent-area corruption.
+- On timing-sensitive changes, record the worst frame and observed minimum stack
+  headroom. Report the timing region and whether ColecoVision M1 waits are included.
+- When checking NMI nesting, confirm that return addresses from an active handler
+  are already on the stack at the new interrupt entry. Counting stack-pointer
+  crossings alone can count an interrupt twice. Test stale-vblank delivery and
+  deferred VDP acknowledgement separately.
+- Label PSG and sound-area assertions as data checks. Audible mix and playback
+  quality require listening evidence.

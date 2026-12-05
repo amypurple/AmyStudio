@@ -65,6 +65,10 @@ First prove the final 49,152 rendered color indexes are identical.
 
 - Blank or otherwise protect display updates when rewriting substantial active VDP
   tables.
+- For visible scene changes, measure consecutive blank frames from the ROM. Aim
+  for at most three and update in place within a scene. Test CRT sleep separately.
+- Check the TV view at 8:7 pixel aspect with the intended border. Verify in
+  greyscale that gameplay-critical look-alikes differ by silhouette.
 - Keep pattern, color, name, sprite-pattern, and sprite-attribute destinations
   distinct.
 - Do not enable NMI merely as a workaround for an unsafe transfer.
@@ -93,7 +97,12 @@ entire game.
 5. Compare decompressed PATTERN/COLOR/NAME data or final rendered pixels against the
    source image.
 6. Run `tools/test-zx0-vram-long-literal.mjs` when changing the ZX0-to-VRAM path.
-7. Run `tools/test-tms9918-bitmap-optimization.mjs` when changing bitmap optimization.
+7. For AMYZ, confirm the target compiler accepts the chosen form and count decoder
+   and table bytes as part of the final size. Use `amyz` for embedded tables,
+   `amyzt` for Tiny, and `amyzshared` or `amyzfast` for project tables.
+   Run `node tools/test-amyz-vram-runtime.mjs` for exact VRAM checks in both VDP
+   timing modes.
+8. Run `tools/test-tms9918-bitmap-optimization.mjs` when changing bitmap optimization.
 
 ## Avoid these failures
 
