@@ -1,0 +1,160 @@
+diff --git a/src/ColecoVisionIOPorts.cpp b/src/ColecoVisionIOPorts.cpp
+index 0c6d14f97..f51f9e537 100644
+--- a/src/ColecoVisionIOPorts.cpp
++++ b/src/ColecoVisionIOPorts.cpp
+@@ -41,6 +41,90 @@ void ColecoVisionIOPorts::SetVideo(Video* pVideo)
+ 
+ void ColecoVisionIOPorts::Reset()
+ {
++    for (u8& value : m_uartRegisters)
++        value = 0;
++    for (u8& value : m_uartDivisor)
++        value = 0;
++    m_uartHead = m_uartCount = 0;
++    m_uartOverrun = false;
++}
++
++void ColecoVisionIOPorts::SetCvosUartMode(int mode)
++{
++    if (mode != m_cvosUartMode)
++    {
++        m_cvosUartMode = mode;
++        Reset();
++    }
++}
++
++u8 ColecoVisionIOPorts::ReadCvosUart(u8 port)
++{
++    const unsigned reg = port - 0x10;
++    if (reg < 2 && (m_uartRegisters[3] & 0x80))
++        return m_uartDivisor[reg];
++
++    switch (reg)
++    {
++        case 0:
++        {
++            if (!m_uartCount)
++                return 0;
++            const u8 value = m_uartReceive[m_uartHead];
++            m_uartHead = (m_uartHead + 1) % 16;
++            --m_uartCount;
++            return value;
++        }
++        case 2:
++            return (m_uartRegisters[2] & 1) ? 0xC1 : 0x01;
++        case 5:
++        {
++            const u8 status = 0x60 | (m_uartCount ? 1 : 0) | (m_uartOverrun ? 2 : 0);
++            m_uartOverrun = false;
++            return status;
++        }
++        case 6:
++        {
++            const u8 modem = m_uartRegisters[4];
++            if (modem & 0x10)
++                return ((modem & 1) << 5) | ((modem & 2) << 3) | ((modem & 0x0C) << 4);
++            return m_cvosUartMode == 2 ? 0xB0 : 0;
++        }
++        default:
++            return m_uartRegisters[reg];
++    }
++}
++
++void ColecoVisionIOPorts::WriteCvosUart(u8 port, u8 value)
++{
++    const unsigned reg = port - 0x10;
++    if (reg < 2 && (m_uartRegisters[3] & 0x80))
++    {
++        m_uartDivisor[reg] = value;
++        return;
++    }
++    if (reg == 0)
++    {
++        if (m_cvosUartMode == 2 || (m_uartRegisters[4] & 0x10))
++        {
++            const unsigned capacity = (m_uartRegisters[2] & 1) ? 16 : 1;
++            if (m_uartCount < capacity)
++            {
++                m_uartReceive[(m_uartHead + m_uartCount) % 16] = value;
++                ++m_uartCount;
++            }
++            else
++                m_uartOverrun = true;
++        }
++        return;
++    }
++    if (reg == 2 && ((value & 2) || ((value ^ m_uartRegisters[2]) & 1)))
++    {
++        m_uartHead = m_uartCount = 0;
++        m_uartOverrun = false;
++    }
++    if (reg != 5 && reg != 6)
++        m_uartRegisters[reg] = value;
+ }
+ 
+ u8 ColecoVisionIOPorts::GetIOTarget(u8 port, bool write) const
+diff --git a/src/ColecoVisionIOPorts.h b/src/ColecoVisionIOPorts.h
+index 7587f2181..ede35dcea 100644
+--- a/src/ColecoVisionIOPorts.h
++++ b/src/ColecoVisionIOPorts.h
+@@ -36,11 +36,22 @@ public:
+     ColecoVisionIOPorts(Audio* pAudio, Video* pVideo, Input* pInput, Cartridge* pCartridge, Memory* pMemory, Processor* pProcessor);
+     ~ColecoVisionIOPorts();
+     void Reset();
++    void SetCvosUartMode(int mode);
+     void SetVideo(Video* pVideo);
+     void SetTraceLogger(TraceLogger* pTraceLogger);
+     u8 In(u8 port);
+     void Out(u8 port, u8 value);
+ private:
++    bool IsCvosUartPort(u8 port) const { return m_cvosUartMode != 0 && port >= 0x10 && port <= 0x17; }
++    u8 ReadCvosUart(u8 port);
++    void WriteCvosUart(u8 port, u8 value);
++    int m_cvosUartMode = 0;
++    u8 m_uartRegisters[8] = {};
++    u8 m_uartDivisor[2] = {};
++    u8 m_uartReceive[16] = {};
++    unsigned m_uartHead = 0;
++    unsigned m_uartCount = 0;
++    bool m_uartOverrun = false;
+     INLINE void TraceIOEvent(u8 event, u8 port, u8 value);
+     INLINE void TracePSGEvent(u8 value);
+     INLINE void TraceAY8910SelectEvent(u8 raw);
+@@ -115,6 +126,12 @@ INLINE void ColecoVisionIOPorts::TraceSGMEvent(u8 port, u8 raw)
+ 
+ inline u8 ColecoVisionIOPorts::In(u8 port)
+ {
++    if (IsCvosUartPort(port))
++    {
++        const u8 value = ReadCvosUart(port);
++        TraceIOEvent(TRACE_IO_READ, port, value);
++        return value;
++    }
+     u8 ret = 0xFF;
+ 
+     switch(port & 0xE0) {
+@@ -155,6 +172,12 @@ inline void ColecoVisionIOPorts::Out(u8 port, u8 value)
+ {
+     TraceIOEvent(TRACE_IO_WRITE, port, value);
+ 
++    if (IsCvosUartPort(port))
++    {
++        WriteCvosUart(port, value);
++        return;
++    }
++
+     switch(port & 0xE0) {
+         case 0x80:
+         {
+diff --git a/src/GearcolecoCore.h b/src/GearcolecoCore.h
+index 87e1e2432..2833bca02 100644
+--- a/src/GearcolecoCore.h
++++ b/src/GearcolecoCore.h
+@@ -101,6 +101,7 @@ public:
+     bool GetSaveStateHeader(int index, const char* path, GC_SaveState_Header* header);
+     bool GetSaveStateScreenshot(int index, const char* path, GC_SaveState_Screenshot* screenshot);
+     Memory* GetMemory();
++    ColecoVisionIOPorts* GetColecoVisionIOPorts() { return m_pColecoVisionIOPorts; }
+     Cartridge* GetCartridge();
+     Processor* GetProcessor();
+     Audio* GetAudio();

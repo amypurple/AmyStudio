@@ -1,0 +1,38 @@
+' Result: 1 = round trip, 2 = absent, 3 = timeout, 4 = wrong byte.
+u8 Result
+u8 Ready
+u8 Received
+u8 Frames
+
+Ready = serial present
+if Ready = 0 then
+  Result = 2
+else
+  serial init divisor 12
+  Frames = 0
+  Ready = serial writable
+  while Ready = 0 and Frames < 60
+    wait 1 frame
+    Ready = serial writable
+    inc Frames
+  end while
+  Result = 3
+  if Ready then
+    serial write $A5
+    Frames = 0
+    Ready = serial readable
+    while Ready = 0 and Frames < 60
+      wait 1 frame
+      Ready = serial readable
+      inc Frames
+    end while
+    if Ready then
+      Received = serial read
+      Result = 4
+      if Received = $A5 then
+        Result = 1
+      end if
+    end if
+  end if
+end if
+loop forever

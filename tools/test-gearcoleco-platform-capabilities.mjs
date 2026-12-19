@@ -6,6 +6,7 @@ import {
   GEARCOLECO_ADAM_BOOT,
   GEARCOLECO_ADAM_MEDIA,
   GEARCOLECO_ADAM_SLOT,
+  GEARCOLECO_CARTRIDGE_TYPE,
   GEARCOLECO_MACHINE,
   GEARCOLECO_VIDEO_CHIP
 } from "../studio/core/gearcolecoTestCore.js";
@@ -29,7 +30,7 @@ try {
   assert.equal(core.getVideoChip(), GEARCOLECO_VIDEO_CHIP.TMS9918A);
   assert.throws(() => core.setVideoChip("unknown"), /Unknown video chip/);
   assert.equal(core.getRomBank(), 0, "standard mapper should expose bank zero");
-  assert.equal(core.getCartridgeType(), 4, "an unloaded core should report unsupported/no cartridge");
+  assert.equal(core.getCartridgeType(), GEARCOLECO_CARTRIDGE_TYPE.UNSUPPORTED, "an unloaded core should report unsupported/no cartridge");
   assert.equal(core.isMegaCart(), false, "an unloaded core must not be mistaken for MegaCart");
   console.log("GearColeco 1.7 platform capabilities: PASS");
 } finally {

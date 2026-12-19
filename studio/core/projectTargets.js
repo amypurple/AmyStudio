@@ -294,6 +294,10 @@ export function resolveAmyBuildContext(project = {}, manifest = null) {
   if (hardware.has("adam-sound-enhancer")) {
     capabilities.add("sgm-ay");
   }
+  if (target.machine === "colecovision" && hardware.has("cvos-link-uart")) {
+    capabilities.add("serial");
+    capabilities.add("serial-cvos-uart");
+  }
   if (hardware.has("adamlink")) {
     capabilities.add("serial");
     capabilities.add("serial-adamlink");

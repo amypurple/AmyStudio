@@ -1,0 +1,56 @@
+' Frame: $A5, payload length (1 to 8), payload, XOR of length and payload.
+' Replies: $06 accepted, $15 bad length or checksum.
+u8 LinkPresent
+u8 RxReady
+u8 TxReady
+u8 Incoming
+u8 Phase
+u8 Remaining
+u8 Checksum
+u8 Reply
+
+LinkPresent = serial present
+if LinkPresent then
+  serial init divisor 12
+end if
+
+MainLoop:
+  if LinkPresent then
+    if Reply then
+      TxReady = serial writable
+      if TxReady then
+        serial write Reply
+        Reply = 0
+      end if
+    else
+      RxReady = serial readable
+      if RxReady then
+        Incoming = serial read
+        select case Phase
+          case 0
+            if Incoming = $A5 then Phase = 1
+          case 1
+            if Incoming >= 1 and Incoming <= 8 then
+              Remaining = Incoming
+              Checksum = Incoming
+              Phase = 2
+            else
+              Reply = $15
+              Phase = 0
+            end if
+          case 2
+            Checksum = Checksum xor Incoming
+            dec Remaining
+            if Remaining = 0 then Phase = 3
+          case 3
+            if Checksum = Incoming then
+              Reply = $06
+            else
+              Reply = $15
+            end if
+            Phase = 0
+        end select
+      end if
+    end if
+  end if
+goto MainLoop

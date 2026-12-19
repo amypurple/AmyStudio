@@ -3,7 +3,7 @@ import { FujiNetTestServer } from "./fujinetTestServer.js";
 import { createColecoTvMix } from "./colecoTvMix.js?v=20261125";
 
 const DEFAULT_MODULE_URL = new URL(
-  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261120-fujinet-scripted",
+  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261219-cvos-uart",
   import.meta.url
 );
 
@@ -23,7 +23,7 @@ export const GEARCOLECO_MACHINE = Object.freeze({ AUTO: 0, COLECOVISION: 1, ADAM
 export const GEARCOLECO_ADAM_BOOT = Object.freeze({ COMPUTER: 0, CARTRIDGE: 1 });
 export const GEARCOLECO_ADAM_MEDIA = Object.freeze({ DATA_PACK: 1, DISK: 2 });
 export const GEARCOLECO_ADAM_SLOT = Object.freeze({ DISK_1: 0, DISK_2: 1, DATA_PACK_1: 2, DATA_PACK_2: 3 });
-export const GEARCOLECO_CARTRIDGE_TYPE = Object.freeze({ STANDARD: 0, MEGACART: 1, ACTIVISION: 2, OCM: 3, UNSUPPORTED: 4 });
+export const GEARCOLECO_CARTRIDGE_TYPE = Object.freeze({ STANDARD: 0, MEGACART: 1, ACTIVISION: 2, OCM: 3, FUJINET: 4, UNSUPPORTED: 5 });
 
 export function detectColecoRegionFromBios(bytes) {
   const bios = requireBytes(bytes, "BIOS");
@@ -137,6 +137,16 @@ export class GearcolecoTestCore {
       this.region = this.module._gcw_get_region() | 0;
       return true;
     });
+  }
+
+  setCvosUartProfile(profile) {
+    this.assertAlive();
+    const mode = ["off", "disconnected", "loopback"].indexOf(profile);
+    if (mode < 0) throw new RangeError(`Unknown CVOS UART profile '${profile}'.`);
+    if (!this.module._gcw_set_cvos_uart_mode && mode === 0) return;
+    if (this.module._gcw_set_cvos_uart_mode?.(mode) !== 1) {
+      throw new Error("This GearColeco core could not configure the CVOS Link UART.");
+    }
   }
 
   setFujiNetEnabled(enabled) {

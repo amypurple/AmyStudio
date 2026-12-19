@@ -63,7 +63,35 @@ print at 10,11, "HELLO WORLD" ' HUD text
 screen on
 ```
 
+### CVOS Link UART
+
+See [the UART samples](../examples/cvos-link/README.md) for target setup and GearColeco loopback.
+
 ### Experimental FujiNet cartridge target
+
+The native Amy mailbox statements reuse the FujiNet transport library.
+Select the FujiNet project target and use these statements from foreground
+code.
+
+```basic
+Present = fujinet present
+fujinet begin $71, $52, 1
+fujinet param16 $0123
+fujinet post Sequence
+LinkStatus = fujinet poll Sequence
+```
+
+In this READ example the network device has already been opened. Declare
+`Present`, `Sequence` and `LinkStatus` as bytes. Poll on later frames until
+the result is 1 for success, 0 for pending, or at least $80 for an error.
+Impose a timeout and keep one transaction outstanding. After success,
+`Length = fujinet reply length` loads a word, and
+`Value = fujinet reply byte Index` reads a byte at index 0–255. Check the
+index against the returned length. Use `fujinet param8 Value` for a
+size-prefixed byte parameter and `fujinet send Value` for a raw payload byte.
+Keep mailbox accesses out of NMI handlers.
+
+See [the native OPEN and READ example](../examples/fujinet-native/network-read.alexis).
 
 Select `--target colecovision-fujinet` in the CLI, or start a **ColecoVision
 FujiNet** project in Studio. This produces an exact 32 KiB ROM while reserving

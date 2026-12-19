@@ -6226,6 +6226,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
         emitLoadInt8ValueInto,
         emitLoadSourceAddressIntoHL,
         emitStoreInt8FromA,
+        emitStoreInt16FromHL,
         resolveValueType,
         resolveWholeRecord: resolveStaticWholeRecord,
         getRuntimeInfo: (token) => getRuntimeInfo(normalizeExpression(token)),

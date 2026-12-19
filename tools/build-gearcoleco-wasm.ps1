@@ -111,6 +111,7 @@ $exported = @(
     "_gcw_debug_adam_port_out",
     "_gcw_load_rom",
     "_gcw_set_fujinet_mode",
+    "_gcw_set_cvos_uart_mode",
     "_gcw_get_fujinet_mode",
     "_gcw_fujinet_pending_request",
     "_gcw_fujinet_complete_request",
@@ -212,6 +213,7 @@ $versionFile = Join-Path $OutputDir "BUILD.txt"
     "native_disassembler=enabled"
     "megacart_debug=active_rom_bank,cartridge_type"
     "fujinet=appbank,scripted_test_server,transaction_trace"
+    "cvos_uart=disabled,disconnected,byte_loopback"
     "sp0256_core=rom_microsequencer_lpc12"
     "sp0256_voice_modules=lundy_43_44_45,eve_48_49_4a_4b"
     "video_chips=tms9918a,f18a_v1.9"

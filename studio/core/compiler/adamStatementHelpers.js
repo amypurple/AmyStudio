@@ -1,3 +1,5 @@
+import { handleFujiNetStatement } from "./fujiNetStatementHelpers.js";
+
 export function handleAdamStatement({
   line,
   rawLine,
@@ -7,20 +9,53 @@ export function handleAdamStatement({
   emitLoadInt8ValueInto,
   emitLoadSourceAddressIntoHL,
   emitStoreInt8FromA,
+  emitStoreInt16FromHL,
   resolveValueType,
   resolveWholeRecord,
   getRuntimeInfo,
   makeGeneratedLabel
 }) {
+  const fujiNet = handleFujiNetStatement({
+    line, rawLine, buildContext, emitLoadInt8ValueInto, emitLoadInt8TermIntoA,
+    emitLoadInt16IntoHL, emitLoadSourceAddressIntoHL, emitStoreInt8FromA,
+    emitStoreInt16FromHL, makeGeneratedLabel
+  });
+  if (fujiNet.handled) return fujiNet;
   const supportsEos = buildContext?.capabilities?.includes("eos");
   const capabilities = new Set(buildContext?.capabilities || []);
-  const serialProfile = buildContext?.machine === "adam" && capabilities.has("serial-adamlink")
+  const cvosUart = buildContext?.machine === "colecovision" && capabilities.has("serial-cvos-uart");
+  const adamSerialProfile = buildContext?.machine === "adam" && capabilities.has("serial-adamlink")
     ? { name: "AdamLink", data: "$5E", status: "$5F", readable: "$02", writable: "$01", carrier: "$40" }
     : buildContext?.machine === "adam" && capabilities.has("serial-eve")
       ? { name: "Eve/Orphanware", data: "$44", status: "$45", readable: "$02", writable: "$01", carrier: "$40" }
       : buildContext?.machine === "adam" && capabilities.has("serial-micro")
         ? { name: "Micro Innovations", data: "$1B", status: "$19", readable: "$01", writable: "$08", carrier: "$20", carrierPort: "$1D" }
         : null;
+  const serialProfile = cvosUart
+    ? { data: "$10", status: "$15", readable: "$01", writable: "$20", carrier: "$80", carrierPort: "$16" }
+    : adamSerialProfile;
+  const serialHardwareError = `serial I/O requires target.hardware cvos-link-uart on ColecoVision or adamlink, eve-serial, or micro-serial on ADAM: ${rawLine}`;
+  const uartInit = line.match(/^serial\s+init\s+divisor\s+(.+)$/i);
+  if (uartInit) {
+    if (!cvosUart) return { ok: false, handled: true, log: `serial init divisor requires target.hardware cvos-link-uart: ${rawLine}` };
+    const divisor = /^\d+$/.test(uartInit[1].trim()) ? Number(uartInit[1]) : 0;
+    if (divisor < 1 || divisor > 65535) {
+      return { ok: false, handled: true, log: `serial init divisor requires a decimal constant from 1 to 65535: ${rawLine}` };
+    }
+    return {
+      ok: true,
+      handled: true,
+      lines: [
+        "    ld a,$03", "    out ($13),a",
+        "    xor a", "    out ($11),a", "    out ($14),a",
+        "    ld a,$83", "    out ($13),a",
+        `    ld a,${divisor & 255}`, "    out ($10),a",
+        `    ld a,${divisor >> 8}`, "    out ($11),a",
+        "    ld a,$03", "    out ($13),a",
+        "    ld a,$07", "    out ($12),a"
+      ]
+    };
+  }
   const emitBooleanFromMask = (port, mask, invert = false) => {
     const falseLabel = makeGeneratedLabel("AdamSerialFalse");
     const doneLabel = makeGeneratedLabel("AdamSerialDone");
@@ -52,7 +87,7 @@ export function handleAdamStatement({
   const serialQuery = line.match(/^(.+?)\s*=\s*serial\s+(present|readable|writable|read|carrier)$/i);
   if (serialQuery) {
     if (!serialProfile) {
-      return { ok: false, handled: true, log: `serial I/O requires target.hardware adamlink, eve-serial, or micro-serial: ${rawLine}` };
+      return { ok: false, handled: true, log: serialHardwareError };
     }
     const operation = serialQuery[2].toLowerCase();
     const store = emitStoreInt8FromA(serialQuery[1].trim());
@@ -72,7 +107,7 @@ export function handleAdamStatement({
   const serialWrite = line.match(/^serial\s+write\s+(.+)$/i);
   if (serialWrite) {
     if (!serialProfile) {
-      return { ok: false, handled: true, log: `serial I/O requires target.hardware adamlink, eve-serial, or micro-serial: ${rawLine}` };
+      return { ok: false, handled: true, log: serialHardwareError };
     }
     const loadValue = emitLoadInt8ValueInto?.("a", serialWrite[1].trim()) || emitLoadInt8TermIntoA?.(serialWrite[1].trim());
     if (!loadValue) {

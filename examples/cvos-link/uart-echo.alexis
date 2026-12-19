@@ -1,0 +1,30 @@
+' UART echo using the direct cartridge startup path.
+u8 LinkPresent
+u8 RxReady
+u8 TxReady
+u8 EchoByte
+u8 Pending
+
+LinkPresent = serial present
+if LinkPresent then
+  serial init divisor 12
+end if
+
+MainLoop:
+  if LinkPresent then
+    if Pending = 0 then
+      RxReady = serial readable
+      if RxReady then
+        EchoByte = serial read
+        Pending = 1
+      end if
+    end if
+    if Pending then
+      TxReady = serial writable
+      if TxReady then
+        serial write EchoByte
+        Pending = 0
+      end if
+    end if
+  end if
+goto MainLoop

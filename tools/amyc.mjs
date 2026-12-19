@@ -98,7 +98,7 @@ const CLI_VALUES = Object.freeze({
   target: ["colecovision-cartridge", "colecovision-megacart", "colecovision-fujinet", "colecovision-fujinet-appbank", "adam-native-program", "adam-disk", "adam-data-pack"],
   medium: ["dsk", "ddp"],
   memoryProfile: ["colecovision-cartridge", "colecovision-megacart", "colecovision-fujinet", "colecovision-fujinet-appbank", "colecovision-sgm", "colecovision_legacy_sdcc", "adam-eos-application", "adam-os7-eos-drivers"],
-  hardware: ["sgm", "sgm1", "adam-sound-enhancer", "adamlink", "eve-serial", "orphanware-serial", "micro-serial", "microinnovations-serial"]
+  hardware: ["cvos-link-uart", "sgm", "sgm1", "adam-sound-enhancer", "adamlink", "eve-serial", "orphanware-serial", "micro-serial", "microinnovations-serial"]
 });
 
 const HELP_TEXT = `Amy compiler command line

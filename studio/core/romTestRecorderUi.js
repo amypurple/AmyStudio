@@ -458,6 +458,7 @@ function buildDialog() {
           <label>Video chip<select data-field="videoChip"><option value="auto" selected>Auto</option><option value="tms9918a">TMS9918A</option><option value="f18a">F18A v1.9</option></select></label>
           <label>VDP timing<select data-field="vdpTiming" title="Model real TMS9918A VRAM access slots and expose unsafe transfers"><option value="compatible" selected>Compatible</option><option value="realistic">Realistic TMS9918A</option></select></label>
           <label>FujiNet<select data-field="fujinet" title="Enable the deterministic FujiNet mailbox and APPBANK test device, optionally with a scripted network peer."><option value="off" selected>Off</option><option value="presence">Presence only</option><option value="loopback">TCP loopback</option><option value="amy-chess">Amy Chess peer</option><option value="scripted">Scripted JSON</option></select></label>
+          <label>CVOS Link UART<select data-field="cvosUart" title="Select the CVOS NET UART expansion test mode."><option value="off">Off</option><option value="disconnected">Disconnected</option><option value="loopback">Loopback</option></select></label>
           <label>Voice module<select data-field="voiceModule"><option value="lundy" selected>Lundy</option><option value="eve">EVE SS-CC</option><option value="absent">Absent</option></select></label>
           <label>ADAM sound<select data-field="adamSound"><option value="none" selected>None</option><option value="enhancer">Sound Enhancer</option><option value="sgm">Opcode SGM</option></select></label>
           <label>ADAM serial<select data-field="adamSerial"><option value="none" selected>None</option><option value="adamlink-offline">AdamLink offline</option><option value="adamlink-loopback">AdamLink loopback</option><option value="adamlink-hayes">AdamLink Hayes modem</option><option value="eve-offline">Eve/Orphanware offline</option><option value="eve-loopback">Eve/Orphanware loopback</option><option value="eve-hayes">Eve Hayes modem</option><option value="micro-offline">MicroInnovations offline</option><option value="micro-loopback">MicroInnovations loopback</option><option value="micro-hayes">MicroInnovations Hayes modem</option></select></label>
@@ -612,7 +613,7 @@ export function createRomTestRecorderUi({
         <div class="rom-recorder__card"><strong>Program counter</strong>${formatBankAddress(pc, currentLogicalBank(pc))} · ${findNearestSymbol(pc, symbols, currentLogicalBank(pc)) || "no symbol"}</div>
         <div class="rom-recorder__card"><strong>VDP mode</strong>${vdp.mode} · screen ${vdp.displayEnabled ? "on" : "off"} · NMI ${vdp.nmiEnabled ? "on" : "off"}</div>
         <div class="rom-recorder__card"><strong>Sprites</strong>${vdp.sprites16 ? "16×16" : "8×8"}${vdp.spritesMagnified ? " magnified" : ""} · backdrop ${vdp.backdrop}</div>
-        <div class="rom-recorder__card"><strong>External hardware</strong>FujiNet ${field("fujinet").value} · SP0256 ${field("voiceModule").value} · ADAM sound ${field("adamSound").value} · serial ${field("adamSerial").value}</div>
+        <div class="rom-recorder__card"><strong>External hardware</strong>FujiNet ${field("fujinet").value} · CVOS UART ${field("cvosUart").value} · SP0256 ${field("voiceModule").value} · ADAM sound ${field("adamSound").value} · serial ${field("adamSerial").value}</div>
         <div class="rom-recorder__card"><strong>Name / pattern / color</strong>${formatHex(vdp.nameTable)} / ${formatHex(vdp.patternTable)} / ${formatHex(vdp.colorTable)}</div>
         <div class="rom-recorder__card"><strong>Sprite attributes / patterns</strong>${formatHex(vdp.spriteAttributeTable)} / ${formatHex(vdp.spritePatternTable)}</div>
       </div>
@@ -1013,6 +1014,7 @@ export function createRomTestRecorderUi({
         vdpTiming: field("vdpTiming").value,
         audioOutput: selectedAudioProfile(),
         fujinet: field("fujinet").value,
+        cvosUart: field("cvosUart").value,
         voiceModule: field("voiceModule").value,
         adamSound: field("adamSound").value,
         adamSerial: field("adamSerial").value
@@ -1808,6 +1810,7 @@ export function createRomTestRecorderUi({
     core.setVideoChip(field("videoChip").value);
     core.setAccurateVdpTiming(field("vdpTiming").value === "realistic");
     core.setAudioOutputProfile(selectedAudioProfile());
+    core.setCvosUartProfile(field("cvosUart").value);
     core.setFujiNetEnabled(field("fujinet").value !== "off");
     if (field("fujinet").value !== "off") core.setFujiNetTestProfile(field("fujinet").value, fujiNetScript);
     const serialSetting = field("adamSerial").value;
@@ -2156,6 +2159,12 @@ export function createRomTestRecorderUi({
       try {
         await startCore();
         setRecorderStatus(`FujiNet is ${profile}; recording restarted.`);
+      } catch (error) { setRecorderStatus(error.message || String(error)); }
+    });
+    field("cvosUart").addEventListener("change", async () => {
+      try {
+        await startCore();
+        setRecorderStatus(`CVOS Link UART: ${field("cvosUart").value}.`);
       } catch (error) { setRecorderStatus(error.message || String(error)); }
     });
     field("audioOutput").addEventListener("change", async () => {
@@ -2540,6 +2549,7 @@ export function createRomTestRecorderUi({
         loadedRom = rom;
         core.setVideoChip(testCase.environment?.videoChip || field("videoChip").value);
         core.setAccurateVdpTiming((testCase.environment?.vdpTiming || field("vdpTiming").value) === "realistic");
+        core.setCvosUartProfile(testCase.environment?.cvosUart || field("cvosUart").value);
         const fujiNetProfile = testCase.environment?.fujinet || field("fujinet").value;
         core.setFujiNetEnabled(fujiNetProfile !== "off");
         if (fujiNetProfile !== "off") core.setFujiNetTestProfile(fujiNetProfile === "test" ? "presence" : fujiNetProfile, fujiNetScript);

@@ -1,0 +1,52 @@
+' Builds with --target colecovision-fujinet.
+' Open a TCP endpoint and request a read using native mailbox statements.
+u8 Present
+u8 Sequence
+u8 LinkStatus
+u8 PayloadByte
+u8 Opened
+u16 Position
+u16 Frames
+u16 ReplyLength
+
+Present = fujinet present
+if Present then
+  fujinet begin $71, $4F, 2
+  fujinet param8 12
+  fujinet param8 0
+  for Position = 0 to 255
+    PayloadByte = Endpoint[Position]
+    fujinet send PayloadByte
+  next
+  fujinet post Sequence
+  WaitForReply
+  if LinkStatus = 1 then
+    Opened = 1
+    fujinet begin $71, $52, 1
+    fujinet param16 $0123
+    fujinet post Sequence
+    WaitForReply
+    if LinkStatus = 1 then
+      ReplyLength = fujinet reply length
+      if ReplyLength > 0 then
+        PayloadByte = fujinet reply byte 0
+      end if
+    end if
+  end if
+end if
+loop forever
+
+sub WaitForReply
+  LinkStatus = 0
+  Frames = 0
+  while LinkStatus = 0 and Frames < 120
+    wait 1 frame
+    LinkStatus = fujinet poll Sequence
+    inc Frames
+  end while
+  return
+
+data Endpoint bytes
+  78,58,84,67,80,58,47,47,49,50,55,46,48,46,48,46,49,58,54,53,48,50,47
+  0 count 233
+end data

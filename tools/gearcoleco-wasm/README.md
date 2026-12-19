@@ -3,13 +3,15 @@
 The clean repository ships the browser-ready JavaScript and WebAssembly core,
 but not GearColeco's complete upstream source tree.
 
-To reproduce the core with realistic TMS9918A timing:
+To reproduce the core with realistic TMS9918A timing, FujiNet and CVOS UART:
 
 1. Place GearColeco 1.7.0 at `studio/vendor/Gearcoleco-main`, or pass its path
    through `-GearRoot`.
 2. From the Amy Studio repository root, apply
    `tools/gearcoleco-wasm/gearcoleco-1.7.0-realistic-vdp.patch`, followed by
-   `tools/gearcoleco-wasm/gearcoleco-1.7.0-coleco-tv-audio.patch`.
+   `tools/gearcoleco-wasm/gearcoleco-1.7.0-coleco-tv-audio.patch` and
+   `tools/gearcoleco-wasm/gearcoleco-fujinet-appbank.patch`. Apply
+   `tools/gearcoleco-wasm/cvos-link-uart.patch` from the GearColeco source root.
 3. Run `tools/build-gearcoleco-wasm.ps1` with Emscripten 4.0.10.
 
 The patch adds an opt-in single-request TMS9918A VRAM slot model and raises the
@@ -32,3 +34,6 @@ held-tone pitch, master cycles and audio duration against the rebuilt core.
 Run `node tools/test-gearcoleco-tv-audio.mjs` to verify profile selection,
 determinism and high-frequency attenuation.
 
+
+Run `node tools/test-gearcoleco-cvos-uart.mjs` for the CVOS UART profiles,
+and `node tools/test-fujinet-scripted-runtime.mjs` for FujiNet OPEN and READ.

@@ -2762,6 +2762,10 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
 
   lines.push("; --- Program ---");
   lines.push(asmBodyWithRuntimeInit.trimEnd());
+  if (asmBodyWithRuntimeInit.includes("; Amy native FujiNet mailbox") &&
+      !/^\s*include\s+"include\/fujinet_mailbox\.inc"/im.test(asmBodyWithRuntimeInit)) {
+    lines.push('include "include/fujinet_mailbox.inc"');
+  }
   lines.push("");
 
   return lines.join("\n");

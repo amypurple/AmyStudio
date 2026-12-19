@@ -16,6 +16,7 @@
 #include "AdamNet.h"
 #include "AdamMedia.h"
 #include "FujiNetMapper.h"
+#include "ColecoVisionIOPorts.h"
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
@@ -455,6 +456,14 @@ extern "C"
         }
 
         ResetControllerMasks();
+        return 1;
+    }
+
+    GCW_EXPORT int gcw_set_cvos_uart_mode(int mode)
+    {
+        if (!IsReady() || mode < 0 || mode > 2)
+            return 0;
+        g_core->GetColecoVisionIOPorts()->SetCvosUartMode(mode);
         return 1;
     }
 
