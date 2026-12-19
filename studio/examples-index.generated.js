@@ -30,6 +30,136 @@ export const exampleOriginLabels = {
 
 export const exampleManifest = [
   {
+    "id": "cvos-link-uart-probe",
+    "label": "CVOS Link UART - Hardware Probe",
+    "detail": "Check presence, carrier, and read/write readiness with the CVOS Link UART Test & Debug selector.",
+    "projectName": "CVOS Link UART - Hardware Probe",
+    "sourceLang": "amy",
+    "buildTarget": {
+      "platform": "colecovision-cartridge",
+      "hardware": [
+        "cvos-link-uart"
+      ]
+    },
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "colecovision",
+      "cvos",
+      "cvos-link",
+      "uart",
+      "serial"
+    ]
+  },
+  {
+    "id": "cvos-link-uart-loopback",
+    "label": "CVOS Link UART - Byte Loopback",
+    "detail": "Choose CVOS Link UART Loopback in Test & Debug. Result is 1 when the test byte returns.",
+    "projectName": "CVOS Link UART - Byte Loopback",
+    "sourceLang": "amy",
+    "buildTarget": {
+      "platform": "colecovision-cartridge",
+      "hardware": [
+        "cvos-link-uart"
+      ]
+    },
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "colecovision",
+      "cvos",
+      "cvos-link",
+      "uart",
+      "serial"
+    ]
+  },
+  {
+    "id": "cvos-link-uart-echo",
+    "label": "CVOS Link UART - Byte Echo",
+    "detail": "Echo bytes from a serial peer. Use a physical UART or CVOS Link-enabled ADAMEm with a peer.",
+    "projectName": "CVOS Link UART - Byte Echo",
+    "sourceLang": "amy",
+    "buildTarget": {
+      "platform": "colecovision-cartridge",
+      "hardware": [
+        "cvos-link-uart"
+      ]
+    },
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "colecovision",
+      "cvos",
+      "cvos-link",
+      "uart",
+      "serial"
+    ]
+  },
+  {
+    "id": "cvos-link-uart-packet-receiver",
+    "label": "CVOS Link UART - Packet Receiver",
+    "detail": "Validate a sample length-and-checksum frame and return ACK or NAK. Use a physical UART or CVOS Link-enabled ADAMEm with a peer.",
+    "projectName": "CVOS Link UART - Packet Receiver",
+    "sourceLang": "amy",
+    "buildTarget": {
+      "platform": "colecovision-cartridge",
+      "hardware": [
+        "cvos-link-uart"
+      ]
+    },
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "colecovision",
+      "cvos",
+      "cvos-link",
+      "uart",
+      "serial"
+    ]
+  },
+  {
+    "id": "fujinet-device-probe",
+    "label": "FujiNet - Device Probe",
+    "detail": "Compare FujiNet Off and Presence only in Test & Debug. Inspect Detected.",
+    "projectName": "FujiNet - Device Probe",
+    "sourceLang": "amy",
+    "buildTarget": {
+      "platform": "colecovision-fujinet"
+    },
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "colecovision",
+      "fujinet",
+      "network",
+      "mailbox"
+    ]
+  },
+  {
+    "id": "fujinet-network-read",
+    "label": "FujiNet - Network OPEN and READ",
+    "detail": "Select FujiNet TCP loopback in Test & Debug. Inspect the OPEN and READ transactions.",
+    "projectName": "FujiNet - Network OPEN and READ",
+    "sourceLang": "amy",
+    "buildTarget": {
+      "platform": "colecovision-fujinet"
+    },
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "colecovision",
+      "fujinet",
+      "network",
+      "mailbox"
+    ]
+  },
+  {
     "id": "sunstone",
     "label": "Sunstone (2026)",
     "detail": "A first-person ColecoVision adventure through an Egyptian desert and pyramid. Open doors and collect four relics to unlock the lapis gate.",

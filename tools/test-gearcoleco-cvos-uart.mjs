@@ -22,7 +22,7 @@ try {
   ]) {
     const rom = resolve(output, `${sample}.rom`);
     const symbols = resolve(output, `${sample}.sym`);
-    execFileSync(process.execPath, ["tools/amyc.mjs", `examples/cvos-link/${sample}.alexis`,
+    execFileSync(process.execPath, ["tools/amyc.mjs", `studio/examples-src/cvos-link-${sample}.alexis`,
       "--hardware", "cvos-link-uart", "--output", rom, "--symbols", symbols], { cwd: root, stdio: "pipe" });
     const listing = readFileSync(symbols, "utf8");
     for (const [profile, expected] of Object.entries(expectations)) {

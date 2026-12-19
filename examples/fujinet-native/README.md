@@ -8,6 +8,6 @@ Build both samples for the `colecovision-fujinet` target. In the Amy Studio debu
 | `network-read.alexis` | TCP loopback | `Opened` becomes 1. The FujiNet transaction trace shows OPEN followed by READ. |
 
 ```powershell
-node tools/amyc.mjs examples/fujinet-native/device-probe.alexis --target colecovision-fujinet --output device-probe.rom
-node tools/amyc.mjs examples/fujinet-native/network-read.alexis --target colecovision-fujinet --output network-read.rom
+node tools/amyc.mjs studio/examples-src/fujinet-device-probe.alexis --target colecovision-fujinet --output device-probe.rom
+node tools/amyc.mjs studio/examples-src/fujinet-network-read.alexis --target colecovision-fujinet --output network-read.rom
 ```

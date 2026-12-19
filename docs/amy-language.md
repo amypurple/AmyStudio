@@ -91,7 +91,7 @@ index against the returned length. Use `fujinet param8 Value` for a
 size-prefixed byte parameter and `fujinet send Value` for a raw payload byte.
 Keep mailbox accesses out of NMI handlers.
 
-See [the native OPEN and READ example](../examples/fujinet-native/network-read.alexis).
+See [the native OPEN and READ example](../studio/examples-src/fujinet-network-read.alexis).
 
 Select `--target colecovision-fujinet` in the CLI, or start a **ColecoVision
 FujiNet** project in Studio. This produces an exact 32 KiB ROM while reserving

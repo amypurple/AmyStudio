@@ -3,10 +3,10 @@
 The CVOS Link module exposes a 16550 UART at ports $10–$17. These examples target ColecoVision with the optional `cvos-link-uart` hardware. Set `"hardware": ["cvos-link-uart"]` inside the project manifest's `target` object, or use the CLI.
 
 ```powershell
-node tools/amyc.mjs examples/cvos-link/uart-echo.alexis --hardware cvos-link-uart --output uart-echo.rom
-node tools/amyc.mjs examples/cvos-link/uart-packet-receiver.alexis --hardware cvos-link-uart --output uart-packet-receiver.rom
-node tools/amyc.mjs examples/cvos-link/uart-probe.alexis --hardware cvos-link-uart --output uart-probe.rom
-node tools/amyc.mjs examples/cvos-link/uart-loopback.alexis --hardware cvos-link-uart --output uart-loopback.rom
+node tools/amyc.mjs studio/examples-src/cvos-link-uart-echo.alexis --hardware cvos-link-uart --output uart-echo.rom
+node tools/amyc.mjs studio/examples-src/cvos-link-uart-packet-receiver.alexis --hardware cvos-link-uart --output uart-packet-receiver.rom
+node tools/amyc.mjs studio/examples-src/cvos-link-uart-probe.alexis --hardware cvos-link-uart --output uart-probe.rom
+node tools/amyc.mjs studio/examples-src/cvos-link-uart-loopback.alexis --hardware cvos-link-uart --output uart-loopback.rom
 ```
 
 `serial init divisor 12` configures 8N1, clears the FIFOs and disables UART interrupts. Use a divisor appropriate to the board clock and set the same line rate at the peer. A 3.58 MHz UART clock divided by 16 and by 12 gives about 18.6 kbit/s. The modified ADAMEm SDL emulator ignores the divisor.
