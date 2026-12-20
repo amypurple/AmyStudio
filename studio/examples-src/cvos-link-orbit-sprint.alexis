@@ -1,0 +1,96 @@
+' Tap FIRE ten times before your peer. Each cabinet sends its score.
+' GearColeco Loopback echoes your score into the PEER column.
+u8 Linked
+u8 Fired = 0
+u8 Points = 0
+u8 PeerPoints = 0
+u8 PeerAge = 120
+u8 Incoming
+u8 Candidate
+u8 Check
+u8 Phase = 0
+u8 Ready
+u8 Cadence
+u8 TxPos = 0
+u8 TxPoints
+u8 TxCheck
+
+text screen
+print at 9,3, "ORBIT SPRINT"
+print at 2,6, "TAP FIRE TEN TIMES TO WIN"
+screen on
+Linked = serial present
+if Linked = 0 then
+  print at 2,9, "CVOS LINK UART REQUIRED"
+  loop forever
+end if
+serial init divisor 12
+
+do
+  wait 1 frame
+  if joypad(1).fire then
+    if Fired = 0 and Points < 10 and PeerPoints < 10 then inc Points
+    Fired = 1
+  else
+    Fired = 0
+  end if
+
+  if PeerAge < 120 then inc PeerAge
+  if PeerAge = 120 then PeerPoints = 0
+  for Cadence = 1 to 8
+    Ready = serial readable
+    if Ready then
+      Incoming = serial read
+      select case Phase
+        case 0
+          if Incoming = $A5 then Phase = 1
+        case 1
+          Phase = 0
+          if Incoming = $A5 then Phase = 1
+          if Incoming <= 10 then
+            Candidate = Incoming
+            Check = Candidate xor $5A
+            Phase = 2
+          end if
+        case 2
+          Phase = 0
+          if Incoming = $A5 then Phase = 1
+          if Incoming = Check then
+            PeerPoints = Candidate
+            PeerAge = 0
+          end if
+      end select
+    end if
+  next
+
+  for Cadence = 1 to 3
+    Ready = serial writable
+    if Ready then
+      select case TxPos
+        case 0
+          TxPoints = Points
+          TxCheck = TxPoints xor $5A
+          serial write $A5
+          TxPos = 1
+        case 1
+          serial write TxPoints
+          TxPos = 2
+        case 2
+          serial write TxCheck
+          TxPos = 0
+      end select
+    end if
+  next
+
+  print at 2,11, "YOU  ", Points, " "
+  print at 18,11, "PEER ", PeerPoints, " "
+  if Points = 10 then
+    print at 2,15, "YOU WIN          "
+  elseif PeerPoints = 10 then
+    print at 2,15, "PEER WINS        "
+  elseif PeerAge = 120 then
+    print at 2,15, "WAITING FOR PEER "
+  else
+    print at 2,15, "PEER CONNECTED   "
+  end if
+loop
