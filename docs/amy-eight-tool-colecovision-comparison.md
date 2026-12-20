@@ -54,7 +54,7 @@ the bitmap, controller, metasprite, and deterministic state-update oracles.
 | CVBasic `main` `e84bf978` (2026-11-05) | Normal compiler; TMSColor `-z -p2` for Bitmap | All six rebuilt and runtime-validated; Pletter is used for its bitmap |
 | z88dk nightly `27053-e39d151a79-20261115` | zsdcc size profile; direct `cputs`; classic backend + ZX0 for Bitmap | All six rebuilt; five sizes are stable and State Update saves 5 bytes while retaining checksum 1478 |
 | ugBASIC validated per-sample builds | Smallest retained runtime-valid result per sample; `DEFINE BIOS ALLOWED` where beneficial; `PRINT RAW`; MSC1 bitmap compression | Sources and compiler revisions may differ by sample, as with per-sample SDCC allocator settings; every ranked ROM must pass its dedicated oracle |
-| devkitSMS `561bc2cb` (2026-11-07) / SDCC 4.6 | `--opt-code-size`; best validated per-sample node budget from 100,000 or 500,000 | All six rebuilt with the corrected SGlib sprite-Y behavior; the metasprite source adds one to Y to preserve the shared visual contract |
+| devkitSMS `88247a73` (2026-12-05) / SDCC 4.5.0 | `--opt-code-size`, 100,000 or 500,000 nodes | Fixture adapter for SGlib API changes, all six runtime checks pass |
 | PVColLib 1.6.0 / bundled SDCC | `--opt-code-size`; best validated per-sample node budget from 5,000 through 500,000 | Official ABI retained; linked only referenced library modules |
 | NewColeco / SDCC 2.9.0 | `--std-c99`; original prebuilt libraries plus historical DAN2 | Historical stack ABI required; the exact DAN2 bitmap is 626 bytes smaller than its GETPUT MDKRLE baseline |
 | PkK's devkit / SDCC 4.5 | `--opt-code-size`; best validated per-sample node budget from 10,000 through 500,000 | Its `libcv` / `libcvu` libraries link only referenced modules; incompatible modern-SDCC graphical builds were rejected |
@@ -88,23 +88,29 @@ sprites with ugBASIC's native `CSPRITE` grouping makes every rendered frame cohe
 the row to 2,883 bytes. Rechecking every controller direction exposed an incorrect ugBASIC bit
 order in both the upstream compact sample and the previously retained ROM. The corrected portable
 build passes neutral, keypad, FIRE, and all four directions at 1,905 bytes. The corrected best-valid
-six-sample total is 18,055 bytes.
+six-sample total in that earlier audit was 18,055 bytes.
 All published ROMs are retained in the evidence archive with SHA-256 hashes.
+
+### December 20 SDK refresh
+
+December 20 SDK refresh. devkitSMS 88247a73 passes all six fixtures with SDCC 4.5.0 and a fixture-side API adapter. The previous 561bc2cb sizes were reproduced with that same compiler. The adapter replaces SG_VRAMmemcpy_brief with SG_VRAMmemcpy and routes backdrop writes to SG_VDPwrite. ugBASIC 5ce4351ea incorporates the ColecoVision BIOS joystick fix credited upstream to Amy Studio / NewColeco. The Linux-hosted rebuild supplies five ranked rows. The controller uses portable mode because the BIOS-mode keypad check fails. Both new tile ROMs show mixed ship frames, so the verified 1,763-byte tile ROM stays in the table.
+
+Evidence: [December 20 SDK benchmark inputs and ROMs](https://amypurple.github.io/AmyStudio/downloads/colecovision-sdk-refresh-2026-12-20.zip). [devkitSMS changes](https://github.com/sverx/devkitSMS/compare/561bc2cb...88247a73) and [ugBASIC joystick fix](https://github.com/spotlessmind1975/ugbasic/commit/eb3aef37c).
 
 ### Real occupied size, excluding cartridge padding
 
-| Sample | Pure ASM* | Amy Studio | NewColeco | PkK's devkit | PVColLib | CVBasic | devkitSMS | z88dk | ugBASIC |
+| Sample | Pure ASM* | Amy Studio | devkitSMS | NewColeco | PkK's devkit | PVColLib | CVBasic | ugBASIC | z88dk |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Hello World | **184** | 218 | 795 | 1,001 | 1,106 | 816 | 1,397 | 1,980 | 781 |
-| Warrior bitmap | **3,066** | 3,210 | 3,643 | 4,682 | 4,525 | 4,313 | 4,676 | 4,976 | 7,040 |
-| Controller Visual | **264** | 588 | 932 | 812 | 1,194 | 1,086 | 1,399 | 2,272 | 1,905 |
-| Sprite Metasprite | **482** | 831 | 1,166 | 1,413 | 1,201 | 1,261 | 1,652 | 2,492 | 2,883 |
-| Gameplay State Update* | **508** | 1,138 | 1,253 | 1,225 | 1,229 | 1,890 | 2,039 | 2,667 | 3,683 |
-| Tile Animation | **761** | 1,252 | 1,376 | 1,627 | 1,516 | 2,332 | 1,834 | 2,729 | 1,763 |
-| **Six-sample total*** | **5,265** | **7,237** | **9,165** | **10,760** | **10,771** | **11,698** | **12,997** | **17,116** | **18,055** |
+| Hello World | **184** | 218 | 581 | 795 | 1,001 | 1,106 | 816 | 781 | 1,980 |
+| Warrior bitmap | **3,066** | 3,210 | 3,843 | 3,643 | 4,682 | 4,525 | 4,313 | 7,040 | 4,976 |
+| Controller Visual | **264** | 588 | 621 | 932 | 812 | 1,194 | 1,086 | 1,382 | 2,272 |
+| Sprite Metasprite | **482** | 831 | 1,068 | 1,166 | 1,413 | 1,201 | 1,261 | 2,335 | 2,492 |
+| Gameplay State Update* | **508** | 1,138 | 1,166 | 1,253 | 1,225 | 1,229 | 1,890 | 3,507 | 2,667 |
+| Tile Animation | **761** | 1,252 | 1,164 | 1,376 | 1,627 | 1,516 | 2,332 | 1,763 | 2,729 |
+| **Six-sample total*** | **5,265** | **7,237** | **8,443** | **9,165** | **10,760** | **10,771** | **11,698** | **16,808** | **17,116** |
 
 The Amy Studio column uses the built-in examples rebuilt in Balanced mode on
-2026-12-01. Its Warrior sample uses ZX0. The historical evidence ZIP retains
+2026-12-20 and matches the December 1 sizes. Its Warrior sample uses ZX0. The historical evidence ZIP retains
 the separately measured 3,203-byte AMYZ variant and older Amy Studio ROMs.
 
 `*` Pure ASM is a lower-level diagnostic baseline; its State Update omits Amy Studio's status display.
@@ -126,7 +132,7 @@ ROM section (ugBASIC), Intel HEX span above `$8000` (devkitSMS/PVColLib), and co
 ugBASIC uses the smallest retained runtime-valid build for each sample rather than forcing one
 compiler revision to represent unrelated workloads. Its original independently managed metasprite
 fails the corrected dynamic oracle because sprite layers can come from different frames. The ranked
-source uses native `CSPRITE` groups and occupies 2,883 bytes; the oracle compares
+source uses native `CSPRITE` groups and occupies 2,335 bytes; the oracle compares
 final rendered pixels so equivalent covered-mask removal is accepted without weakening the coherent-
 frame requirement. Occupied size uses the linker's exclusive `__code_user_tail` where available;
 reserved RAM and cartridge padding remain excluded.

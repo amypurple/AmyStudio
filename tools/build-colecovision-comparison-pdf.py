@@ -488,8 +488,8 @@ def pure_asm_reference_page(screenshot_dir):
             "Bienvenu also authored NewColeco. As the AtariAge discussion noted, this compact listing "
             "reuses the ColecoVision BIOS font and VDP routines; a private font and runtime would be "
             "more independent but larger. Matching hand-written ASM versions now cover all six "
-            "fixtures and pass their GearColeco oracles. Together they occupy 5,126 bytes versus "
-            "7,372 for Amy Studio, a 2,246-byte difference. The current build includes VDP-critical NMI deferral and a bounded frame-wait fallback; the latter prevents a reproducible missed-NMI stall.",
+            "fixtures and pass their GearColeco oracles. Together they occupy 5,265 bytes versus "
+            "7,237 for Amy Studio, a 1,972-byte difference. The current build includes VDP-critical NMI deferral and a bounded frame-wait fallback; the latter prevents a reproducible missed-NMI stall.",
             styles["Bodyx"],
         ),
         Paragraph(
@@ -667,7 +667,7 @@ def build(source, chart, screenshots, output):
         Paragraph("AMY STUDIO", styles["CoverVersion"]),
         Paragraph(colecovision_word(), styles["CoverWord"]),
         Paragraph("TOOLCHAIN COMPARISON", styles["CoverSubject"]),
-        Paragraph("Version December 1, 2026", styles["CoverVersion"]),
+        Paragraph("Version December 20, 2026", styles["CoverVersion"]),
         Spacer(1, 0.22 * inch),
         Paragraph("Measured ROM size, runtime validation, graphics compression, capabilities, and development tradeoffs across nine ColecoVision approaches.", styles["CoverBody"]),
         Spacer(1, 0.18 * inch),
