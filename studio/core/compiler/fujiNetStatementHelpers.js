@@ -6,6 +6,10 @@ export function handleFujiNetStatement({
   const query = line.match(/^(.+?)\s*=\s*fujinet\s+(present|poll|reply length|reply byte)(?:\s+(.+))?$/i);
   const command = line.match(/^fujinet\s+(begin|param8|param16|send|post)\s+(.+)$/i);
   if (!query && !command) return { handled: false };
+  if (query?.[2]?.toLowerCase() === "present" &&
+      buildContext?.capabilities?.some(capability => capability === "fujinet-cartridge" || capability === "fujinet-adamnet")) {
+    return { handled: false };
+  }
   const fail = message => ({ ok: false, handled: true, log: `${message}: ${rawLine}` });
   if (!buildContext?.capabilities?.includes("fujinet")) {
     return fail("FujiNet statements require a ColecoVision FujiNet target");
