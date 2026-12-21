@@ -54,7 +54,7 @@ async function load(name, frames = 120) {
 }
 
 {
-  const core = await load("toolchain-benchmark-warrior-bitmap.rom", 180);
+  const core = await load("toolchain-benchmark-warrior-bitmap.rom", 720);
   try {
     const generated = path.resolve(root, "build/competition/bitmap-picture/generated");
     const pattern = fs.readFileSync(path.resolve(generated, "warrior.pattern.bin"));

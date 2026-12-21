@@ -509,7 +509,7 @@ export const exampleManifest = [
   {
     "id": "toolchain-benchmark-warrior-bitmap",
     "label": "Toolchain Benchmark: Warrior Bitmap",
-    "detail": "Exact Amy Studio source and ZX0 assets used by the seven-tool Graphics II bitmap comparison.",
+    "detail": "Exact Amy Studio UPKR source used by the Graphics II bitmap comparison.",
     "projectName": "toolchain-benchmark-warrior-bitmap",
     "sourceLang": "amy",
     "editorialTrack": "manual-canon",

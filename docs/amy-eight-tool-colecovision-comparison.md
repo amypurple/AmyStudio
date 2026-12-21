@@ -102,15 +102,15 @@ Evidence: [December 20 SDK benchmark inputs and ROMs](https://amypurple.github.i
 | Sample | Pure ASM* | Amy Studio | devkitSMS | NewColeco | PkK's devkit | PVColLib | CVBasic | ugBASIC | z88dk |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Hello World | **184** | 218 | 581 | 795 | 1,001 | 1,106 | 816 | 781 | 1,980 |
-| Warrior bitmap | **3,066** | 3,210 | 3,843 | 3,643 | 4,682 | 4,525 | 4,313 | 7,040 | 4,976 |
+| Warrior bitmap | 3,066 | **2,994** | 3,843 | 3,643 | 4,682 | 4,525 | 4,313 | 7,040 | 4,976 |
 | Controller Visual | **264** | 588 | 621 | 932 | 812 | 1,194 | 1,086 | 1,382 | 2,272 |
 | Sprite Metasprite | **482** | 831 | 1,068 | 1,166 | 1,413 | 1,201 | 1,261 | 2,335 | 2,492 |
 | Gameplay State Update* | **508** | 1,138 | 1,166 | 1,253 | 1,225 | 1,229 | 1,890 | 3,507 | 2,667 |
 | Tile Animation | **761** | 1,252 | 1,164 | 1,376 | 1,627 | 1,516 | 2,332 | 1,763 | 2,729 |
-| **Six-sample total*** | **5,265** | **7,237** | **8,443** | **9,165** | **10,760** | **10,771** | **11,698** | **16,808** | **17,116** |
+| **Six-sample total*** | **5,265** | **7,021** | **8,443** | **9,165** | **10,760** | **10,771** | **11,698** | **16,808** | **17,116** |
 
 The Amy Studio column uses the built-in examples rebuilt in Balanced mode on
-2026-12-20 and matches the December 1 sizes. Its Warrior sample uses ZX0. The historical evidence ZIP retains
+2026-12-20. Warrior uses UPKR at 2,994 bytes, the smallest verified full ROM in the Balanced codec sweep. The sweep checked 21 builds, including the raw baseline and alternate decoder setups, against both 6,144-byte VRAM tables and the ZX0 framebuffer. UPKR uses 322 bytes of aligned decoder workspace. In Gearcoleco NTSC, the first visible frame was 372 with UPKR and 46 with ZX0. The Warrior codec evidence ZIP includes the sources, ROMs and results. The historical evidence ZIP retains
 the separately measured 3,203-byte AMYZ variant and older Amy Studio ROMs.
 
 `*` Pure ASM is a lower-level diagnostic baseline; its State Update omits Amy Studio's status display.
@@ -172,12 +172,12 @@ behavior allowed to Amy Studio, and pass their GearColeco runtime oracles.
 | Sample | Pure ASM | Amy Studio | ASM difference |
 |---|---:|---:|---:|
 | Hello World | 184 | 218 | -34 |
-| Warrior bitmap | 3,066 | 3,210 | -144 |
+| Warrior bitmap | 3,066 | 2,994 | +72 |
 | Controller Visual | 264 | 588 | -324 |
 | Sprite Metasprite | 482 | 831 | -349 |
 | Gameplay State Update | 508 | 1,138 | -630 |
 | Tile Animation | 761 | 1,252 | -491 |
-| **Six-sample total** | **5,265** | **7,237** | **-1,972** |
+| **Six-sample total** | **5,265** | **7,021** | **-1,756** |
 
 The controller fixture originally occupied 297 bytes using BIOS `CONT_SCAN`, cartridge-side
 decoding, and a 16-byte keypad table. The optimized 264-byte version calls BIOS `DECODER` once for

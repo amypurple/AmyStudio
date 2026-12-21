@@ -489,7 +489,7 @@ def pure_asm_reference_page(screenshot_dir):
             "reuses the ColecoVision BIOS font and VDP routines; a private font and runtime would be "
             "more independent but larger. Matching hand-written ASM versions now cover all six "
             "fixtures and pass their GearColeco oracles. Together they occupy 5,265 bytes versus "
-            "7,237 for Amy Studio, a 1,972-byte difference. The current build includes VDP-critical NMI deferral and a bounded frame-wait fallback; the latter prevents a reproducible missed-NMI stall.",
+            "7,021 for Amy Studio, a 1,756-byte difference. The current build includes VDP-critical NMI deferral and a bounded frame-wait fallback; the latter prevents a reproducible missed-NMI stall.",
             styles["Bodyx"],
         ),
         Paragraph(
