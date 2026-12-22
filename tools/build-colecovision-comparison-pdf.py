@@ -315,7 +315,7 @@ def amy_sample_pages(screenshot_dir):
             ROOT / "studio" / "examples-src" / "toolchain-benchmark-tile-animation.alexis",
             screenshot_dir / "amy-tile-animation.png",
             None,
-            "Balanced: 1,252 occupied bytes; shared-pattern and six-ship Name Table animation",
+            "Balanced: 1,150 occupied bytes; shared-pattern and six-ship Name Table animation",
         ),
     ]
     flow = [Paragraph("Amy Studio source and GearColeco results", styles["H1x"])]
@@ -387,36 +387,21 @@ sub UpdateActors:
   if Tick = 23 then WorldMode = WorldBehavior.Bonus
   return"""
         elif title == "Graphics II Tile Animation":
-            source_text = """const StarTile = $80
-const ShipFirstTile = $90
-u8 StarFrame = 0
-u8 ShipFrame = 0
-
-tile screen
-backdrop black
-nmi off
-' Install shared star and two 3x2 ship frames in all Graphics II thirds.
-copy StarPattern0 count 8 to vram.pattern + StarTile * 8
-copy ShipPatterns count 96 to vram.pattern + ShipFirstTile * 8
-copy ShipColors count 96 to vram.color + ShipFirstTile * 8
-nmi on
-
+            source_text = """' Animation excerpt. Setup and tile data omitted.
 AnimationLoop:
   wait
   Tick += 1
   if Tick & 3 = 0 then
-    ' Replace one shared pattern: every star animates together.
-    StarFrame = (StarFrame + 1) % 3
-    copy StarPatterns[StarFrame * 8] count 8 to vram.pattern + StarTile * 8
-  end if
-  if Tick & 7 = 0 then
-    ' Replace six 3x2 Name Table frames without moving the ships.
-    ShipFrame = 1 - ShipFrame
-    for Ship = 0 to 5
-      put ShipTiles[ShipFrame * 6] frame size 3,2 at ShipX[Ship],ShipY[Ship]
+    StarFrame += 1
+    and StarFrame with 3
+    nmi off
+    for StarBank = $0400 to $1400 step $0800
+      copy StarPatterns + StarFrame * 8 count 8 to vram.pattern + StarBank
     next
+    nmi on
+    PatternUpdates += 1
   end if
-goto AnimationLoop"""
+  ' The six ships update every eight ticks in a separate NMI batch."""
         flow.append(Preformatted(source_text, styles["SampleCode"]))
         image_width = 3.0 * inch
         images = [Image(str(screenshot), width=image_width, height=image_width * 0.75)]
@@ -489,7 +474,7 @@ def pure_asm_reference_page(screenshot_dir):
             "reuses the ColecoVision BIOS font and VDP routines; a private font and runtime would be "
             "more independent but larger. Matching hand-written ASM versions now cover all six "
             "fixtures and pass their GearColeco oracles. Together they occupy 5,265 bytes versus "
-            "7,021 for Amy Studio, a 1,756-byte difference. The current build includes VDP-critical NMI deferral and a bounded frame-wait fallback; the latter prevents a reproducible missed-NMI stall.",
+            "6,919 for Amy Studio, a 1,654-byte difference. The current build includes VDP-critical NMI deferral and a bounded frame-wait fallback; the latter prevents a reproducible missed-NMI stall.",
             styles["Bodyx"],
         ),
         Paragraph(

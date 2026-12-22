@@ -106,11 +106,10 @@ Evidence: [December 20 SDK benchmark inputs and ROMs](https://amypurple.github.i
 | Controller Visual | **264** | 588 | 621 | 932 | 812 | 1,194 | 1,086 | 1,382 | 2,272 |
 | Sprite Metasprite | **482** | 831 | 1,068 | 1,166 | 1,413 | 1,201 | 1,261 | 2,335 | 2,492 |
 | Gameplay State Update* | **508** | 1,138 | 1,166 | 1,253 | 1,225 | 1,229 | 1,890 | 3,507 | 2,667 |
-| Tile Animation | **761** | 1,252 | 1,164 | 1,376 | 1,627 | 1,516 | 2,332 | 1,763 | 2,729 |
-| **Six-sample total*** | **5,265** | **7,021** | **8,443** | **9,165** | **10,760** | **10,771** | **11,698** | **16,808** | **17,116** |
+| Tile Animation | **761** | 1,150 | 1,164 | 1,376 | 1,627 | 1,516 | 2,332 | 1,763 | 2,729 |
+| **Six-sample total*** | **5,265** | **6,919** | **8,443** | **9,165** | **10,760** | **10,771** | **11,698** | **16,808** | **17,116** |
 
-The Amy Studio column uses the built-in examples rebuilt in Balanced mode on
-2026-12-20. Warrior uses UPKR at 2,994 bytes, the smallest verified full ROM in the Balanced codec sweep. The sweep checked 21 builds, including the raw baseline and alternate decoder setups, against both 6,144-byte VRAM tables and the ZX0 framebuffer. UPKR uses 322 bytes of aligned decoder workspace. In Gearcoleco NTSC, the first visible frame was 372 with UPKR and 46 with ZX0. The Warrior codec evidence ZIP includes the sources, ROMs and results. The historical evidence ZIP retains
+The Amy Studio column uses the built-in examples rebuilt in Balanced mode. Amy Studio's indexed star upload loop saves 102 bytes. It matched the previous ROM's VRAM and framebuffer on every frame in 300-frame Gearcoleco runs in NTSC and PAL. Warrior uses UPKR at 2,994 bytes, the smallest verified full ROM in the Balanced codec sweep. The sweep checked 21 builds, including the raw baseline and alternate decoder setups, against both 6,144-byte VRAM tables and the ZX0 framebuffer. UPKR uses 322 bytes of aligned decoder workspace. In Gearcoleco NTSC, the first visible frame was 372 with UPKR and 46 with ZX0. The Warrior codec evidence ZIP includes the sources, ROMs and results. The historical evidence ZIP retains
 the separately measured 3,203-byte AMYZ variant and older Amy Studio ROMs.
 
 `*` Pure ASM is a lower-level diagnostic baseline; its State Update omits Amy Studio's status display.
@@ -176,8 +175,8 @@ behavior allowed to Amy Studio, and pass their GearColeco runtime oracles.
 | Controller Visual | 264 | 588 | -324 |
 | Sprite Metasprite | 482 | 831 | -349 |
 | Gameplay State Update | 508 | 1,138 | -630 |
-| Tile Animation | 761 | 1,252 | -491 |
-| **Six-sample total** | **5,265** | **7,021** | **-1,756** |
+| Tile Animation | 761 | 1,150 | -389 |
+| **Six-sample total** | **5,265** | **6,919** | **-1,654** |
 
 The controller fixture originally occupied 297 bytes using BIOS `CONT_SCAN`, cartridge-side
 decoding, and a 16-byte keypad table. The optimized 264-byte version calls BIOS `DECODER` once for

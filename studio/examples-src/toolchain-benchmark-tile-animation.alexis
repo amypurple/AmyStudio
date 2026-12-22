@@ -5,10 +5,12 @@ const ShipCount = 6
 const AnimationTicks = 64
 const StarTile = $80
 
-data StarPattern0 bytes $00,$00,$10,$00,$00,$00,$00,$00
-data StarPattern1 bytes $00,$00,$00,$10,$38,$10,$00,$00
-data StarPattern2 bytes $00,$00,$10,$38,$7C,$38,$10,$00
-data StarPattern3 bytes $00,$00,$00,$10,$38,$10,$00,$00
+data StarPatterns bytes
+  $00,$00,$10,$00,$00,$00,$00,$00
+  $00,$00,$00,$10,$38,$10,$00,$00
+  $00,$00,$10,$38,$7C,$38,$10,$00
+  $00,$00,$00,$10,$38,$10,$00,$00
+end data
 data StarColor bytes $F1,$F1,$F1,$F1,$B1,$F1,$F1,$F1
 
 ' Two preloaded 3x2 tile frames. The hull stays stable while engine flames
@@ -49,6 +51,7 @@ data ShipX bytes 4,15,25,8,20,14
 data ShipY bytes 6,6,6,14,14,19
 
 u8 Tick = 0
+u16 StarBank = 0
 u8 ShipIndex = 0
 u8 StarFrame = 0
 u8 ShipFrame = 0
@@ -59,9 +62,9 @@ tile screen
 backdrop black
 
 nmi off
-copy StarPattern0 count 8 to vram.pattern + StarTile * 8
-copy StarPattern0 count 8 to vram.pattern + $0800 + StarTile * 8
-copy StarPattern0 count 8 to vram.pattern + $1000 + StarTile * 8
+copy StarPatterns count 8 to vram.pattern + StarTile * 8
+copy StarPatterns count 8 to vram.pattern + $0800 + StarTile * 8
+copy StarPatterns count 8 to vram.pattern + $1000 + StarTile * 8
 copy StarColor count 8 to vram.color + StarTile * 8
 copy StarColor count 8 to vram.color + $0800 + StarTile * 8
 copy StarColor count 8 to vram.color + $1000 + StarTile * 8
@@ -99,23 +102,9 @@ AnimationLoop:
     StarFrame += 1
     and StarFrame with 3
     nmi off
-    if StarFrame = 0 then
-      copy StarPattern0 count 8 to vram.pattern + StarTile * 8
-      copy StarPattern0 count 8 to vram.pattern + $0800 + StarTile * 8
-      copy StarPattern0 count 8 to vram.pattern + $1000 + StarTile * 8
-    elseif StarFrame = 1 then
-      copy StarPattern1 count 8 to vram.pattern + StarTile * 8
-      copy StarPattern1 count 8 to vram.pattern + $0800 + StarTile * 8
-      copy StarPattern1 count 8 to vram.pattern + $1000 + StarTile * 8
-    elseif StarFrame = 2 then
-      copy StarPattern2 count 8 to vram.pattern + StarTile * 8
-      copy StarPattern2 count 8 to vram.pattern + $0800 + StarTile * 8
-      copy StarPattern2 count 8 to vram.pattern + $1000 + StarTile * 8
-    else
-      copy StarPattern3 count 8 to vram.pattern + StarTile * 8
-      copy StarPattern3 count 8 to vram.pattern + $0800 + StarTile * 8
-      copy StarPattern3 count 8 to vram.pattern + $1000 + StarTile * 8
-    end if
+    for StarBank = $0400 to $1400 step $0800
+      copy StarPatterns + StarFrame * 8 count 8 to vram.pattern + StarBank
+    next
     nmi on
     PatternUpdates += 1
   end if
