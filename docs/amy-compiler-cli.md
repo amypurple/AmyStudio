@@ -22,6 +22,12 @@ Run `node tools/amyc.mjs --help` for the authoritative, version-matched option l
 
 Paths in square brackets are optional. Without one, the output is written beside the source. Parent directories are created automatically. Compilation and the ROM/RAM report still run when no output option is selected.
 
+For MegaCart images packaged by `amyc`, the `FIXED` line reports the occupied
+fixed-bank span, remaining bytes and exclusive end address. The span includes
+alignment and other bytes emitted by the assembler and excludes final image
+padding. The same values are available in `fixedBank` in the JSON build report.
+A flat ROM assembled for an external bank packer has no inferred bank report.
+
 ## Build Options
 
 | Option | Accepted values | Default |

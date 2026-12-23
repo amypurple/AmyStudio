@@ -26,7 +26,7 @@ import {
   rewriteImmediateByteTempCoordinateUses as rewriteImmediateByteTempCoordinateUsesCore
 } from "../studio/core/compilerFrontend.js";
 import { transpileAmySource } from "../studio/core/amyCompiler.js";
-import { buildMegaCartImage } from "../studio/core/megaCartImage.js";
+import { buildMegaCartImage, MEGACART_BANK_BYTES } from "../studio/core/megaCartImage.js";
 import { buildMegaCartProject } from "../studio/core/megaCartProjectBuild.js";
 import { buildMegaCartImportTrampolines } from "../studio/core/megaCartTrampolines.js";
 import { buildFujiNetAppBankImage, buildFujiNetImage } from "../studio/core/fujiNetImage.js";
@@ -525,6 +525,10 @@ async function compileMegaCartCliProject(opts, manifestPath) {
   console.log(projectManifest.target.platform === "colecovision-fujinet-appbank"
     ? `ROM  ${built.image.length} bytes (${opts.opt} optimizer, ${built.layout.pageCount} FujiNet APPBANK pages)`
     : `ROM  ${built.image.length} bytes (${opts.opt} optimizer, ${built.layout.bankCount} MegaCart banks)`);
+  const fixedSection = projectManifest.target.platform === "colecovision-megacart"
+    ? built.linkMap?.sections.find(section => section.kind === "fixed")
+    : null;
+  const fixedBank = fixedSection ? reportFixedBank(fixedSection.used) : null;
   writeBuildReport(opts, {
     ok: true,
     source: manifestPath,
@@ -532,9 +536,20 @@ async function compileMegaCartCliProject(opts, manifestPath) {
     memoryProfile: project.memoryProfile,
     optimization: opts.opt,
     romBytes: built.image.length,
+    ...(fixedBank ? { fixedBank } : {}),
     diagnostics: [],
     artifacts: { rom: outputPath, asm: asmPath, optimizedAsm: optimizedAsmPath, symbols: symbolsPath }
   });
+}
+
+function reportFixedBank(usedBytes) {
+  const startAddress = 0x8000;
+  const endAddressExclusive = startAddress + usedBytes;
+  const freeBytes = MEGACART_BANK_BYTES - usedBytes;
+  const end = "$" + endAddressExclusive.toString(16).toUpperCase();
+  console.log("FIXED  " + usedBytes + "/" + MEGACART_BANK_BYTES
+    + " bytes occupied, " + freeBytes + " free, end " + end + " (exclusive)");
+  return { startAddress, endAddressExclusive, usedBytes, freeBytes, capacityBytes: MEGACART_BANK_BYTES };
 }
 
 async function main() {
@@ -793,10 +808,13 @@ async function main() {
     }
   }
   let rom = assembled.binary || assembled.bytes || new Uint8Array();
+  let fixedBank = null;
   if (opts.target === "colecovision-megacart") {
     try {
       const sizeKb = Number(transpiled.metadata?.megaCart?.romSizeKb || sourceMegaCartSize || 128);
+      const occupied = rom.length;
       rom = buildMegaCartImage({ sizeKb, fixedBank: rom }).image;
+      fixedBank = reportFixedBank(occupied);
     } catch (error) {
       const message = error?.message || String(error);
       writeBuildReport(opts, { ok: false, source: srcPath, stage: "package", diagnostics: [diagnosticFromLog(srcPath, "package", message)] });
@@ -856,6 +874,7 @@ async function main() {
     memoryProfile: project.memoryProfile,
     optimization: opts.opt,
     romBytes: rom.length,
+    ...(fixedBank ? { fixedBank } : {}),
     ramUsage: transpiled.ramUsage || null,
     diagnostics: (transpiled.warnings || transpiled.metadata?.warnings || []).map((warning) => diagnosticFromLog(srcPath, "transpile", warning, "warning", sourceText)),
     jrCandidates,
