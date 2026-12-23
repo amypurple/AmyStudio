@@ -1,3 +1,10 @@
+## 2026-12-22 - MegaCart ROM data placement
+
+- Added the opt-in `AMY_ROM_DATA_HERE:` ASM label for relocating Amy text
+  literals and ROM data into the ColecoVision fixed window in a hand-managed ROM.
+- Case-variant EQU definitions with equal resolved values are accepted.
+  Conflicting values produce an EQU-specific diagnostic naming both spellings.
+
 ## 2026-11-28 - Studio authoring workspace and VS Code 0.1.32
 
 - Integrated the OS7 Music Tracker and Object Composer with Studio. Use

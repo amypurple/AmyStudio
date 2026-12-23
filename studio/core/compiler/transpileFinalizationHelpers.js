@@ -1673,7 +1673,20 @@ export function finalizeAmyTranspile({
         ? ["; --- Amy runtime RAM init data ---", ...runtimeInitData].join("\n")
         : "")
     : initRoutine;
-  const asmBody = [headerBlocks.join("\n\n"), runtimeMarkers.join("\n"), mappedOptimizedBody.join("\n"), emittedInitRoutine, mode2ThirdsHelperBlock, mode2ColorFillHelperBlock, numericHelperBlock, numericDefaultWidthHelperBlock, numericCompactHelperBlock, fp5FriendlyHelperBlock, textDataBlock, romDataBlock].filter(Boolean).join("\n\n");
+  const poolAnchor = /^\s*AMY_ROM_DATA_HERE:\s*$/i;
+  const poolAnchors = mappedOptimizedBody.filter(line => poolAnchor.test(line));
+  if (poolAnchors.length > 1) throw new Error("AMY_ROM_DATA_HERE may appear only once.");
+  const pool = [
+    '    ASSERT $ >= $8000, "AMY_ROM_DATA_HERE must be in the ColecoVision fixed window"',
+    '    ASSERT $ < $C000, "AMY_ROM_DATA_HERE must be in the ColecoVision fixed window"',
+    textDataBlock,
+    romDataBlock,
+    '    ASSERT $ <= $C000, "Amy ROM data pool exceeds the fixed window ending at $BFFF"'
+  ].filter(Boolean).join("\n\n");
+  const bodyWithPool = poolAnchors.length
+    ? mappedOptimizedBody.map(line => poolAnchor.test(line) ? [line, pool].filter(Boolean).join("\n") : line)
+    : mappedOptimizedBody;
+  const asmBody = [headerBlocks.join("\n\n"), runtimeMarkers.join("\n"), bodyWithPool.join("\n"), emittedInitRoutine, mode2ThirdsHelperBlock, mode2ColorFillHelperBlock, numericHelperBlock, numericDefaultWidthHelperBlock, numericCompactHelperBlock, fp5FriendlyHelperBlock, ...(poolAnchors.length ? [] : [textDataBlock, romDataBlock])].filter(Boolean).join("\n\n");
   const stackHeadroomBytes = ramLayout?.stackTop != null
     ? Math.max(0, ramLayout.stackTop - (ramLayout.stackFloor ?? nextRamAddress))
     : null;

@@ -4809,6 +4809,13 @@ remain hardware-profile work rather than implicit behavior of `serial write`.
 
 The reserved `bank n` section boundary is not yet linkable inside one monolithic Amy source. Switchable sources are assigned to `switchable-bank` outputs in `project.amy.json`. Such an output may contain ASM, binary assets, or Amy files restricted to procedures and ROM `data`; bank-local Amy rejects top-level execution, global runtime initialization, and external Amy assets. Cross-bank calls and references are not implicit and remain unsupported until explicit imports and safe trampolines are implemented.
 
+For a monolithic ColecoVision build with a hand-managed ROM layout, the
+`AMY_ROM_DATA_HERE:` label in an inline ASM block places the compiler's text literals
+and native ROM data at that point. Use it once, in non-executed space such as the
+end of the fixed-bank payload before padding to the switchable window. The assembler
+checks that the pool stays within $8000–$BFFF. Existing sources keep their ordinary
+layout unless they use this label. Inline ASM tables retain their source order.
+
 Bank-local symbols intended for another output must be declared explicitly in
 the project manifest. Public names resolve automatically to Amy procedure,
 function, or data labels; a missing, ambiguous, or duplicate export stops the

@@ -2461,23 +2461,27 @@ function isIxIyDisplacementOperandText(value) {
                 // loop is both quadratic and non-convergent for duplicate names.
                 const equTokens = tokens.filter(token => token instanceof Directive && token.name === 'EQU');
                 const equEntriesByKey = new Map();
+                const equSpellingsByKey = new Map();
                 for (const token of equTokens) {
                     const label = token.label || token.operands?.[0]?.value;
                     const operand = token.label ? token.operands?.[0] : token.operands?.[1];
                     if (!label || !operand) continue;
                     const processedLabel = this.processTemporarySymbol(label);
-                    equEntriesByKey.set(String(processedLabel).toLowerCase(), {
+                    const entry = {
                         label: processedLabel,
                         operand,
                         token,
                         key: String(processedLabel).toLowerCase()
-                    });
+                    };
+                    equEntriesByKey.set(entry.key, entry);
+                    if (!equSpellingsByKey.has(entry.key)) equSpellingsByKey.set(entry.key, new Map());
+                    equSpellingsByKey.get(entry.key).set(entry.label, entry);
                 }
                 const equEntries = [...equEntriesByKey.values()];
                 const equKeys = new Set(equEntries.map(entry => entry.key));
                 for (const [name, info] of Object.entries(this.symbolInfo)) {
                     const equ = equEntriesByKey.get(name.toLowerCase());
-                    if (equ && name !== equ.label && info.category !== 'constant') {
+                    if (equ && name !== equ.label && !equSpellingsByKey.get(equ.key).has(name)) {
                         throw new Error(`Line ${info.lineNumber}: Label '${name}' collides with EQU '${equ.label}' (assembler names are case-insensitive)`);
                     }
                 }
@@ -2543,9 +2547,27 @@ function isIxIyDisplacementOperandText(value) {
                         this.currentInstruction = entry.token;
                         this.currentLine = entry.token.lineNumber || 0;
                         const equValue = this.evaluateExpression(entry.operand);
-                        this.symbolTable[entry.label] = equValue;
-                        this.constantTable[entry.label] = equValue;
-                        if (this.symbolInfo[entry.label]) this.symbolInfo[entry.label].address = equValue;
+                        for (const label of equSpellingsByKey.get(key).keys()) {
+                            this.symbolTable[label] = equValue;
+                            this.constantTable[label] = equValue;
+                            if (this.symbolInfo[label]) this.symbolInfo[label].address = equValue;
+                        }
+                    }
+                    for (const spellings of equSpellingsByKey.values()) {
+                        if (spellings.size < 2) continue;
+                        const entries = [...spellings.values()];
+                        const canonical = equEntriesByKey.get(entries[0].key);
+                        const expected = this.constantTable[canonical.label];
+                        for (const entry of entries) {
+                            if (entry === canonical) continue;
+                            this.pc = this.tokenAddressMap.get(entry.token) ?? savedPc;
+                            this.currentInstruction = entry.token;
+                            this.currentLine = entry.token.lineNumber || 0;
+                            const value = this.evaluateExpression(entry.operand);
+                            if (value !== expected) {
+                                throw new Error(`Line ${this.currentLine}: EQU '${entry.label}' (${value}) conflicts with EQU '${canonical.label}' (${expected}); assembler names are case-insensitive`);
+                            }
+                        }
                     }
                 } finally {
                     this.currentPass = savedPass;
