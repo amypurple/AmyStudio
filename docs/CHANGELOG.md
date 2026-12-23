@@ -1,3 +1,8 @@
+## 2026-12-23 - Fixed-bank ROM data check
+
+- Added the opt-in `amyc --fixed-rom-data` check for single-source ColecoVision builds. It checks the complete Amy text and ROM data pool against the fixed window.
+- Documented the previously verified NMI call-boundary fix. The current compiler preserves `nmi off` before `screen on` when a called routine arms NMI before the wait.
+
 ## 2026-12-22 - MegaCart ROM data placement
 
 - Added the opt-in `AMY_ROM_DATA_HERE:` ASM label for relocating Amy text

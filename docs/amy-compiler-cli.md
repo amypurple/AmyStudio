@@ -16,6 +16,7 @@ Run `node tools/amyc.mjs --help` for the authoritative, version-matched option l
 | `--asm [path]` | Write generated Z80 assembly. |
 | `--optimized-asm [path]` | Write assembly after optimizer passes. |
 | `--symbols [path]` | Write debugger symbols. |
+| `--fixed-rom-data` | Require the Amy ROM data pool to fit in $8000–$BFFF for a single-source ColecoVision cartridge. |
 | `--report-json path` | Write the machine-readable build result and diagnostics. |
 | `--report-jr-candidates` | List shorten-able user-ASM `jp` instructions and their one-byte gains. |
 

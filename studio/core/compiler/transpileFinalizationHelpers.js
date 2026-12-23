@@ -1676,17 +1676,23 @@ export function finalizeAmyTranspile({
   const poolAnchor = /^\s*AMY_ROM_DATA_HERE:\s*$/i;
   const poolAnchors = mappedOptimizedBody.filter(line => poolAnchor.test(line));
   if (poolAnchors.length > 1) throw new Error("AMY_ROM_DATA_HERE may appear only once.");
+  const placementHint = poolAnchors.length
+    ? "AMY_ROM_DATA_HERE must be in the ColecoVision fixed window"
+    : "--fixed-rom-data: Amy ROM data pool must fit within $8000-$BFFF; place AMY_ROM_DATA_HERE: in the fixed window";
+  const overflowMessage = "Amy ROM data pool exceeds the fixed window ending at $BFFF"
+    + (poolAnchors.length ? "" : ". " + placementHint);
   const pool = [
-    '    ASSERT $ >= $8000, "AMY_ROM_DATA_HERE must be in the ColecoVision fixed window"',
-    '    ASSERT $ < $C000, "AMY_ROM_DATA_HERE must be in the ColecoVision fixed window"',
+    '    ASSERT $ >= $8000, "' + placementHint + '"',
+    '    ASSERT $ < $C000, "' + placementHint + '"',
     textDataBlock,
     romDataBlock,
-    '    ASSERT $ <= $C000, "Amy ROM data pool exceeds the fixed window ending at $BFFF"'
+    '    ASSERT $ <= $C000, "' + overflowMessage + '"'
   ].filter(Boolean).join("\n\n");
   const bodyWithPool = poolAnchors.length
     ? mappedOptimizedBody.map(line => poolAnchor.test(line) ? [line, pool].filter(Boolean).join("\n") : line)
     : mappedOptimizedBody;
-  const asmBody = [headerBlocks.join("\n\n"), runtimeMarkers.join("\n"), bodyWithPool.join("\n"), emittedInitRoutine, mode2ThirdsHelperBlock, mode2ColorFillHelperBlock, numericHelperBlock, numericDefaultWidthHelperBlock, numericCompactHelperBlock, fp5FriendlyHelperBlock, ...(poolAnchors.length ? [] : [textDataBlock, romDataBlock])].filter(Boolean).join("\n\n");
+  const trailingPool = poolAnchors.length ? [] : buildContext?.requireFixedRomData && (textDataBlock || romDataBlock) ? [pool] : [textDataBlock, romDataBlock];
+  const asmBody = [headerBlocks.join("\n\n"), runtimeMarkers.join("\n"), bodyWithPool.join("\n"), emittedInitRoutine, mode2ThirdsHelperBlock, mode2ColorFillHelperBlock, numericHelperBlock, numericDefaultWidthHelperBlock, numericCompactHelperBlock, fp5FriendlyHelperBlock, ...trailingPool].filter(Boolean).join("\n\n");
   const stackHeadroomBytes = ramLayout?.stackTop != null
     ? Math.max(0, ramLayout.stackTop - (ramLayout.stackFloor ?? nextRamAddress))
     : null;

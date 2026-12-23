@@ -111,6 +111,7 @@ Outputs (not written unless requested):
   --asm [path]             Write generated assembly
   --optimized-asm [path]   Write assembly after optimizer passes
   --symbols [path]         Write debugger symbols
+  --fixed-rom-data         Require Amy ROM data to fit in the fixed window of a single-source ColecoVision build
   --report-json <path>     Write a machine-readable build report
   --report-jr-candidates   List user-ASM JP instructions that can become JR
 
@@ -180,7 +181,7 @@ const DEPS = {
 };
 
 function parseArgs(argv) {
-  const opts = { file: null, help: false, asm: undefined, optimizedAsm: undefined, rom: undefined, symbols: undefined, reportJson: null, reportJrCandidates: false, opt: "balanced", projectDir: null, target: "colecovision-cartridge", targetExplicit: false, medium: null, memoryProfile: null, hardware: [], defines: [], disabledOptimizerPasses: [], experimentalRecordIx: false };
+  const opts = { file: null, help: false, asm: undefined, optimizedAsm: undefined, rom: undefined, symbols: undefined, reportJson: null, reportJrCandidates: false, opt: "balanced", projectDir: null, target: "colecovision-cartridge", targetExplicit: false, medium: null, memoryProfile: null, hardware: [], defines: [], disabledOptimizerPasses: [], experimentalRecordIx: false, fixedRomData: false };
   const requiredValue = (index, option) => {
     const value = argv[index + 1];
     if (!value || value.startsWith("--")) throw new Error(`${option} requires a value.`);
@@ -192,6 +193,7 @@ function parseArgs(argv) {
     else if (a === "--asm") opts.asm = (argv[i + 1] && !argv[i + 1].startsWith("--")) ? argv[++i] : true;
     else if (a === "--optimized-asm") opts.optimizedAsm = (argv[i + 1] && !argv[i + 1].startsWith("--")) ? argv[++i] : true;
     else if (a === "--rom" || a === "--output") opts.rom = (argv[i + 1] && !argv[i + 1].startsWith("--")) ? argv[++i] : true;
+    else if (a === "--fixed-rom-data") opts.fixedRomData = true;
     else if (a === "--symbols") opts.symbols = (argv[i + 1] && !argv[i + 1].startsWith("--")) ? argv[++i] : true;
     else if (a === "--report-json") opts.reportJson = requiredValue(i++, a);
     else if (a === "--report-jr-candidates") opts.reportJrCandidates = true;
@@ -553,6 +555,10 @@ async function main() {
   }
   const srcPath = path.resolve(opts.file);
   if (!existsSync(srcPath)) { console.error("File not found: " + srcPath); process.exit(2); }
+  if (opts.fixedRomData && (/\.json$/i.test(srcPath) || !["colecovision-cartridge", "colecovision-megacart"].includes(opts.target))) {
+    console.error("Compile failed: --fixed-rom-data requires a single-source ColecoVision cartridge build.");
+    process.exit(2);
+  }
   if (/\.json$/i.test(srcPath)) {
     try {
       await compileMegaCartCliProject(opts, srcPath);
@@ -585,6 +591,10 @@ async function main() {
     process.exit(1);
   }
   if (sourceRequestsFujiNetAppBank) opts.target = "colecovision-fujinet-appbank";
+  if (opts.fixedRomData && sourceRequestsFujiNetAppBank) {
+    console.error("Compile failed: --fixed-rom-data is unavailable for FujiNet APPBANK projects.");
+    process.exit(2);
+  }
   const resolveStaticAbiInclude = (includePath) => {
     const normalized = String(includePath || "").replace(/\\/g, "/");
     const abs = normalized.toLowerCase().startsWith("@project/")
@@ -620,6 +630,7 @@ async function main() {
     process.exit(2);
   }
   project.memoryProfile = buildContext.memoryProfile || project.memoryProfile;
+  if (opts.fixedRomData) buildContext = { ...buildContext, requireFixedRomData: true };
 
   const transpiled = transpileAmySource({
     sourceLang: "amy",
