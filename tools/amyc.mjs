@@ -112,6 +112,7 @@ Outputs (not written unless requested):
   --optimized-asm [path]   Write assembly after optimizer passes
   --symbols [path]         Write debugger symbols
   --fixed-rom-data         Require Amy ROM data to fit in the fixed window of a single-source ColecoVision build
+  --fixed-window-report    Report fixed-window occupancy for a flat ColecoVision cartridge build
   --report-json <path>     Write a machine-readable build report
   --report-jr-candidates   List user-ASM JP instructions that can become JR
 
@@ -194,6 +195,7 @@ function parseArgs(argv) {
     else if (a === "--optimized-asm") opts.optimizedAsm = (argv[i + 1] && !argv[i + 1].startsWith("--")) ? argv[++i] : true;
     else if (a === "--rom" || a === "--output") opts.rom = (argv[i + 1] && !argv[i + 1].startsWith("--")) ? argv[++i] : true;
     else if (a === "--fixed-rom-data") opts.fixedRomData = true;
+    else if (a === "--fixed-window-report") opts.fixedWindowReport = true;
     else if (a === "--symbols") opts.symbols = (argv[i + 1] && !argv[i + 1].startsWith("--")) ? argv[++i] : true;
     else if (a === "--report-json") opts.reportJson = requiredValue(i++, a);
     else if (a === "--report-jr-candidates") opts.reportJrCandidates = true;
@@ -575,6 +577,10 @@ async function main() {
     process.exit(2);
   }
   if (/\.json$/i.test(srcPath)) {
+    if (opts.fixedWindowReport) {
+      console.error("Compile failed: --fixed-window-report requires a flat ColecoVision cartridge build.");
+      process.exit(2);
+    }
     try {
       await compileMegaCartCliProject(opts, srcPath);
     } catch (error) {
@@ -608,6 +614,10 @@ async function main() {
   if (sourceRequestsFujiNetAppBank) opts.target = "colecovision-fujinet-appbank";
   if (opts.fixedRomData && sourceRequestsFujiNetAppBank) {
     console.error("Compile failed: --fixed-rom-data is unavailable for FujiNet APPBANK projects.");
+    process.exit(2);
+  }
+  if (opts.fixedWindowReport && opts.target !== "colecovision-cartridge") {
+    console.error("Compile failed: --fixed-window-report requires a flat ColecoVision cartridge build.");
     process.exit(2);
   }
   const resolveStaticAbiInclude = (includePath) => {
@@ -713,7 +723,8 @@ async function main() {
   const files = buildAssemblyFiles(generatedAsm, opts.projectDir);
   const assembled = await assembleAmysCVAssembly(files, "main.asm", {
     outputFilename: path.basename(base) + (buildContext.machine === "adam" ? ".bin" : ".rom"), outputMode: "binary", targetPlatform: buildContext.machine === "adam" ? "raw" : "coleco",
-    optimizerEnabled: profile.optimizerEnabled, optimizerConfig: profile.optimizerConfig
+    optimizerEnabled: profile.optimizerEnabled, optimizerConfig: profile.optimizerConfig,
+    measureFixedWindow: opts.fixedWindowReport
   });
   if (!assembled.ok) {
     let err = String(assembled.log || "").split("\n").filter((l) => /error/i.test(l)).slice(0, 3).join(" | ");
@@ -866,6 +877,7 @@ async function main() {
     console.error(`Compile failed: ${message}`);
     process.exit(1);
   }
+  if (opts.fixedWindowReport) fixedBank = reportFixedBank(assembled.fixedWindowUsedBytes);
   const diagnostics = (transpiled.warnings || transpiled.metadata?.warnings || [])
     .map((warning) => diagnosticFromLog(srcPath, "transpile", warning, "warning", sourceText));
   if (opts.target === "colecovision-cartridge" && rom.length > 0x4000) {

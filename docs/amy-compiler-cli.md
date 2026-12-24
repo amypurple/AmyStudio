@@ -17,6 +17,7 @@ Run `node tools/amyc.mjs --help` for the authoritative, version-matched option l
 | `--optimized-asm [path]` | Write assembly after optimizer passes. |
 | `--symbols [path]` | Write debugger symbols. |
 | `--fixed-rom-data` | Require the Amy ROM data pool to fit in $8000–$BFFF for a single-source ColecoVision cartridge. |
+| `--fixed-window-report` | Report fixed-window occupancy for a flat ColecoVision ROM, including builds that link their own MegaCart banks. |
 
 For standalone ColecoVision cartridge builds with a literal `ORG $C000` before
 the deferred Amy ROM data pool, the CLI warns if the pool can be in the
@@ -29,6 +30,14 @@ counts pool labels outside the fixed window and shows up to three names and
 addresses. A pool can also overflow when its first label fits but its last bytes
 extend past `$BFFF`. In either case, place `AMY_ROM_DATA_HERE:` where the
 whole pool fits.
+
+For hand-managed builds, append `--fixed-window-report` to the flat
+cartridge compile. The `FIXED` line and the JSON `fixedBank` field give the
+end address (exclusive), the high-water occupancy, and the bytes free through
+`$BFFF`. An `ALIGN` or explicit fill consumes space. Padding inserted solely
+by an origin jump past the last fixed byte does not consume the free tail.
+If emitted bytes reach or cross `$BFFF`, the report shows zero bytes free.
+Packaged MegaCart builds already print their fixed-bank report by default.
 | `--report-json path` | Write the machine-readable build result and diagnostics. |
 | `--report-jr-candidates` | List shorten-able user-ASM `jp` instructions and their one-byte gains. |
 

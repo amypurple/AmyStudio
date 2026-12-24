@@ -2654,6 +2654,7 @@ function isIxIyDisplacementOperandText(value) {
             generateCode(tokens) {
                 this.pc = 0;
                 this.output = [];
+                this.fixedWindowUsedBytes = 0;
                 this.usesPhysicalOrigins = false;
                 this.lastNonTempSymbol = '';  // Reset for Pass 3
                 const shadowRegisterUsages = []; // Track shadow register usage for consolidated warning
@@ -3237,6 +3238,11 @@ function isIxIyDisplacementOperandText(value) {
                         //     log(`DEBUG PC INC: Line ${this.currentLine}, startPC=${startPC}, startOutputLen=${startOutputLen}, output.length=${this.output.length}, bytesGenerated=${bytesGenerated}`, 'debug');
                         // }
                         if (bytesGenerated > 0) {
+                            // Origins can pad the image to the next bank without occupying fixed ROM.
+                            if (this.measureFixedWindow && this.firstOrg === 0x8000 && startOutputLen < 0x4000
+                                && !(token instanceof Directive && (token.name === 'ORG' || token.name === 'FORG'))) {
+                                this.fixedWindowUsedBytes = Math.min(this.output.length, 0x4000);
+                            }
                             const oldPC = this.pc;
                             this.pc = startPC + bytesGenerated;
 
@@ -4234,6 +4240,7 @@ export async function assembleAmysCVAssembly(files, mainFile = "main.asm", optio
   };
   compilerUiState.targetPlatform = options.targetPlatform || "raw";
   const assembler = new Assembler(files);
+  assembler.measureFixedWindow = !!options.measureFixedWindow;
   assembler.gasm80Compatibility = !!options.gasm80Compatibility;
   assembler.tasmCompatibility = !!options.tasmCompatibility;
   assembler.outputMode = options.outputMode || "binary";
@@ -4246,6 +4253,7 @@ export async function assembleAmysCVAssembly(files, mainFile = "main.asm", optio
   return {
     ok: !!binary,
     binary,
+    ...(options.measureFixedWindow ? { fixedWindowUsedBytes: assembler.fixedWindowUsedBytes } : {}),
     outputFilename,
     symbols: assembler.symbolTable,
     symbolInfo: assembler.symbolInfo,
