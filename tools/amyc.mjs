@@ -850,6 +850,20 @@ async function main() {
     console.error(`Compile failed: ${message}`);
     process.exit(1);
   }
+  const diagnostics = (transpiled.warnings || transpiled.metadata?.warnings || [])
+    .map((warning) => diagnosticFromLog(srcPath, "transpile", warning, "warning", sourceText));
+  if (opts.target === "colecovision-cartridge" && rom.length > 0x4000) {
+    // The finalizer appends the unanchored pool after the user assembly.
+    const poolStart = transpiled.asmBody.search(/^; --- Amy (?:text literals|ROM data) ---\s*$/m);
+    const beforePool = transpiled.asmBody.slice(0, Math.max(0, poolStart));
+    const origins = [...beforePool.matchAll(/^[ \t]*\.?org[ \t]+([^;\r\n]+)/gim)];
+    if (poolStart >= 0 && !/^\s*AMY_ROM_DATA_HERE:\s*$/im.test(beforePool)
+        && /^(?:\$0*c000|0x0*c000|0*c000h|49152)$/i.test(origins.at(-1)?.[1].trim() || "")) {
+      const warning = 'Amy ROM data follows ORG $C000. If this ROM is banked, place AMY_ROM_DATA_HERE: in the fixed window ($8000-$BFFF) to keep the data visible across bank switches.';
+      console.warn(`WARN ${warning}`);
+      diagnostics.push(diagnosticFromLog(srcPath, "package", warning, "warning", sourceText));
+    }
+  }
   if (opts.optimizedAsm !== undefined) {
     const optimizedAsmPath = typeof opts.optimizedAsm === "string" ? path.resolve(opts.optimizedAsm) : base + ".optimized.asm";
     const optimizedAsm = makePortableOptimizedAssembly(assembled.optimizedAsm || generatedAsm);
@@ -876,7 +890,7 @@ async function main() {
     romBytes: rom.length,
     ...(fixedBank ? { fixedBank } : {}),
     ramUsage: transpiled.ramUsage || null,
-    diagnostics: (transpiled.warnings || transpiled.metadata?.warnings || []).map((warning) => diagnosticFromLog(srcPath, "transpile", warning, "warning", sourceText)),
+    diagnostics,
     jrCandidates,
     artifacts: {
       asm: opts.asm !== undefined ? (typeof opts.asm === "string" ? path.resolve(opts.asm) : base + ".asm") : null,

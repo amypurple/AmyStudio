@@ -17,6 +17,12 @@ Run `node tools/amyc.mjs --help` for the authoritative, version-matched option l
 | `--optimized-asm [path]` | Write assembly after optimizer passes. |
 | `--symbols [path]` | Write debugger symbols. |
 | `--fixed-rom-data` | Require the Amy ROM data pool to fit in $8000–$BFFF for a single-source ColecoVision cartridge. |
+
+For standalone ColecoVision cartridge builds with a literal `ORG $C000` before
+the deferred Amy ROM data pool, the CLI warns if the pool can be in the
+switchable window. If you manage banks in assembly, put `AMY_ROM_DATA_HERE:`
+in the fixed window to keep these bytes visible across bank switches.
+The warning also appears in `--report-json`.
 | `--report-json path` | Write the machine-readable build result and diagnostics. |
 | `--report-jr-candidates` | List shorten-able user-ASM `jp` instructions and their one-byte gains. |
 
