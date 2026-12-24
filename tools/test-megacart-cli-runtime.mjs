@@ -13,9 +13,18 @@ const source = `
 project "MegaCart CLI runtime"
 memory "colecovision-megacart"
 bank rom 64
+u8 Index = 1
 u8 Done = 0
-Done = 77
+u8 FrameValue = 0
+on vblank ReadFixed
+bank select 2
+Done = Shared[Index]
+nmi on
 loop forever
+sub ReadFixed:
+  FrameValue = Shared[Index]
+end sub
+data Shared in fixed bytes 44,77,99
 `;
 
 function addressOf(asm, name) {
@@ -47,6 +56,8 @@ try {
       assert.equal(core.isMegaCart(), true, `${profile}: emulator did not detect MegaCart`);
       for (let frame = 0; frame < 8; frame += 1) core.runFrame();
       assert.equal(core.readRam(addressOf(asm, "Done"), 1)[0], 77, `${profile}: fixed bank did not execute`);
+      assert.equal(core.getRomBank(), 1, `${profile}: logical bank 2 was not selected`);
+      assert.equal(core.readRam(addressOf(asm, "FrameValue"), 1)[0], 77, `${profile}: NMI did not read fixed data`);
     } finally {
       core.destroy();
     }

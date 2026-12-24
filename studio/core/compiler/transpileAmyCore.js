@@ -1812,7 +1812,24 @@ function transpileAmyCoreOnce(sourceText, deps) {
   const prunedLines = pruneSourceUnreachableAfterRoutineTerminators(stateMachineLowering.lines);
   const forEachLowering = lowerForEachLoops(prunedLines);
   if (!forEachLowering.ok) return { ok: false, asmBody: "", log: forEachLowering.log };
-  const lines = rewriteImmediateByteTempCoordinateUsesCore(forEachLowering.lines, normalizeExpression);
+  const fixedDataNames = new Set();
+  let scanningInlineAsm = false;
+  const dataPlacementLines = forEachLowering.lines.map((rawLine) => {
+    const code = stripAmyInlineComment(rawLine).trim();
+    if (/^asm(?:\s+relax)?\s*\{$/i.test(code)) scanningInlineAsm = true;
+    if (scanningInlineAsm) {
+      if (code === "}") scanningInlineAsm = false;
+      return rawLine;
+    }
+    const placement = rawLine.match(/^(\s*data\s+([A-Za-z_][A-Za-z0-9_]*)\s+)in\s+fixed\s+(?=(?:bytes|words|chars|bitmap8|sprite16)\b)/i);
+    if (!placement) return rawLine;
+    fixedDataNames.add(placement[2].toLowerCase());
+    return placement[1] + rawLine.slice(placement[0].length);
+  });
+  if (fixedDataNames.size && !["colecovision-cartridge", "colecovision-megacart"].includes(buildContext?.platform ?? "colecovision-cartridge")) {
+    return { ok: false, asmBody: "", log: "DATA IN FIXED requires a ColecoVision cartridge or MegaCart fixed-bank source." };
+  }
+  const lines = rewriteImmediateByteTempCoordinateUsesCore(dataPlacementLines, normalizeExpression);
   const fujinetCartridge = !!buildContext?.capabilities?.includes("fujinet-cartridge");
   const fujinetAppKeyConfig = scanFujinetAppKeyDeclaration(lines, stripAmyInlineComment);
   const inferredRoutineGraphicsModes = inferRoutineGraphicsModes(lines);
@@ -1926,6 +1943,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
   const body = [];
   const textData = [];
   const romData = [];
+  const fixedRomData = [];
   const assets = [];
   const pictureDefinitions = new Map();
   const constAsmSymbols = new Map();
@@ -4441,6 +4459,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
     dataBlocks,
     dataWordTables,
     romData,
+    fixedRomData,
+    fixedDataNames,
     getInData: () => inData,
     setInData: (value) => { inData = value; }
   }));
@@ -7464,6 +7484,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
       body,
       textData,
       romData,
+      fixedRomData,
       assets,
       cartridgeMeta,
       megaCartRomSizeKb,

@@ -7,6 +7,8 @@ export function createDataHelpers(ctx) {
     dataBlocks,
     dataWordTables,
     romData,
+    fixedRomData,
+    fixedDataNames,
     getInData,
     setInData
   } = ctx;
@@ -272,6 +274,7 @@ export function createDataHelpers(ctx) {
     const inData = getInData();
     if (!inData) return;
     const { name } = inData;
+    const destination = fixedDataNames.has(name.toLowerCase()) ? fixedRomData : romData;
     if (inData.layout === "words") {
       const { values } = inData;
       if (!values.length) {
@@ -285,9 +288,9 @@ export function createDataHelpers(ctx) {
         return `${symbol}${entry.offset > 0 ? "+" : ""}${entry.offset}`;
       });
       dataWordTables?.set(name, { length: values.length, entries: asmEntries });
-      romData.push(`${asmName}:`);
+      destination.push(`${asmName}:`);
       for (let index = 0; index < asmEntries.length; index += 4) {
-        romData.push(`    dw ${asmEntries.slice(index, index + 4).join(",")}`);
+        destination.push(`    dw ${asmEntries.slice(index, index + 4).join(",")}`);
       }
       setInData(null);
       return;
@@ -320,9 +323,9 @@ export function createDataHelpers(ctx) {
     const asmName = ensureDataAsmSymbol(name);
     dataLengths.set(name, emittedValues.length);
     dataBlocks.set(name, [...emittedValues]);
-    romData.push(`${asmName}:`);
+    destination.push(`${asmName}:`);
     for (let index = 0; index < emittedValues.length; index += 8) {
-      romData.push(`    db ${emittedValues.slice(index, index + 8).map(rewriteUserSymbolsInExpression).join(",")}`);
+      destination.push(`    db ${emittedValues.slice(index, index + 8).map(rewriteUserSymbolsInExpression).join(",")}`);
     }
     setInData(null);
   }

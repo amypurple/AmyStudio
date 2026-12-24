@@ -3408,6 +3408,23 @@ halt
 ## Data and ROM Assets
 
 ### Inline data
+Use `in fixed` between the table name and its format to keep a table in the
+always-mapped ColecoVision window at `$8000–$BFFF`.
+
+```amy
+data TileFlags in fixed bytes $01,$00,$04
+data TilePointers in fixed words @TileFlags
+```
+
+Read a fixed table with normal indexing, such as `TileFlags[Index]`. It remains
+visible when program code or a vblank handler runs with a different bank selected.
+In a hand-managed project that compiles the same source for several banks, declare
+the shared table in the common source. The compiler emits it before the program's
+inline `org` blocks and checks the fixed-window limit. Ordinary data declarations
+keep their existing placement. ADAM and switchable-bank Amy modules reject
+`in fixed`. A separately compiled module still needs a way to import the table's
+address from the fixed output.
+
 
 ```basic
 data TextLine1 bytes 1,2,3,4,5

@@ -144,6 +144,52 @@ const bankMain = transpileAmy("u8 RuntimeValue = 7", bankContext);
 assert.equal(bankMain.ok, false);
 assert.match(bankMain.log, /not top-level executable statements or global runtime initialization/i);
 
+const fixedSource = [
+  "u8 Index = 1",
+  "u8 Result",
+  "Result = Shared[Index]",
+  "loop forever",
+  "data Shared in fixed bytes $A1,$B2,$C3",
+  "data Pointers in fixed words",
+  "  @Shared",
+  "end data",
+  "asm {",
+  "  org $C000",
+  "BankCode:",
+  "  ld a,(Shared+1)",
+  "  ret",
+  "}"
+].join("\n");
+const fixed = transpileAmy(fixedSource);
+assert.equal(fixed.ok, true, fixed.log);
+const misplaced = transpileAmy("data Shared in fixed bytes 1", bankContext);
+assert.equal(misplaced.ok, false);
+assert.match(misplaced.log, /requires a ColecoVision cartridge or MegaCart fixed-bank source/);
+
+const biosStub = "TURN_OFF_SOUND equ $1FD6\nMODE_1 equ $1FB5\n";
+const fixedAssembly = biosStub + "org $8000\n" + fixed.asmBody;
+for (const level of ["off", "safe", "balanced", "aggressive", "experimental"]) {
+  const profile = getOptimizationProfile(level, fixedAssembly);
+  const assembled = await assembleAmysCVAssembly({ "main.asm": fixedAssembly }, "main.asm", {
+    outputFilename: "fixed-data.bin", outputMode: "binary", targetPlatform: "raw",
+    optimizerEnabled: profile.optimizerEnabled, optimizerConfig: profile.optimizerConfig
+  });
+  assert.equal(assembled.ok, true, assembled.log);
+  const symbolAddress = (name) => Number.parseInt(assembled.symbolsText.match(new RegExp(`^${name}: equ \\$([a-f0-9]+)`, "im"))?.[1], 16);
+  const shared = symbolAddress("AMY_UDATA_Shared");
+  const pointers = symbolAddress("AMY_UDATA_Pointers");
+  assert.ok(shared >= 0x8000 && pointers < 0xc000, level);
+  assert.equal(symbolAddress("BankCode"), 0xc000, level);
+  assert.deepEqual([...assembled.binary.slice(shared - 0x8000, shared - 0x8000 + 3)], [0xa1, 0xb2, 0xc3], level);
+  assert.deepEqual([...assembled.binary.slice(pointers - 0x8000, pointers - 0x8000 + 2)], [shared & 255, shared >> 8], level);
+  assert.deepEqual([...assembled.binary.slice(0x4000, 0x4003)], [0x3a, (shared + 1) & 255, (shared + 1) >> 8], level);
+}
+const overflow = await assembleAmysCVAssembly({ "main.asm": "org $BFFD\n" + fixed.asmBody }, "main.asm", {
+  outputFilename: "fixed-overflow.bin", outputMode: "binary", targetPlatform: "raw", optimizerEnabled: false
+});
+assert.equal(overflow.ok, false);
+assert.match(overflow.log, /Amy fixed data exceeds the fixed window/);
+
 for (const level of ["safe", "balanced", "aggressive", "experimental"]) {
   const helper = `AMY_MEGACART_CURRENT_BANK equ $7000\norg $8000\n${valid.asmBody.match(/AMY_MEGACART_SELECT_BANK_1:[\s\S]*?ret/)[0]}`;
   const profile = getOptimizationProfile(level, helper);

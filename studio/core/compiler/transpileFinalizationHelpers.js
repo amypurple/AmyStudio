@@ -702,6 +702,7 @@ export function finalizeAmyTranspile({
     body,
     textData,
     romData,
+    fixedRomData,
     assets,
     cartridgeMeta,
     megaCartRomSizeKb,
@@ -1692,7 +1693,16 @@ export function finalizeAmyTranspile({
     ? mappedOptimizedBody.map(line => poolAnchor.test(line) ? [line, pool].filter(Boolean).join("\n") : line)
     : mappedOptimizedBody;
   const trailingPool = poolAnchors.length ? [] : buildContext?.requireFixedRomData && (textDataBlock || romDataBlock) ? [pool] : [textDataBlock, romDataBlock];
-  const asmBody = [headerBlocks.join("\n\n"), runtimeMarkers.join("\n"), bodyWithPool.join("\n"), emittedInitRoutine, mode2ThirdsHelperBlock, mode2ColorFillHelperBlock, numericHelperBlock, numericDefaultWidthHelperBlock, numericCompactHelperBlock, fp5FriendlyHelperBlock, ...trailingPool].filter(Boolean).join("\n\n");
+  // Place explicit fixed tables before any origins in the user program.
+  const fixedDataBlock = fixedRomData.length ? [
+    "; --- Amy fixed ROM data ---",
+    '    ASSERT $ >= $8000, "Amy fixed data must start at or above $8000"',
+    "    jp AMY_FIXED_DATA_END",
+    ...fixedRomData,
+    '    ASSERT $ <= $C000, "Amy fixed data exceeds the fixed window ending at $BFFF"',
+    "AMY_FIXED_DATA_END:"
+  ].join("\n") : "";
+  const asmBody = [headerBlocks.join("\n\n"), runtimeMarkers.join("\n"), fixedDataBlock, bodyWithPool.join("\n"), emittedInitRoutine, mode2ThirdsHelperBlock, mode2ColorFillHelperBlock, numericHelperBlock, numericDefaultWidthHelperBlock, numericCompactHelperBlock, fp5FriendlyHelperBlock, ...trailingPool].filter(Boolean).join("\n\n");
   const stackHeadroomBytes = ramLayout?.stackTop != null
     ? Math.max(0, ramLayout.stackTop - (ramLayout.stackFloor ?? nextRamAddress))
     : null;
