@@ -16,6 +16,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { splitSingleSourceMegaCart } from "./lib/single-source-megacart.mjs";
 
 import { getRamLayout } from "../studio/ramLayouts.js";
 import {
@@ -387,10 +388,16 @@ function loadMegaCartCliProject(manifestPath) {
   };
 }
 
-async function compileMegaCartCliProject(opts, manifestPath) {
-  const loaded = loadMegaCartCliProject(manifestPath);
+async function compileMegaCartCliProject(opts, manifestPath, singleSource = null) {
+  const loaded = singleSource || loadMegaCartCliProject(manifestPath);
   const { project, manifest: projectManifest, projectDir } = loaded;
-  const buildContext = resolveAmyBuildContext(project, projectManifest);
+  const resolvedContext = resolveAmyBuildContext(project, projectManifest);
+  const buildContext = singleSource ? {
+    ...resolvedContext,
+    singleSourceBankedSubs: true,
+    singleSourceDefaultRomSizeKb: singleSource.defaultRomSizeKb,
+    requireFixedRomData: opts.fixedRomData
+  } : resolvedContext;
   const resolveStaticAbiInclude = (includePath) => {
     const normalized = String(includePath || "").replace(/\\/g, "/");
     const embedded = project.projectFiles.find((entry) =>
@@ -479,11 +486,15 @@ async function compileMegaCartCliProject(opts, manifestPath) {
         memoryProfile: buildContext.memoryProfile,
         capabilities: ["os7", "megacart", "bank-local"],
         romSizeKb: buildContext.romSizeKb,
-        bank: bankInfo.bank
+        bank: bankInfo.bank,
+        singleSourceBankedModule: !!singleSource
       };
       const transpiled = transpileSource(source, bankContext);
       if (!transpiled.ok) throw new Error(`${filename} failed:\n${transpiled.log}`);
       if (transpiled.assets?.length) throw new Error(`${filename} uses external Amy assets; place them directly in the bank output.`);
+      if (singleSource && transpiled.ramUsage?.usedBytes) {
+        throw new Error(`${filename} allocates bank-local global RAM. Use stack locals or explicit shared memory access in banked subs.`);
+      }
       return `org $C000\n${transpiled.asmBody}`;
     },
     compileAsm: (source, filename) => assemble(source, filename),
@@ -498,7 +509,7 @@ async function compileMegaCartCliProject(opts, manifestPath) {
       return finalFixedResult;
     }
   });
-  const base = manifestPath.replace(/(?:\.amy)?\.json$/i, "");
+  const base = manifestPath.replace(singleSource ? /\.(?:alexis|amy|txt)$/i : /(?:\.amy)?\.json$/i, "");
   const outputPath = opts.rom === undefined
     ? null
     : typeof opts.rom === "string" ? path.resolve(opts.rom) : `${base}.rom`;
@@ -619,6 +630,44 @@ async function main() {
   if (opts.fixedWindowReport && opts.target !== "colecovision-cartridge") {
     console.error("Compile failed: --fixed-window-report requires a flat ColecoVision cartridge build.");
     process.exit(2);
+  }
+  if (/^\s*sub\b[^:\r\n]*\bin\s+bank\b/im.test(sourceText)) {
+    try {
+      const sizeKb = opts.target === "colecovision-megacart" ? sourceMegaCartSize || 128 : null;
+      const split = splitSingleSourceMegaCart(sourceText, { sizeKb, stripComment: stripAmyInlineComment });
+      if (split) {
+        const manifest = {
+          version: 2,
+          projectName: path.basename(srcPath),
+          memoryProfile: opts.memoryProfile || "colecovision-megacart",
+          target: { platform: "colecovision-megacart", romSizeKb: sizeKb, hardware: opts.hardware },
+          outputs: [
+            { name: "FIXED", type: "fixed-bank", sources: [] },
+            ...split.banks.map(({ logicalBank, exports }) => ({
+              name: `BANK${logicalBank}`, type: "switchable-bank", bank: logicalBank, exports,
+              sources: [{ path: `__amy_single_source_bank_${logicalBank}.amy`, kind: "amy" }]
+            }))
+          ]
+        };
+        const projectFiles = [
+          ...split.banks.map(({ logicalBank, source }) => ({
+            path: `__amy_single_source_bank_${logicalBank}.amy`,
+            base64: Buffer.from(source, "utf8").toString("base64")
+          })),
+          ...collectProjectDirAsmFiles(opts.projectDir)
+        ];
+        const project = { ...manifest, sourceLang: "amy", sourceText: split.fixedSource, projectFiles };
+        await compileMegaCartCliProject(opts, srcPath, {
+          manifest, project, projectDir: opts.projectDir || path.dirname(srcPath), defaultRomSizeKb: split.defaultRomSizeKb
+        });
+        return;
+      }
+    } catch (error) {
+      const message = error?.message || String(error);
+      writeBuildReport(opts, { ok: false, source: srcPath, stage: "project", diagnostics: [diagnosticFromLog(srcPath, "project", message)] });
+      console.error(`Compile failed: ${message}`);
+      process.exit(1);
+    }
   }
   const resolveStaticAbiInclude = (includePath) => {
     const normalized = String(includePath || "").replace(/\\/g, "/");

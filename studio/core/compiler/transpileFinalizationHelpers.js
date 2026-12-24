@@ -1580,7 +1580,7 @@ export function finalizeAmyTranspile({
   // routines that themselves contain an opaque ASM region. Shield the regions
   // again before later generated-code transforms inspect individual lines.
   const restoredPreInlineBody = restoreUserAsmRegions(preInlineBody, userAsmPlan.protectedBlocks);
-  const generatedBody = hasExternalAsmInclude
+  const generatedBody = hasExternalAsmInclude || buildContext?.singleSourceBankedModule
     ? restoredPreInlineBody
     : inlineSingleCallUserProcedures(restoredPreInlineBody);
   const generatedUserAsmPlan = shieldUserAsmRegions(generatedBody);

@@ -53,6 +53,15 @@ try {
   }, null, 2));
 
   const bios = readFileSync(join(root, "studio", "bios", "colecovision.rom"));
+  const bankedSource = join(temp, "banked.amy");
+  const bankedProgram = [
+    "bank rom 64", "on vblank Handler", "nmi on", "bank select 2", "MarkOne", "MarkTwo", "poke($7284, 53)", "loop forever",
+    "sub Handler:", "  poke($7285, 54)", "end sub",
+    "sub MarkOne in bank 1:", "  poke($7280, 49)", "  Helper", "  poke($7282, 51)", "end sub",
+    "sub Helper in bank 1:", "  u8 Marker = peek($7280)", "  inc Marker", "  poke($7281, Marker)", "end sub",
+    "sub MarkTwo in bank 2:", "  poke($7283, 52)", "end sub"
+  ].join("\n");
+  writeFileSync(bankedSource, bankedProgram);
   for (const profile of profiles) {
     const romPath = join(temp, `project-${profile}.rom`);
     const args = [
@@ -83,7 +92,47 @@ try {
     } finally {
       core.destroy();
     }
+    const bankedRomPath = join(temp, `single-${profile}.rom`);
+    const bankedSymbols = join(temp, `single-${profile}.sym`);
+    const banked = spawnSync(process.execPath, [
+      join(root, "tools", "amyc.mjs"), bankedSource, "--output", bankedRomPath, "--symbols", bankedSymbols, "--opt", profile
+    ], { cwd: root, encoding: "utf8" });
+    assert.equal(banked.status, 0, banked.error?.message || banked.stderr);
+    const symbols = readFileSync(bankedSymbols, "utf8");
+    assert.match(symbols, /^01:[0-9a-f]{4} AMY_UPROC_MarkOne$/im);
+    assert.match(symbols, /^02:[0-9a-f]{4} AMY_UPROC_MarkTwo$/im);
+    const bankedCore = await GearcolecoTestCore.create({ seed: 0x4D435052 });
+    try {
+      bankedCore.loadBios(bios);
+      bankedCore.loadRom(readFileSync(bankedRomPath), { region: GEARCOLECO_TEST_REGION.NTSC });
+      assert.equal(bankedCore.isMegaCart(), true);
+      for (let frame = 0; frame < 8; frame += 1) bankedCore.runFrame();
+      assert.deepEqual([...bankedCore.readRam(0x7280, 6)], [49, 50, 51, 52, 53, 54], profile);
+      assert.equal(bankedCore.getRomBank(), 1, `${profile}: current bank was not restored`);
+    } finally {
+      bankedCore.destroy();
+    }
   }
+  writeFileSync(bankedSource, bankedProgram.replace("  poke($7285, 54)", "  MarkOne"));
+  const unsafeNmi = spawnSync(process.execPath, [join(root, "tools", "amyc.mjs"), bankedSource], { cwd: root, encoding: "utf8" });
+  assert.equal(unsafeNmi.status, 1, unsafeNmi.error?.message || unsafeNmi.stderr);
+  assert.match(unsafeNmi.stderr, /MegaCart bank switches cannot run from the NMI/);
+  writeFileSync(bankedSource, bankedProgram.replace(/^bank rom 64\n/, ""));
+  const explicitTarget = spawnSync(process.execPath, [join(root, "tools", "amyc.mjs"), bankedSource,
+    "--target", "colecovision-megacart", "--fixed-rom-data"], { cwd: root, encoding: "utf8" });
+  assert.equal(explicitTarget.status, 0, explicitTarget.error?.message || explicitTarget.stderr);
+  assert.match(explicitTarget.stdout, /ROM  131072 bytes/);
+  for (const [source, diagnostic] of [
+    [bankedProgram.replace("MarkOne in bank 1", "MarkOne in bank 4"), /Bank must be from 1 through 3/],
+    [bankedProgram.replace("MarkOne in bank 1", "MarkOne(u8 Value) in bank 1"), /parameterless banked sub/],
+    [bankedProgram.replace("  Helper", "  bank select 2"), /cannot change banks/]
+  ]) {
+    writeFileSync(bankedSource, source);
+    const invalid = spawnSync(process.execPath, [join(root, "tools", "amyc.mjs"), bankedSource], { cwd: root, encoding: "utf8" });
+    assert.equal(invalid.status, 1, invalid.error?.message || invalid.stderr);
+    assert.match(invalid.stderr, diagnostic);
+  }
+  console.log("MegaCart single-source banked sub runtime: PASS (5 profiles)");
   console.log("MegaCart multifile CLI project runtime: PASS (Amy + ASM + asset banks, 5 profiles)");
 } finally {
   rmSync(temp, { recursive: true, force: true });

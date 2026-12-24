@@ -2038,7 +2038,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let emitFp5DivideOp = null;
   let emitLoadFp5SourceToFpa = null;
   let cartridgeMeta = null;
-  let megaCartRomSizeKb = null;
+  let megaCartRomSizeKb = buildContext?.singleSourceDefaultRomSizeKb ?? null;
   const megaCartSelectedBanks = new Set();
   const megaCartImports = [];
   let megaCartCurrentBankLabel = null;
@@ -2719,7 +2719,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     finishProc();
 
     const eligibility = analyzeStaticAbiEligibility(lines, { resolveInclude: resolveStaticAbiInclude });
-    for (const key of eligibility.eligible) {
+    for (const key of buildContext?.singleSourceBankedModule ? [] : eligibility.eligible) {
       const routine = eligibility.routines.get(key);
       if (!routine) continue;
       const name = routine.name;
@@ -7287,7 +7287,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
 
   // A FujiNet transaction from the NMI would interleave with one the main
   // program has in flight, so no NMI-driven path may contain one.
-  if (buildContext?.capabilities?.includes("fujinet")) {
+  if (buildContext?.capabilities?.includes("fujinet") || buildContext?.singleSourceBankedSubs) {
     const nmiRoots = [];
     if (onFrameHook && !onFrameHook.generated) nmiRoots.push(["on vblank", onFrameHook.name]);
     for (const scene of sceneParsing.scenes) {
@@ -7302,7 +7302,9 @@ function transpileAmyCoreOnce(sourceText, deps) {
           visited.add(key);
           const routine = analysis.routines.get(key);
           if (!routine) return null;
-          const blocked = routine.body.find((candidate) => FUJINET_STATEMENT_SEARCH.test(candidate));
+          const blocked = routine.body.find((candidate) => buildContext.singleSourceBankedSubs
+            ? /\b(?:call\s+bank|bank\s+select)\b/i.test(candidate)
+            : FUJINET_STATEMENT_SEARCH.test(candidate));
           if (blocked) return `'${blocked}' in '${routine.name}'`;
           for (const next of analysis.graph.get(key) || []) {
             const reason = inspect(next);
@@ -7312,7 +7314,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
         };
         const reason = inspect(lowerName(rootName));
         if (reason) {
-          return { ok: false, asmBody: "", log: `FujiNet statements cannot run from the NMI (${role} path): ${reason}.` };
+          const operation = buildContext.singleSourceBankedSubs ? "MegaCart bank switches" : "FujiNet statements";
+          return { ok: false, asmBody: "", log: `${operation} cannot run from the NMI (${role} path): ${reason}.` };
         }
       }
     }

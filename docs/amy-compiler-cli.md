@@ -38,6 +38,11 @@ end address (exclusive), the high-water occupancy, and the bytes free through
 by an origin jump past the last fixed byte does not consume the free tail.
 If emitted bytes reach or cross `$BFFF`, the report shows zero bytes free.
 Packaged MegaCart builds already print their fixed-bank report by default.
+
+For a single-source MegaCart, declare a parameterless
+`sub Name in bank N:` and call it by name from fixed Amy code. The CLI links
+the switchable output, emits the usual fixed-bank occupancy report, and
+retains bank-qualified labels in `--symbols`.
 | `--report-json path` | Write the machine-readable build result and diagnostics. |
 | `--report-jr-candidates` | List shorten-able user-ASM `jp` instructions and their one-byte gains. |
 

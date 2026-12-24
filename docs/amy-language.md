@@ -4824,7 +4824,32 @@ and real AdamLink III XMODEM send/receive, retry, cancellation, timeout, and
 in-flight save-state restoration are verified. Baud and framing configuration
 remain hardware-profile work rather than implicit behavior of `serial write`.
 
-The reserved `bank n` section boundary is not yet linkable inside one monolithic Amy source. Switchable sources are assigned to `switchable-bank` outputs in `project.amy.json`. Such an output may contain ASM, binary assets, or Amy files restricted to procedures and ROM `data`; bank-local Amy rejects top-level execution, global runtime initialization, and external Amy assets. Cross-bank calls and references are not implicit and remain unsupported until explicit imports and safe trampolines are implemented.
+The CLI can place parameterless subs in switchable banks of a single source.
+Declare the cartridge size with `bank rom` or select
+`--target colecovision-megacart` when compiling.
+
+```amy
+bank rom 64
+MarkReady
+loop forever
+
+sub MarkReady in bank 2:
+  poke($7280, 1)
+end sub
+```
+
+Calling `MarkReady` from fixed code selects logical bank 2, calls the sub,
+and restores the caller's bank on return. Calls between subs in the same
+switchable bank stay in that bank. Use stack locals or explicit `peek` and
+`poke` for shared RAM. Each bank is compiled as its own Amy module, so fixed
+globals, fixed sub calls, calls into another switchable bank from a banked
+sub, parameters, and bank switching from a vblank handler are unsupported.
+Declare banked subs outside compile-time conditionals. The CLI writes
+bank-qualified debugger symbols and emits the fixed assembly when asked for
+`--asm`.
+
+Use `project.amy.json` switchable-bank outputs for separate Amy modules, ASM,
+or binary assets. The bare `bank n` section boundary remains reserved.
 
 For a monolithic ColecoVision build with a hand-managed ROM layout, the
 `AMY_ROM_DATA_HERE:` label in an inline ASM block places the compiler's text literals
