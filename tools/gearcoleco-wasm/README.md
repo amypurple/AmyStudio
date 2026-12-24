@@ -1,5 +1,16 @@
 # Amy Studio GearColeco WebAssembly core
 
+For VDP experiments in the JavaScript test core, use
+`core.writeVdpRegister(register, value)` and `core.readVdpRegister(register)`
+for registers 0–7. The write uses the shared VDP control port and respects
+hardware register masks. It reads status first to reset a partial control
+write, which acknowledges pending VBlank, and it changes the VDP address
+latch. Use it for test setup, not for measuring CPU instruction timing. Reads
+return the emulated hardware register, separate from any BIOS value in RAM.
+
+Run `node tools/test-gearcoleco-vdp-register-access.mjs` after supplying the
+local ColecoVision BIOS to verify this test API on NTSC and PAL.
+
 The clean repository ships the browser-ready JavaScript and WebAssembly core,
 but not GearColeco's complete upstream source tree.
 

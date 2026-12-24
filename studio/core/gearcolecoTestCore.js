@@ -832,6 +832,27 @@ getMasterClockCycles() {
     });
   }
 
+  readVdpRegister(register) {
+    if (!Number.isInteger(register) || register < 0 || register > 7) {
+      throw new RangeError("VDP register must be an integer from 0 through 7.");
+    }
+    return this.getVdpRegisters()[register];
+  }
+
+  writeVdpRegister(register, value) {
+    if (!Number.isInteger(register) || register < 0 || register > 7) {
+      throw new RangeError("VDP register must be an integer from 0 through 7.");
+    }
+    if (!Number.isInteger(value) || value < 0 || value > 0xff) {
+      throw new RangeError("VDP register value must be an integer from 0 through 255.");
+    }
+    // ADAM's debug port bridge routes $BF to the shared ColecoVision VDP.
+    // Reading status resets a partially written control latch and acknowledges VBlank.
+    this.debugAdamPortIn(0xbf);
+    this.debugAdamPortOut(0xbf, value);
+    this.debugAdamPortOut(0xbf, 0x80 | register);
+  }
+
   setExecuteBreakpoint(address) {
     this.assertAlive();
     if (this.module._gcw_set_execute_breakpoint(address & 0xFFFF) !== 1) {
