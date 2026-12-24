@@ -7,6 +7,11 @@ import { join, resolve } from "node:path";
 import { GearcolecoTestCore, GEARCOLECO_TEST_REGION } from "../studio/core/gearcolecoTestCore.js";
 
 const root = resolve(import.meta.dirname, "..");
+const biosPath = process.env.AMY_COLECO_BIOS || process.env.COLECO_BIOS || join(root, "studio", "bios", "colecovision.rom");
+if (!existsSync(biosPath)) {
+  console.log("SKIP MegaCart project CLI runtime: set AMY_COLECO_BIOS or COLECO_BIOS to a ColecoVision OS7 dump.");
+  process.exit(0);
+}
 const temp = mkdtempSync(join(tmpdir(), "amy-megacart-project-cli-"));
 const profiles = ["off", "safe", "balanced", "aggressive", "experimental"];
 
@@ -52,7 +57,7 @@ try {
     ]
   }, null, 2));
 
-  const bios = readFileSync(join(root, "studio", "bios", "colecovision.rom"));
+  const bios = readFileSync(biosPath);
   const bankedSource = join(temp, "banked.amy");
   const bankedProgram = [
     "bank rom 64", "on vblank Handler", "nmi on", "bank select 2", "MarkOne", "MarkTwo", "poke($7284, 53)", "loop forever",
