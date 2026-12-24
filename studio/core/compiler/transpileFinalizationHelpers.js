@@ -1683,10 +1683,11 @@ export function finalizeAmyTranspile({
   const overflowMessage = "Amy ROM data pool exceeds the fixed window ending at $BFFF"
     + (poolAnchors.length ? "" : ". " + placementHint);
   const pool = [
-    '    ASSERT $ >= $8000, "' + placementHint + '"',
-    '    ASSERT $ < $C000, "' + placementHint + '"',
+    "AMY_ROM_DATA_POOL_START:",
     textDataBlock,
     romDataBlock,
+    '    ASSERT AMY_ROM_DATA_POOL_START >= $8000, "' + placementHint + '"',
+    '    ASSERT AMY_ROM_DATA_POOL_START < $C000, "' + placementHint + '"',
     '    ASSERT $ <= $C000, "' + overflowMessage + '"'
   ].filter(Boolean).join("\n\n");
   const bodyWithPool = poolAnchors.length

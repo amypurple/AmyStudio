@@ -717,6 +717,22 @@ async function main() {
   });
   if (!assembled.ok) {
     let err = String(assembled.log || "").split("\n").filter((l) => /error/i.test(l)).slice(0, 3).join(" | ");
+    if (opts.fixedRomData && /ASSERT failed.*(?:--fixed-rom-data|AMY_ROM_DATA_HERE must be|Amy ROM data pool exceeds)/i.test(err)) {
+      const pool = generatedAsm.match(/^; --- Amy (?:text literals|ROM data) ---\s*$([\s\S]*?)^\s*ASSERT \$ <= \$C000, "Amy ROM data pool exceeds/m)?.[1] || "";
+      const outside = [...new Set([...pool.matchAll(/^\s*([\w.$]+):/gm)].map((match) => match[1]))]
+        .filter((label) => !/(?:^|\.)(?:AMY_OPTIMIZER_|AMY_USER_ASM_LINE_)/i.test(label))
+        .map((label) => ({ label, address: assembled.symbols?.[label] }))
+        .filter(({ address }) => Number.isInteger(address) && (address < 0x8000 || address >= 0xc000));
+      const samples = outside.slice(0, 3).map(({ label, address }) =>
+        `${label} at $${address.toString(16).toUpperCase().padStart(4, "0")}`).join(", ");
+      const reason = err.includes("Amy ROM data pool exceeds")
+        ? "Amy ROM data pool exceeds the fixed window ending at $BFFF."
+        : "Amy ROM data pool must fit within $8000-$BFFF.";
+      const details = outside.length
+        ? ` ${outside.length} pool label${outside.length === 1 ? "" : "s"} outside the window (${samples}).`
+        : "";
+      err = `--fixed-rom-data: ${reason}${details} Place AMY_ROM_DATA_HERE: in the fixed half ($8000-$BFFF) with room for the entire pool.`;
+    }
     const collision = err.match(/Label '([^']+)' collides with EQU '([^']+)'/i);
     if (collision) {
       const sourceLines = sourceText.split(/\r?\n/);

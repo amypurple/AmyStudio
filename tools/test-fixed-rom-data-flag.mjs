@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dir = path.join(root, "build", "fixed-rom-data-flag");
 fs.mkdirSync(dir, { recursive: true });
-const source = 'text screen\ndata Table bytes $42\nprint at 0,0, "FIXED?"\nloop forever\nasm {\nANCHOR\norg $C000\njp SwitchCode\nSwitchCode:\nret\n}\n';
+const source = 'text screen\ndata Table bytes $42\nprint at 0,0, "FIXED?"\nloop forever\nasm {\nANCHOR\norg $C000\njp SwitchCode\nSwitchCode:\nret\n}\nasm {\nExtraData:\ndb $5A\n}\n';
 function compile(name, text, profile, flag) {
   const base = path.join(dir, name);
   fs.writeFileSync(base + ".alexis", text);
@@ -23,6 +23,11 @@ for (const profile of ["off", "safe", "balanced", "aggressive", "experimental"])
   const flagged = compile(`${profile}-flagged`, source.replace("ANCHOR", ""), profile, true);
   assert.equal(flagged.status, 1, `${profile}: expected failure`);
   assert.match(flagged.stderr, /--fixed-rom-data: Amy ROM data pool must fit/);
+  assert.match(flagged.stderr, /3 pool labels outside the window/i);
+  for (const label of ["AMY_TEXT_LITERAL_0", "AMY_UDATA_Table", "ExtraData"]) {
+    assert.match(flagged.stderr, new RegExp(`${label} at \\$C[0-9A-F]{3}`, "i"));
+  }
+  assert.match(flagged.stderr, /Place AMY_ROM_DATA_HERE:/);
   const anchored = compile(`${profile}-anchored`, source.replace("ANCHOR", "AMY_ROM_DATA_HERE:"), profile, true);
   assert.equal(anchored.status, 0, anchored.stderr);
   const a = fs.readFileSync(path.join(dir, `${profile}-plain.rom`));

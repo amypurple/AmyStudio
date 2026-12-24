@@ -2658,6 +2658,9 @@ function isIxIyDisplacementOperandText(value) {
                 this.lastNonTempSymbol = '';  // Reset for Pass 3
                 const shadowRegisterUsages = []; // Track shadow register usage for consolidated warning
                 let inBSSSection = false;  // Track if we're in BSS section (for label fill logic)
+                const colecoTarget = ["coleco", "colecovision"].includes(compilerUiState.targetPlatform);
+                let fixedWindowAlignment = null;
+                let fixedWindowOverflow = null;
 
                 for (const token of tokens) {
                     this.currentInstruction = token;
@@ -2678,6 +2681,9 @@ function isIxIyDisplacementOperandText(value) {
                                                        ['EQU', 'EVAL', 'CONSTANT'].includes(token.name);
 
                             if (!isConstantDirective) {
+                                if (fixedWindowAlignment && !fixedWindowAlignment.label && !/(?:^|\.)AMY_USER_ASM_LINE_/i.test(processedLabel)) {
+                                    fixedWindowAlignment.label = processedLabel;
+                                }
                                 const oldPC = this.pc;
                                 const targetPC = this.symbolTable[processedLabel];
 
@@ -2741,6 +2747,7 @@ function isIxIyDisplacementOperandText(value) {
                             (['DS', 'DEFS'].includes(token.name) && token.operands.length > 1)
                         );
                         if ((inBSSSection || this.currentSection === 'BSS') && (token instanceof Instruction || bssDirectiveEmitsBytes)) {
+                            if (fixedWindowOverflow) throw new Error(fixedWindowOverflow);
                             throw new Error(
                                 `Cannot emit code or initialized data at $${this.pc.toString(16).toUpperCase().padStart(4, '0')} ` +
                                 `after a backward ORG or in SECTION BSS. Use DS without a fill value for RAM, ` +
@@ -2770,6 +2777,15 @@ function isIxIyDisplacementOperandText(value) {
                                     const oldPC = this.pc;
                                     const oldOutputLen = this.output.length;
                                     const newPC = this.evaluateExpression(token.operands[0]);
+                                    const occupiedEnd = (this.firstOrg ?? 0) + oldOutputLen;
+                                    fixedWindowOverflow = this.firstOrg === 0x8000 && newPC === 0xc000
+                                        && newPC < oldPC && occupiedEnd > newPC && fixedWindowAlignment
+                                        ? `Fixed ROM window overflows $C000 by ${occupiedEnd - newPC} bytes. ` +
+                                          `ALIGN ${fixedWindowAlignment.boundary} ` +
+                                          (fixedWindowAlignment.label ? `before ${fixedWindowAlignment.label}` : `at line ${fixedWindowAlignment.line}`) +
+                                          ` added ${fixedWindowAlignment.padding} padding bytes`
+                                        : null;
+                                    fixedWindowAlignment = null;
 
                                     // CRITICAL: Set firstOrg BEFORE filling buffer
                                     if (this.firstOrg === null) {
@@ -2996,6 +3012,9 @@ function isIxIyDisplacementOperandText(value) {
                                     // ALIGN directive: pad output with zeros to next alignment boundary
                                     const alignBoundary_p3 = this.evaluateExpression(token.operands[0]);
                                     const alignPadding_p3 = (alignBoundary_p3 - (this.pc % alignBoundary_p3)) % alignBoundary_p3;
+                                    if (colecoTarget && this.firstOrg === 0x8000 && this.pc >= 0x8000 && this.pc < 0xc000 && alignPadding_p3 > 0) {
+                                        fixedWindowAlignment = { boundary: alignBoundary_p3, padding: alignPadding_p3, line: this.currentLine };
+                                    }
                                     // Output padding bytes (0xFF for ROM, 0x00 for clarity in listing)
                                     for (let p = 0; p < alignPadding_p3; p++) {
                                         this.output.push(0xFF);  // Fill with 0xFF (common for ROM padding)

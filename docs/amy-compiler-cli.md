@@ -23,6 +23,12 @@ the deferred Amy ROM data pool, the CLI warns if the pool can be in the
 switchable window. If you manage banks in assembly, put `AMY_ROM_DATA_HERE:`
 in the fixed window to keep these bytes visible across bank switches.
 The warning also appears in `--report-json`.
+
+With `--fixed-rom-data`, a misplaced pool fails the build. The diagnostic
+counts pool labels outside the fixed window and shows up to three names and
+addresses. A pool can also overflow when its first label fits but its last bytes
+extend past `$BFFF`. In either case, place `AMY_ROM_DATA_HERE:` where the
+whole pool fits.
 | `--report-json path` | Write the machine-readable build result and diagnostics. |
 | `--report-jr-candidates` | List shorten-able user-ASM `jp` instructions and their one-byte gains. |
 

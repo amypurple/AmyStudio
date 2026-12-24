@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { GearcolecoTestCore, GEARCOLECO_TEST_REGION } from "../studio/core/gearcolecoTestCore.js";
 
-const bios = readFileSync(process.env.AMY_COLECO_BIOS || new URL("../studio/bios/colecovision.rom", import.meta.url));
+const biosPath = process.env.AMY_COLECO_BIOS || process.env.COLECO_BIOS
+  || new URL("../studio/bios/colecovision.rom", import.meta.url);
+if (!existsSync(biosPath)) {
+  console.log("SKIP Gearcoleco VDP register access: set AMY_COLECO_BIOS or COLECO_BIOS to a ColecoVision OS7 dump.");
+  process.exit(0);
+}
+const bios = readFileSync(biosPath);
 const rom = new Uint8Array(8192);
 rom.set([0x55, 0xaa]);
 
