@@ -3900,9 +3900,10 @@ Ready:
 }
 ```
 
-The markers cannot nest and are valid only in `asm relax`. To inspect opportunities without
-changing ordinary opaque blocks, compile with `--report-jr-candidates`; the CLI lists each eligible
-user-ASM `jp`, its one-byte gain, and whether it was applied, protected, or left for the programmer.
+The markers cannot nest. In ordinary `asm { }`, they classify cycle-sensitive code in
+`--report-jr-candidates` while the block retains its existing instruction choices.
+Mark the full timing-sensitive region, including any task bodies outside its entry routine.
+Timed jumps are reported as protected and excluded from the potential byte savings.
 
 ---
 

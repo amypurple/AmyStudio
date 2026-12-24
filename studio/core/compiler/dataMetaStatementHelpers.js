@@ -103,7 +103,7 @@ export function handleDataMetaStatement({
   if (state.inAsm) {
     if (line === "}") {
       if (state.asmTimedDepth) {
-        return { handled: true, ok: false, log: `Line ${state.sourceLineNumber}: asm relax block ended before .endtimed.` };
+        return { handled: true, ok: false, log: `Line ${state.sourceLineNumber}: ASM block ended before .endtimed.` };
       }
       const emitsInlineData = state.asmBuffer.some((entry) =>
         /^\s*(?:\.?d(?:b|w|s)|defb|defw|defs|incbin)\b/i.test(String(entry || ""))
@@ -161,10 +161,7 @@ export function handleDataMetaStatement({
       state.asmTimedDepth = 0;
     } else {
       const asmLine = rawLine.replace(/^  /, "");
-      if (/^\.timed\s*$/i.test(asmLine.trim())) {
-        if (!state.asmRelax) {
-          return { handled: true, ok: false, log: `Line ${state.sourceLineNumber}: .timed is only valid inside 'asm relax {'.` };
-        }
+      if (/^\.timed(?:\s*;.*)?\s*$/i.test(asmLine.trim())) {
         if (state.asmTimedDepth) {
           return { handled: true, ok: false, log: `Line ${state.sourceLineNumber}: nested .timed regions are not supported.` };
         }
@@ -172,9 +169,9 @@ export function handleDataMetaStatement({
         state.asmBuffer.push(`AMY_USER_ASM_TIMED_BEGIN_${state.sourceLineNumber}:`);
         return { handled: true, ok: true };
       }
-      if (/^\.endtimed\s*$/i.test(asmLine.trim())) {
-        if (!state.asmRelax || !state.asmTimedDepth) {
-          return { handled: true, ok: false, log: `Line ${state.sourceLineNumber}: .endtimed has no matching .timed in this asm relax block.` };
+      if (/^\.endtimed(?:\s*;.*)?\s*$/i.test(asmLine.trim())) {
+        if (!state.asmTimedDepth) {
+          return { handled: true, ok: false, log: `Line ${state.sourceLineNumber}: .endtimed has no matching .timed in this ASM block.` };
         }
         state.asmBuffer.push(`AMY_USER_ASM_TIMED_END_${state.sourceLineNumber}:`);
         state.asmTimedDepth = 0;

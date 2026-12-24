@@ -874,12 +874,18 @@ async function main() {
     } else if (!jrCandidates.length) {
       console.log("JR candidates: none in user ASM.");
     } else {
-      console.log(`JR candidates: ${jrCandidates.length} (${jrCandidates.length} byte${jrCandidates.length === 1 ? "" : "s"} potential)`);
+      const potential = jrCandidates.reduce((total, candidate) => total + candidate.bytes, 0);
+      console.log(`JR candidates: ${jrCandidates.length} (${potential} byte${potential === 1 ? "" : "s"} potential)`);
       for (const candidate of jrCandidates) {
         const address = Number.isInteger(candidate.address) ? `$${candidate.address.toString(16).toUpperCase().padStart(4, "0")}` : "$????";
-        const state = candidate.timed ? "timed/protected" : (candidate.applied ? "applied by asm relax" : "opaque; programmer decision");
+        const state = candidate.timed ? "timed/protected"
+          : candidate.applied ? "applied by asm relax"
+          : candidate.relaxed ? "branch shortening disabled"
+          : "opaque; programmer decision";
         const source = String(candidate.source || "").trim();
-        console.log(`  ASM line ${candidate.line} ${address}: JP${candidate.condition ? ` ${String(candidate.condition).toUpperCase()}` : ""} -> JR, save ${candidate.bytes} byte (${state})${source ? ` | ${source}` : ""}`);
+        const jump = candidate.condition ? `JP ${candidate.condition.toUpperCase()}` : "JP";
+        const action = candidate.timed ? `keep ${jump}` : `${jump} -> JR, save ${candidate.bytes} byte`;
+        console.log(`  ASM line ${candidate.line} ${address}: ${action} (${state})${source ? ` | ${source}` : ""}`);
       }
     }
   }

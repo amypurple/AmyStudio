@@ -1125,10 +1125,10 @@ export class Z80Optimizer {
                                         address: pc,
                                         target: targetAddr,
                                         condition,
-                                        bytes: 1,
+                                        bytes: timedUserAsmRegion ? 0 : 1,
                                         relaxed: relaxedUserAsmRegion,
                                         timed: timedUserAsmRegion,
-                                        applied: relaxedUserAsmRegion && !timedUserAsmRegion
+                                        applied: relaxedUserAsmRegion && !timedUserAsmRegion && !!this.config.branchShortening
                                     });
                                 }
                                 if (relaxedUserAsmRegion && !timedUserAsmRegion && this.config.branchShortening) {

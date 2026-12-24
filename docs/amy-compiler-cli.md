@@ -44,7 +44,7 @@ For a single-source MegaCart, declare a parameterless
 the switchable output, emits the usual fixed-bank occupancy report, and
 retains bank-qualified labels in `--symbols`.
 | `--report-json path` | Write the machine-readable build result and diagnostics. |
-| `--report-jr-candidates` | List shorten-able user-ASM `jp` instructions and their one-byte gains. |
+| `--report-jr-candidates` | List in-range user-ASM `jp` instructions with their relaxation or timing status. |
 
 Paths in square brackets are optional. Without one, the output is written beside the source. Parent directories are created automatically. Compilation and the ROM/RAM report still run when no output option is selected.
 
