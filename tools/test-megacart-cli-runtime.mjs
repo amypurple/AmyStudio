@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { GearcolecoTestCore, GEARCOLECO_TEST_REGION } from "../studio/core/gearcolecoTestCore.js";
 
 const root = resolve(import.meta.dirname, "..");
 const profiles = ["off", "safe", "balanced", "aggressive", "experimental"];
+const biosPath = process.env.AMY_COLECO_BIOS || process.env.COLECO_BIOS || resolve(root, "studio/bios/colecovision.rom");
+if (!existsSync(biosPath)) {
+  console.log("SKIP MegaCart CLI runtime: set AMY_COLECO_BIOS or COLECO_BIOS to a ColecoVision OS7 dump.");
+  process.exit(0);
+}
 const temp = mkdtempSync(join(tmpdir(), "amy-megacart-cli-"));
 const source = `
 project "MegaCart CLI runtime"
@@ -34,7 +39,7 @@ function addressOf(asm, name) {
 }
 
 try {
-  const bios = readFileSync(resolve(root, "studio/bios/colecovision.rom"));
+  const bios = readFileSync(biosPath);
   const sourcePath = join(temp, "case.alexis");
   writeFileSync(sourcePath, source);
   for (const profile of profiles) {
