@@ -40,10 +40,18 @@ export function handleSoundSpinnerStatement({
   const validateSoundIndex = (expression) => {
     const value = tryEvaluateCompileTimeNumericExpression(expression);
     if (value === null || value === undefined || !Number.isFinite(value)) return null;
-    if (!Number.isInteger(value) || value < 1 || value > 62) {
-      return `Coleco BIOS sound indexes must be 1..62; index 63 aliases the free-area sentinel: ${rawLine}`;
+    if (!Number.isInteger(value) || value < 1 || value > 61) {
+      return `Coleco BIOS sound indexes must be 1..61; index 62 marks a special effect and 63 is reserved: ${rawLine}`;
     }
     return null;
+  };
+
+  const emitSoundCall = (routine, expression) => {
+    if (Number.isInteger(tryEvaluateCompileTimeNumericExpression(expression))) {
+      return [`    call ${routine}`];
+    }
+    // (B - 1) modulo 256 is below 61 exactly when B is in 1..61.
+    return ["    ld a,b", "    dec a", "    cp 61", `    call c,${routine}`];
   };
 
   const requireCapability = (capability, feature) => {
@@ -341,7 +349,7 @@ export function handleSoundSpinnerStatement({
       if (rangeError) return { ok: false, handled: true, log: rangeError };
       const loadSound = emitLoadInt8Into("b", expression);
       if (!loadSound) return { ok: false, handled: true, log: `play sounds requires byte sound indexes: ${rawLine}` };
-      lines.push(...loadSound, "    call AMY_PLAY_SOUND");
+      lines.push(...loadSound, ...emitSoundCall("AMY_PLAY_SOUND", expression));
     }
     return { ok: true, handled: true, lines };
   }
@@ -359,7 +367,7 @@ export function handleSoundSpinnerStatement({
     return {
       ok: true,
       handled: true,
-      lines: ["    ld a,1", "    ld (AMY_SOUND_ENABLED),a", ...loadSound, "    call AMY_PLAY_SOUND"]
+      lines: ["    ld a,1", "    ld (AMY_SOUND_ENABLED),a", ...loadSound, ...emitSoundCall("AMY_PLAY_SOUND", playSound[1])]
     };
   }
 
@@ -369,7 +377,7 @@ export function handleSoundSpinnerStatement({
     if (rangeError) return { ok: false, handled: true, log: rangeError };
     const loadSound = emitLoadInt8Into("b", stopSound[1]);
     if (!loadSound) return { ok: false, handled: true, log: `stop sound requires a byte sound index: ${rawLine}` };
-    return { ok: true, handled: true, lines: [...loadSound, "    call AMY_STOP_SOUND"] };
+    return { ok: true, handled: true, lines: [...loadSound, ...emitSoundCall("AMY_STOP_SOUND", stopSound[1])] };
   }
 
   if (/^stop\s+all(?:\s+sounds?)?$/i.test(line)) {

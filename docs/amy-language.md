@@ -3375,8 +3375,9 @@ play tripcm SpeechData
 `play tripcm` plays blocking three-channel digital audio and restores the
 previous display/NMI state when it returns.
 
-Coleco BIOS sound indexes are `1..62`. Index `63` aliases the BIOS free-area
-sentinel and cannot start; compile-time indexes outside the valid range are rejected.
+Coleco BIOS sound indexes are `1..61`. The BIOS reserves index `62` for its
+special-effect state and index `63` for its free-area sentinel. The compiler
+rejects out-of-range constants and skips out-of-range indexes evaluated at runtime.
 
 `set sound table Name areas N` accepts a constant `N` from 1 to 8. Sound work
 areas begin at `$702B` and advance by ten bytes through `$7071`; every numeric
@@ -4203,8 +4204,8 @@ wait count, and optional xor mask are compile-time constants. `step` must divide
 | Statement | Meaning |
 |---|---|
 | `set sound table Name [areas N]` | Install sound table |
-| `play sound N` | Trigger BIOS sound slot 1..62 |
-| `play sounds A, B [, ...]` | Trigger two or more BIOS sound slots (each 1..62) |
+| `play sound N` | Trigger BIOS sound slot 1..61 |
+| `play sounds A, B [, ...]` | Trigger two or more BIOS sound slots (each 1..61) |
 | `play song Name` | Start music table |
 | `play song Name once` | Play a Tiny Sound song once, stopping its channels at `$FF` |
 | `stop song` | Stop music |
