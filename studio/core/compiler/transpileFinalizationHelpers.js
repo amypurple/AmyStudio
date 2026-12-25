@@ -1630,7 +1630,7 @@ export function finalizeAmyTranspile({
     "    push bc",
     "    push de",
     "    push hl",
-    "    call WRITE_VRAM",
+    "    call AMY_COPY_BYTES_TO_VRAM",
     "    pop hl",
     "    pop de",
     "    pop bc",

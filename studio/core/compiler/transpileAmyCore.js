@@ -4151,16 +4151,28 @@ function transpileAmyCoreOnce(sourceText, deps) {
       }
     }
     const resolvedCharCount = countToken ? normalizeExpression(String(countToken).trim()) : String(knownLength / 8);
-    const loadByteCount = emitLoadCountIntoBC(`((${resolvedCharCount}) * 8)`);
+    const runtimeCount = tryEvaluateCompileTimeNumericExpression(resolvedCharCount) === null
+      && Boolean(resolveValueType(resolvedCharCount));
+    // A byte-sized tile count can expand into a 16-bit byte count.
+    const loadTiles = runtimeCount ? emitLoadInt16IntoHL(resolvedCharCount, "u16") : null;
+    const loadByteCount = runtimeCount
+      ? loadTiles && [...loadTiles, "    add hl,hl", "    add hl,hl", "    add hl,hl", "    ld b,h", "    ld c,l"]
+      : emitLoadCountIntoBC(`((${resolvedCharCount}) * 8)`);
     if (!loadByteCount) {
       return { ok: false, asmLines: [], log: `define ${kind} could not resolve byte count: ${rawLine}` };
     }
-    const byteCountExpr = `((${resolvedCharCount}) * 8)`;
-    const useDirectWriteVram = isDefinitelyByteSizedCount(byteCountExpr);
     const sourceAddress = resolveAddressSymbol(sourceBase) + (sourceOffsetToken ? " + (" + normalizedSourceOffset + ")" : "");
     const startOffsetExpr = `((${normalizedStart}) * 8)`;
     const baseSymbol = kind === "colors" ? "VRAM_COLOR" : "VRAM_PATTERN";
-    const targetBase = `${baseSymbol} + ${startOffsetExpr}`;     const asmLines = [       `    ld de,${symbolOrValue(targetBase)}`,       `    ld hl,${sourceAddress}`,       ...loadByteCount,       "    call AMY_DEFINE_MODE2_THIRDS"     ];     return { ok: true, asmLines, log: "" };
+    const targetBase = `${baseSymbol} + ${startOffsetExpr}`;
+    const asmLines = [
+      ...(runtimeCount ? loadByteCount : []),
+      `    ld de,${symbolOrValue(targetBase)}`,
+      `    ld hl,${sourceAddress}`,
+      ...(runtimeCount ? [] : loadByteCount),
+      "    call AMY_DEFINE_MODE2_THIRDS"
+    ];
+    return { ok: true, asmLines, log: "" };
   }
 
   function emitDefineCharsToPattern(sourceLabel, startToken, countToken, rawLine) {
