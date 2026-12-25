@@ -3713,6 +3713,9 @@ Use `include asm` when an external project file contains Z80 labels, routines, o
 include asm "@project/my_engine.inc"
 ```
 
+The optimizer preserves the instructions in external ASM includes and in files
+they include. Relative branches still use the assembler's normal range checks.
+
 Use `call asm` to call a raw Z80 label without wrapping it in `asm { ... }`:
 
 ```basic

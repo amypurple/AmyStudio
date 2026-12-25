@@ -229,7 +229,8 @@ export function handleDataMetaStatement({
     return { handled: true, ok: true };
   }
 
-  const includeAsm = line.match(/^include\s+asm\s+"([^"]+)"$/i);
+  const includeAsm = line.match(/^include\s+asm\s+"([^"]+)"$/i)
+    || line.match(/^include\s+"([^"]+\.(?:asm|inc|s))"$/i);
   if (includeAsm) {
     const includePath = includeAsm[1].replace(/\\/g, "/");
     const includeText = state.resolveAsmInclude?.(includePath);
@@ -238,20 +239,7 @@ export function handleDataMetaStatement({
     }
     const overlayAliasError = validateOverlayAsmText(includeText, `ASM include '${includePath}'`);
     if (overlayAliasError) return { handled: true, ok: false, log: overlayAliasError };
-    state.detachedAsmData.push(`include "${includePath}"`);
-    return { handled: true, ok: true };
-  }
-
-  const includeRawAsm = line.match(/^include\s+"([^"]+\.(?:asm|inc|s))"$/i);
-  if (includeRawAsm) {
-    const includePath = includeRawAsm[1].replace(/\\/g, "/");
-    const includeText = state.resolveAsmInclude?.(includePath);
-    if (includeText == null && state.hasRamOverlay) {
-      return { handled: true, ok: false, log: `Cannot verify ASM include '${includePath}' for reserved RAM-overlay aliases.` };
-    }
-    const overlayAliasError = validateOverlayAsmText(includeText, `ASM include '${includePath}'`);
-    if (overlayAliasError) return { handled: true, ok: false, log: overlayAliasError };
-    state.detachedAsmData.push(`include "${includePath}"`);
+    state.detachedAsmData.push(`include "${includePath}" ; @amy-preserve-include`);
     return { handled: true, ok: true };
   }
 

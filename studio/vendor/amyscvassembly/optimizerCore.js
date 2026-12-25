@@ -133,8 +133,9 @@ export class Z80Optimizer {
                     optimized = this.inlineSingleCallRoutines(optimized);
                 }
 
-                // Dead code elimination (configurable)
-                if (this.config.deadCode) {
+                // Included ASM can reach code through addresses the reachability
+                // pass cannot resolve. Leave those projects' layout intact here.
+                if (this.config.deadCode && !optimized.some(token => token.preserveInclude)) {
                     optimized = this.eliminateDeadCode(optimized);
                 }
 
@@ -148,7 +149,7 @@ export class Z80Optimizer {
                     const maxPeepholePasses = 8;
                     for (let pass = 0; pass < maxPeepholePasses; pass++) {
                         const before = this.snapshotTokens(optimized);
-                        const afterTokens = this.peepholeOptimize(optimized);
+                        const afterTokens = this.peepholeOutsidePreservedIncludes(optimized);
                         const after = this.snapshotTokens(afterTokens);
                         optimized = afterTokens;
                         if (after === before) break;
@@ -777,7 +778,7 @@ export class Z80Optimizer {
                 const routines = new Map(); // label name → { startIdx, endIdx, tokens[], isLeaf, size }
 
                 tokens.forEach((token, idx) => {
-                    if (token.label) {
+                    if (token.label && !token.preserveInclude) {
                         labels.set(token.label, idx);
                     }
                 });
@@ -800,7 +801,7 @@ export class Z80Optimizer {
                         const token = tokens[i];
 
                         // Stop if we hit another label (except on the first token)
-                        if (i > startIdx && token.label) {
+                        if (token.preserveInclude || (i > startIdx && token.label)) {
                             break;
                         }
 
@@ -883,7 +884,7 @@ export class Z80Optimizer {
                         const hasOtherReference = tokens.some((token, tokenIdx) =>
                             tokenIdx !== soleCallSite && this.tokenReferencesSymbol(token, labelName));
 
-                        if (!hasOtherReference && this.isSafeInlineRoutine(labelName, routine)) {
+                        if (!tokens[soleCallSite].preserveInclude && !hasOtherReference && this.isSafeInlineRoutine(labelName, routine)) {
                             inlineCandidates.push({
                                 labelName,
                                 routine,
@@ -943,7 +944,7 @@ export class Z80Optimizer {
 
                 for (let idx = 0; idx < tokens.length; idx++) {
                     const token = tokens[idx];
-                    if (token instanceof Instruction && token.mnemonic.toLowerCase() === 'call') {
+                    if (!token.preserveInclude && token instanceof Instruction && token.mnemonic.toLowerCase() === 'call') {
                         const target = token.operands[0];
                         if (target.type === 'immediate' && target.value >= 0x0000 && target.value <= 0x1FFF) {
                             const addr = target.value;
@@ -981,7 +982,7 @@ export class Z80Optimizer {
 
                 for (let idx = 0; idx < tokens.length; idx++) {
                     const token = tokens[idx];
-                    if (token instanceof Instruction && token.mnemonic.toLowerCase() === 'call') {
+                    if (!token.preserveInclude && token instanceof Instruction && token.mnemonic.toLowerCase() === 'call') {
                         const target = token.operands[0];
                         if (target.type === 'immediate' && rstMap.has(target.value)) {
                             // Replace CALL with RST
@@ -1076,6 +1077,12 @@ export class Z80Optimizer {
                         continue;
                     }
 
+                    if (token.preserveInclude && token instanceof Instruction) {
+                        rememberLabel(token.label, pc);
+                        optimized.push(token);
+                        pc += this.estimateTokenByteSize(token);
+                        continue;
+                    }
                     const timingLabel = String(token?.label || '');
                     if (/^AMY_OPTIMIZER_TIMING_BEGIN_USER_ASM_\d+$/i.test(timingLabel)) {
                         userAsmRegion = true;
@@ -1516,6 +1523,21 @@ export class Z80Optimizer {
                 }
 
                 return optimized;
+            }
+
+            peepholeOutsidePreservedIncludes(tokens) {
+                // Give lookahead-based rewrites no view across an include boundary.
+                const segments = [];
+                let start = 0;
+                for (let index = 0; index < tokens.length; index++) {
+                    if (!tokens[index].preserveInclude) continue;
+                    if (index > start) segments.push(this.peepholeOptimize(tokens.slice(start, index)));
+                    segments.push(tokens[index]);
+                    start = index + 1;
+                }
+                if (start === 0) return this.peepholeOptimize(tokens);
+                if (start < tokens.length) segments.push(this.peepholeOptimize(tokens.slice(start)));
+                return segments.flat();
             }
 
             peepholeOptimize(tokens) {

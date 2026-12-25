@@ -484,6 +484,19 @@ function isIxIyDisplacementOperandText(value) {
 
                     const lexer = new Lexer(pass1_source);
                     let tokens = lexer.tokenize();
+
+                    // Keep include boundaries out of the symbol table so local labels
+                    // retain their original scope across the expanded include.
+                    let preservedIncludeDepth = 0;
+                    let tokenIndex = 0;
+                    for (const [index, line] of this.sourceLines.entries()) {
+                        if (line === '; @amy-preserve-include-begin') preservedIncludeDepth++;
+                        if (line === '; @amy-preserve-include-end') preservedIncludeDepth--;
+                        while (tokens[tokenIndex]?.lineNumber === index + 1) {
+                            if (preservedIncludeDepth > 0) tokens[tokenIndex].preserveInclude = true;
+                            tokenIndex++;
+                        }
+                    }
                     
                     // CPU directive is optional - default to Z80 if not specified
                     const cpuDirective = tokens.find(t => t.name === 'CPU');
@@ -1180,10 +1193,13 @@ function isIxIyDisplacementOperandText(value) {
                         conditionalStack.pop();
                         currentConditionState = this.calculateCurrentConditionState(conditionalStack);
                     } else if (mnemonic === 'include') {
-                        const includeFile = parts.slice(1).join(' ').replace(/"/g, '');
+                        const preservedInclude = /^include\s+"([^"]+)"\s*; @amy-preserve-include$/i.exec(trimmed);
+                        const includeFile = preservedInclude?.[1] ?? parts.slice(1).join(' ').replace(/"/g, '');
                         const includedContent = await this.expandMacrosAndConditionals(includeFile, new Set(visited));
                         expandedSource += `; === INCLUDED FILE: ${includeFile} ===\n`;
+                        if (preservedInclude) expandedSource += '; @amy-preserve-include-begin\n';
                         expandedSource += includedContent + '\n';
+                        if (preservedInclude) expandedSource += '; @amy-preserve-include-end\n';
                         expandedSource += `; === END OF ${includeFile} ===\n`;
                     } else {
                         // Check if this is a structure instance declaration
