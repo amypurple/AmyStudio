@@ -14,10 +14,15 @@ const profiles = ["off", "safe", "balanced", "aggressive", "experimental"];
 writeFileSync(source, `project "SCREEN PAGES REGISTER TEST"
 memory "colecovision_legacy_sdcc"
 
+u8 First = 77
+u8 Second = 88
+u16 Third = 12345
+
 sub start:
   tile screen
   set screen pages vram.name and vram $1C00
   set screen pages vram $1C00 and vram.name
+  clear sprites
   loop forever
 end sub
 `);
@@ -46,6 +51,11 @@ try {
       core.loadBios(bios);
       core.loadRom(readFileSync(romPath), { region: GEARCOLECO_TEST_REGION.NTSC });
       for (let frame = 0; frame < 8; frame += 1) core.runFrame();
+      const userRam = addressOf(asm, "AMY_RAM_BASE");
+      assert.ok(userRam >= addressOf(asm, "AMY_SPRITE_TABLE") + 128,
+        `${profile}: sprite shadow must end before user RAM`);
+      assert.deepEqual([...core.readRam(userRam, 4)], [77, 88, 0x39, 0x30],
+        `${profile}: clear sprites must preserve user variables`);
       assert.deepEqual([...core.readRam(addressOf(asm, "AMY_SCREEN_VIEW_POINTER"), 2)], [0x00, 0x1C],
         `${profile}: viewed page pointer`);
       assert.deepEqual([...core.readRam(0x73F6, 2)], [0x00, 0x18], `${profile}: edit page pointer`);

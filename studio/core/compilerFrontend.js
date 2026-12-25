@@ -229,6 +229,8 @@ export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
   }
   return {
     needsSound,
+    needsSoundState: /^\s*(?:set\s+screen\s+pages\b|swap\s+screens\b)/im.test(codeText) ||
+      /\bAMY_(?:SET_SCREEN_PAGES|SWAP_SCREEN_PAGES|SCREEN_VIEW_POINTER)\b/i.test(codeText),
     needsMusic,
     needsSprites,
     needsSpriteFlicker,

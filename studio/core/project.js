@@ -335,7 +335,7 @@ function buildLegacyInitInstructions(caps) {
   const lines = [];
   const runtimeMap = buildColecoLegacyRuntimeMap({
     ...caps,
-    needsSoundState: caps.needsSound || caps.needsMusic
+    needsSoundState: caps.needsSoundState || caps.needsSound || caps.needsMusic
   });
   if (runtimeMap.addresses.no_nmi) {
     const clearSize = runtimeMap.lowRuntimeEnd - runtimeMap.addresses.no_nmi;
@@ -1577,6 +1577,8 @@ function inferRuntimeCapabilities(project, asmBody, controllerUsageText = projec
     needsVdpStatusShadow,
     needsVdpGuardPending,
     needsSound,
+    needsSoundState: sourceMemoryCaps.needsSoundState ||
+      /\bAMY_(?:SET_SCREEN_PAGES|SWAP_SCREEN_PAGES|SCREEN_VIEW_POINTER)\b/i.test(asmBody),
     needsMusic,
     needsTinySound,
     needsRandomSeed,
@@ -1664,6 +1666,7 @@ function buildLegacyGeneratedHeaders(caps, symbolText = "", options = {}) {
     caps.needsVoiceQueue ||
     needsNmi;
   const needsSoundState =
+    caps.needsSoundState ||
     caps.needsSound ||
     referencesSymbol("AMY_SOUND_ENABLED") ||
     referencesSymbol("AMY_MUSIC_ENABLED") ||
