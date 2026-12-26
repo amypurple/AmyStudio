@@ -31,6 +31,18 @@ try {
   assert.doesNotMatch(mdl, /Amy fixed data/);
   assert.match(mdl, /ASSERT \$ <= #9000, "User check"/);
   assert.match(translate("copt"), /align 256/);
+  writeFileSync(input, [
+    "org $8000",
+    "    db $55,$AA",
+    "AMY_PROGRAM_END:",
+    '    forg $7800,"a FujiNet cartridge program must end below the mailbox at $F800 (30 KiB)"',
+    "    forg $7CFC",
+    '    db "FUJI"',
+    "    forg $8000"
+  ].join("\n"));
+  const fujiNet = translate("mdl");
+  assert.match(fujiNet, /ds #F800 - \$, #FF\s+ds #FCFC - \$, #FF\s+db "FUJI"\s+ds #10000 - \$, #FF/);
+  assert.match(translate("copt"), /forg #7CFC/);
   console.log("MDL fixed ROM translation passed.");
 } finally {
   rmSync(temp, { recursive: true, force: true });

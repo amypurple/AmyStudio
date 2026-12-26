@@ -117,6 +117,13 @@ async function translateAmyAsm(text, inputPath, { projectRoot = null, target = "
   if (!["mdl", "copt"].includes(target)) {
     throw new Error(`Unsupported translation target: ${target}`);
   }
+  if (target === "mdl") {
+    // Amy's FujiNet tail uses file offsets. On this single-origin cartridge,
+    // the corresponding MDL addresses are relative to the $8000 ROM base.
+    const fujiNetTail = /^(AMY_PROGRAM_END:)\r?\n[\t ]+forg[\t ]+(?:30720|\$7800)[\t ]*,[\t ]*"a FujiNet cartridge program must end below the mailbox at \$F800 \(30 KiB\)"\r?\n[\t ]+forg[\t ]+(?:31996|\$7CFC)\r?\n[\t ]+db[\t ]+"FUJI"\r?\n[\t ]+forg[\t ]+(?:32768|\$8000)\s*$/im;
+    text = text.replace(fujiNetTail, (_tail, label) =>
+      `${label}\n    ds $F800 - $, $FF\n    ds $FCFC - $, $FF\n    db "FUJI"\n    ds $10000 - $, $FF\n`);
+  }
   const translatedLines = [];
   for (const line of text.split(/\r?\n/)) {
     let { code, comment } = splitComment(line);
