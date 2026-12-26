@@ -1,4 +1,5 @@
 import { analyzeStaticAbiEligibility } from "./staticAbiAnalysis.js?v=20261103-claude-open6";
+import { createScrollHelpers } from "./scrollHelpers.js";
 import { requiredUserRamStart } from "../project.js?v=20260804-compact-asm-comments";
 import {
   handleFujinetStatement as defaultHandleFujinetStatement,
@@ -226,7 +227,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     incoming.get("start").add("unknown");
     const modeForLine = (line) => {
       if (/^text\s+screen$/i.test(line) || /^graphics\s+mode\s+1\s+text$/i.test(line)) return "mode1_text";
-      if (/^tile\s+screen$/i.test(line)) return "mode2_tiles";
+      if (/^tile\s+screen(?:\s+shared)?$/i.test(line)) return "mode2_tiles";
       if (/^(?:mode\s+2\s+screen|graphics\s+mode\s+2(?:\s+text|\s+screen)?)$/i.test(line)) return "mode2_text";
       if (/^(?:picture\s+screen|graphics\s+(?:mode\s+)?bitmap|graphics\s+mode\s+2\s+bitmap)$/i.test(line)) return "mode2_bitmap";
       if (/^bitmap\s+screen(?:\s+color\s+.+)?$/i.test(line)) return "mode1_bitmap";
@@ -2280,7 +2281,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     if (/^mode\s+2\s+screen$/i.test(line)) {
       return { kind: "authoritative", label: "mode 2 screen" };
     }
-    if (/^tile\s+screen$/i.test(line)) {
+    if (/^tile\s+screen(?:\s+shared)?$/i.test(line)) {
       return { kind: "authoritative", label: "tile screen" };
     }
     if (/^show\s+coleco\s+options$/i.test(line)) {
@@ -5329,6 +5330,17 @@ function transpileAmyCoreOnce(sourceText, deps) {
     });
   }
 
+  const scroll = createScrollHelpers({
+    reserveRam,
+    constantValue: tryEvaluateCompileTimeNumericExpression,
+    loadWord: (value) => emitLoadInt16IntoHL(value, "uint16"),
+    dataBlocks,
+    romData: fixedRomData,
+    runtimeDeclarations,
+    makeLabel: makeGeneratedLabel,
+    warn: addCompilerWarning,
+    supported: ["colecovision-cartridge", "colecovision-megacart"].includes(buildContext?.platform ?? "colecovision-cartridge")
+  });
   for (let sourceLineNumber = 0; sourceLineNumber < lines.length; sourceLineNumber += 1) {
     activeSourceLineNumber = sourceLineNumber;
     const overlayDefinition = overlayDefinitions.get(sourceLineNumber);
@@ -5580,6 +5592,12 @@ function transpileAmyCoreOnce(sourceText, deps) {
       const bankSection = line.match(/^bank\s+(\d+)$/i);
       if (bankSection) {
         return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: BANK ${bankSection[1]} is a bank-output boundary. Put that section in a switchable-bank project file until bank-aware linking is enabled.` };
+      }
+      if (/^(?:strip\s+\w+\s+from\b|shifted\s+tiles\b)/i.test(line) && !inData) {
+        if (currentProc || currentFunction) return { ok: false, asmBody: "", log: `Scroll declarations must appear at top level: ${rawLine}` };
+        const declaration = scroll.compile(line, rawLine, nmiExplicitlyOff);
+        if (!declaration.ok) return { ok: false, asmBody: "", log: declaration.log };
+        continue;
       }
       const byteDataDeclaration = line.match(/^data\s+([A-Za-z_][A-Za-z0-9_]*)\s+bytes(?:\s|$)/i);
       if (byteDataDeclaration && !mapHasInsensitive(dataBlocks, byteDataDeclaration[1])) {
@@ -6278,6 +6296,12 @@ function transpileAmyCoreOnce(sourceText, deps) {
         continue;
       }
 
+      const scrollStmt = scroll.compile(line, rawLine, nmiExplicitlyOff);
+      if (scrollStmt.handled) {
+        if (!scrollStmt.ok) return { ok: false, asmBody: "", log: scrollStmt.log };
+        body.push(...scrollStmt.lines);
+        continue;
+      }
       const displayGraphicsSpriteStmt = handleDisplayGraphicsSpriteStatement({
         line,
         rawLine,
@@ -6308,7 +6332,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
           currentGraphicsMode = "mode1_text";
         } else if (/^graphics\s+mode\s*1(?:\s+color\s+.+)?$/i.test(line) || /^bitmap\s+screen(?:\s+color\s+.+)?$/i.test(line)) {
           currentGraphicsMode = "mode1_bitmap";
-        } else if (/^tile\s+screen$/i.test(line)) {
+        } else if (/^tile\s+screen(?:\s+shared)?$/i.test(line)) {
           currentGraphicsMode = "mode2_tiles";
         } else if (/^graphics\s+mode\s+2\s+text$/i.test(line)
           || /^mode\s+2\s+screen$/i.test(line)
@@ -7503,6 +7527,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
     addCompilerWarning(warning);
   }
 
+  const scrollError = scroll.finish();
+  if (scrollError) return { ok: false, asmBody: "", log: scrollError };
   return finalizeAmyTranspile({
     state: {
       inAsm,

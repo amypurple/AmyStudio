@@ -2102,6 +2102,94 @@ It performs the same display-only blanking as `display off`, but first calls
 running. `quiet` terminates the active OS7 sound areas; `display on` does not
 restart them, so issue `play sound` or `play song` again when playback should resume.
 
+### Scrolling strips and shifted tiles
+
+On ColecoVision, `tile screen shared` maps all three Graphics II screen
+thirds to the first 2 KB pattern table and to the shared color table. Use
+`tile screen` for programs that need independent pattern thirds.
+
+Declare scroll art at top level. Provide one `data … bytes` tile per cell,
+eight pattern bytes each, in column-major order. For a two-row picture,
+store the first column's upper and lower tiles before the second column.
+The compiler prepares eight horizontal pixel phases. A strip's width is a
+power of two in tiles. Use one, two or four tile rows, with up to 32 tiles
+per strip or shifted set. Each declaration reserves a distinct range of
+pattern slots. Set up NAME cells and colors once. A strip should use the
+same foreground/background color pair on each pixel line across its width.
+
+```basic
+u16 Camera = 0
+u8 Column = 0
+strip Far from FarArt columns 1 rows 1 at 128
+strip Near from NearArt columns 2 rows 1 at 129
+on vblank UploadScroll
+
+tile screen shared
+screen off
+fill 128 count 32 at 0,4
+for Column = 0 to 31
+  put char 129 + (Column & 1) at Column,8
+next
+scroll strip Far to 0
+scroll strip Near to 0
+flush vram
+screen on
+
+ScrollAgain:
+Camera = Camera + 2
+scroll strip Far to Camera >> 2
+scroll strip Near to Camera >> 1
+wait
+goto ScrollAgain
+
+sub UploadScroll:
+  flush vram
+end sub
+
+data FarArt bytes
+  0, 0, 8, 28, 62, 127, 255, 255
+end data
+data NearArt bytes
+  0, 0, 0, 16, 56, 124, 255, 255
+  0, 0, 0, 0, 2, 7, 255, 255
+end data
+```
+
+`scroll strip` takes a pixel position and wraps it to the strip width.
+`flush vram` uploads changed patterns in declaration order. Declare
+higher screen bands first and flush near the start of vertical blank,
+typically in an `on vblank` routine. The uploader spaces VRAM writes for
+active display too, but later scanlines only show the new patterns if
+their writes finish before the raster reaches them. Heavy hooks or several
+large updates can miss that deadline. Amy warns when all declared uploads
+could exceed 768 bytes. Divide those workloads across frames.
+
+`shifted tiles Dome from DomeArt size 16,16 at 208` uses the same
+column-major input format. It reserves an extra tile column so
+`shift tiles Dome to Offset` can move the pattern 0–7 pixels right without
+clipping its final column. Queue the phase before flushing. Use
+`put shifted Dome at 5,17` to draw the NAME cells at a fully visible
+position. That statement writes the NAME table immediately. For moving
+objects, update those cells near blanking and restore the previous
+background cells when the object changes tile column or row.
+
+Each declaration reserves two bytes of user RAM and eight prepared
+pattern phases in fixed ROM. The input art table also remains available
+to the program. The `scroll strip` and `shift tiles` commands skip positions
+that would produce identical phases. Use these statements in a stock
+ColecoVision cartridge or the fixed source of a MegaCart project.
+
+The [runtime regression](../tools/test-scroll-parallax-runtime.mjs)
+measures a four-plane scene using UNDERFOOT's strip geometry plus a
+shifted 16×16 object. When every plane changes, it sends 688 pattern
+bytes. With optimization Off, the largest measured upload was 23,717
+cycles. Total active work, from the VBlank interrupt to the next
+`wait`, peaked at 26,018 cycles. That is 43.6% of an NTSC frame and
+36.5% of a PAL frame. Both runs showed zero torn frames and zero
+dropped VRAM writes over 640 frames. The measurement uses a dedicated
+scrolling scene. Account for any game logic, audio and sprite writes
+when budgeting a full game.
+
 ### Graphics modes
 
 ```basic

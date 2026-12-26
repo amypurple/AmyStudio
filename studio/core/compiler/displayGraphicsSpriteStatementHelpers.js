@@ -97,14 +97,20 @@ export function handleDisplayGraphicsSpriteStatement({
     return { ok: true, handled: true, lines: guardIndexRegisters(["    call AMY_SET_GRAPHICS_MODE2_RAW"]) };
   }
 
-  if (/^tile\s+screen$/i.test(line)) {
+  if (/^tile\s+screen(?:\s+shared)?$/i.test(line)) {
+    const sharedPatterns = /\bshared$/i.test(line);
+    if (sharedPatterns && !supportsColecoBios) {
+      return { ok: false, handled: true, log: `tile screen shared requires an OS7-compatible target: ${rawLine}` };
+    }
     return {
       ok: true,
       handled: true,
       lines: guardIndexRegisters([
         "    call AMY_SET_GRAPHICS_MODE2_TEXT",
         `    call ${automaticAsciiRoutine}`,
-        "    call AMY_DUPLICATE_PATTERN_THIRDS",
+        ...(sharedPatterns
+          ? ["    ld bc,$0400", "    call WRITE_REGISTER"]
+          : ["    call AMY_DUPLICATE_PATTERN_THIRDS"]),
         "    ld hl,VRAM_COLOR",
         "    ld de,$0800",
         "    ld a,$F0",
