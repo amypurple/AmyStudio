@@ -185,6 +185,8 @@ export const AMY_AUTOCOMPLETE = [
   ["on vblank GameTick", "Call one parameterless Amy sub from the generated VBlank NMI wrapper"],
   [`include asm "@project/my_engine.inc"`, "Include an external ASM/data file at this source position"],
   ["asm relax {", "Allow only range-proven JP-to-JR shortening in this ASM block"],
+  ["timed asm quantum 93 using Emit {", "Budget each assembly work interval and schedule a counted sample slot"],
+  [".quantum", "Pad the current interval and emit the sample slot"],
   [".timed", "Begin a cycle-sensitive subsection inside asm relax"],
   [".endtimed", "End a cycle-sensitive subsection inside asm relax"],
   ["call asm RawRoutine", "Call a raw Z80 label without Amy sub name mangling"],

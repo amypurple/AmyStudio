@@ -1,6 +1,7 @@
 import { analyzeStaticAbiEligibility } from "./staticAbiAnalysis.js?v=20261103-claude-open6";
 import { createScrollHelpers } from "./scrollHelpers.js";
 import { createSampledVoiceHelpers } from "./sampledVoiceHelpers.js";
+import { lowerTimedQuanta } from "./timedQuantum.js";
 import { requiredUserRamStart } from "../project.js?v=20260804-compact-asm-comments";
 import {
   handleFujinetStatement as defaultHandleFujinetStatement,
@@ -1788,8 +1789,11 @@ function transpileAmyCoreOnce(sourceText, deps) {
   const conditionalPrepass = preprocessCompileTimeConditionals(sourceText.split(/\r?\n/));
   if (!conditionalPrepass.ok) return { ok: false, asmBody: "", log: conditionalPrepass.log };
   let metaspriteLowering;
+  let quantumSlots;
   try {
-    metaspriteLowering = lowerMetaspriteData(lowerGameObjects(conditionalPrepass.lines).lines);
+    const timedQuanta = lowerTimedQuanta(conditionalPrepass.lines, stripAmyInlineComment);
+    quantumSlots = timedQuanta.slots;
+    metaspriteLowering = lowerMetaspriteData(lowerGameObjects(timedQuanta.lines).lines);
   } catch (error) {
     return { ok: false, asmBody: "", log: error instanceof Error ? error.message : String(error) };
   }
@@ -5626,6 +5630,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
         line,
         rawLine,
         body,
+        quantumSlots,
         state: {
           get inData() { return inData; },
           set inData(value) { inData = value; },

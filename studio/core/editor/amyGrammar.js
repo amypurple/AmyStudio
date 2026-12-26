@@ -1,4 +1,5 @@
 export const AMY_FIXED_PHRASES = Object.freeze([
+  ["timed asm quantum","keyword"],
   ["text screen","vdp"],["tile screen shared","vdp"],["tile screen","vdp"],["bitmap screen","vdp"],["multicolor screen","vdp"],["picture screen","vdp"],["display off quiet","vdp"],
   ["scroll strip","vdp"],["shifted tiles","vdp"],["shift tiles","vdp"],["put shifted","vdp"],["flush vram","vdp"],
   ["screen on","vdp"],["screen off","vdp"],["display on","vdp"],["display off","vdp"],["nmi on","vdp"],["nmi off","vdp"],

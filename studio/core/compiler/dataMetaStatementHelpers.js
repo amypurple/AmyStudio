@@ -4,6 +4,7 @@ export function handleDataMetaStatement({
   line,
   rawLine,
   body,
+  quantumSlots,
   state,
   parseBitmapLine,
   appendBitmapRow,
@@ -101,6 +102,14 @@ export function handleDataMetaStatement({
   }
 
   if (state.inAsm) {
+    const quantumSlot = rawLine.match(/^[\t ]*(?:nop|})[\t ]+' @amy-quantum-slot (\d+)$/i);
+    const expansion = quantumSlot && quantumSlots?.get(Number(quantumSlot[1]));
+    if (expansion) {
+      state.asmBuffer.push(`.AMY_USER_ASM_LINE_${state.sourceLineNumber}:`,
+        `; @amy-source-line ${state.sourceLineNumber}`,
+        ...expansion.map((entry) => state.rewriteUserSymbolsInAsmLine(entry)));
+      if (line !== "}") return { handled: true, ok: true };
+    }
     if (line === "}") {
       if (state.asmTimedDepth) {
         return { handled: true, ok: false, log: `Line ${state.sourceLineNumber}: ASM block ended before .endtimed.` };

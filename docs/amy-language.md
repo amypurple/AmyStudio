@@ -4117,6 +4117,43 @@ The markers cannot nest. In ordinary `asm { }`, they classify cycle-sensitive co
 Mark the full timing-sensitive region, including any task bodies outside its entry routine.
 Timed jumps are reported as protected and excluded from the potential byte savings.
 
+### Timed assembly quanta
+
+`timed asm quantum N {` budgets 5–255 ColecoVision T-states for work
+between sample slots. Use `timed asm quantum N using Label {` to select
+the sample emitter. The default label is `Emit`.
+
+```amy
+timed asm quantum 93 using VoiceEmit {
+RenderSlice:
+  ld a,(NextColumn)
+  inc a
+  ld (NextColumn),a
+  .quantum
+  ret
+}
+```
+
+`.quantum` pads the current path exactly to the budget, emits
+`dec iyl / call z,VoiceEmit`, and starts the next work interval. A
+nonempty fall-through interval also gets a slot at the closing brace.
+Use `--asm` for the work count and padding inserted at each slot.
+The slot takes 21 T-states when the emitter is idle. The emitter
+controls its own cost when called.
+
+Use local `jp` targets for branches and loops, and make each path into a
+join arrive at the same count. The compiler rejects mismatched joins,
+unsupported or variable-time instructions, live condition flags across
+slots, and padding gaps it cannot fill exactly. Keep interrupt handlers
+out of the timed loop and call it with VDP NMI disabled.
+
+Initialize IYL to a nonzero countdown before entering. The emitter
+reloads IYL, preserves carry and the renderer registers it shares, and
+returns with a valid stack. Recompute other flags used after a slot.
+Keep the renderer and emitter simultaneously mapped. This low-level
+interface uses the caller's sample emitter. Frame-wait `say` playback
+uses the separate PCM runtime.
+
 ---
 
 ## Optional Memory and Project Metadata
