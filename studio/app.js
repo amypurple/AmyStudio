@@ -119,8 +119,8 @@ import { createPreviewShellHelpers } from "./core/previewShell.js";
 import { exportProject as exportProjectCore, importProjectObject as importProjectObjectCore } from "./core/projectPersistence.js";
 import { createStatusAsmUiHelpers } from "./core/statusAsmUi.js";
 import { transpileAmyCore } from "./core/compiler/transpileAmyCore.js?v=20261220-fujinet-merge";
-import { bindAsmViewEvents, bindTopUiEvents, bindStudioRuntimeEvents } from "./core/uiEvents.js?v=20261204-megacart";
-import { bindStudioShellEvents } from "./core/bindStudioEvents.js?v=20260911-tripcm";
+import { bindAsmViewEvents, bindTopUiEvents, bindStudioRuntimeEvents } from "./core/uiEvents.js?v=20261226-typed-speech";
+import { bindStudioShellEvents } from "./core/bindStudioEvents.js?v=20261226-typed-speech";
 import { bytesToBase64, formatByteSize } from "./core/utils/bytes.js";
 import { getCartridgeNormalizationWarning, appendCartridgeNormalizationWarning } from "./core/utils/cartridgeMeta.js";
 import { bundleAmySource } from "./core/amySourceBundle.js";
@@ -262,6 +262,12 @@ const els = {
   btnScanEditorsJson: document.getElementById("btnScanEditorsJson"),
   wavConverterDialog: document.getElementById("wavConverterDialog"),
   wavFile: document.getElementById("wavFile"),
+  wavSpeechText: document.getElementById("wavSpeechText"),
+  wavSpeechMode: document.getElementById("wavSpeechMode"),
+  wavSpeechMood: document.getElementById("wavSpeechMood"),
+  wavSpeechStatus: document.getElementById("wavSpeechStatus"),
+  btnWavConvertSpeech: document.getElementById("btnWavConvertSpeech"),
+  btnWavQuickAddSpeech: document.getElementById("btnWavQuickAddSpeech"),
   btnWavQuickAddFile: document.getElementById("btnWavQuickAddFile"),
   btnWavConvertPsg: document.getElementById("btnWavConvertPsg"),
   btnWavRecordStart: document.getElementById("btnWavRecordStart"),

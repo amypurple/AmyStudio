@@ -3600,6 +3600,21 @@ areas for effects and rejects tables beyond 61 sound entries.
 for testing, and `--report` records frames, areas and encoded byte
 counts. The score's timing follows the console's video frame rate.
 
+### Typed speech in Audio/Voice
+
+Open **Audio/Voice → Typed speech**, enter a line, and choose a mood.
+**Convert speech** generates and previews the converted game audio.
+**Add speech to Amy** saves the audio in the project and inserts its playback
+statement. Choose DSOUND, TriPCM, or VoxPCM under **Advanced conversion
+options**. Conversion runs locally in the browser.
+
+English mode uses a small game vocabulary and accepts bracketed phonemes
+for other words, for example `[HH AX L OW1] PLAYER`. A vowel followed by
+`1` is stressed. Romanized syllables let you make up speech, for example
+`ka 'zuu-zuu`. Double a vowel to lengthen it. The apostrophe stresses the
+next vowel, and `^7` after a vowel raises it by seven semitones.
+Each clip can contain up to 160 characters and six seconds of speech.
+
 ### Sequenced sampled speech
 
 ```amy

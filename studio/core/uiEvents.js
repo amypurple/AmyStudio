@@ -1409,6 +1409,30 @@ export function bindStudioRuntimeEvents(ctx) {
   els.wavDigitalFormat?.addEventListener("change", syncDigitalFormatControls);
   syncDigitalFormatControls();
 
+  async function convertTypedSpeech(addToProject) {
+    els.wavSpeechStatus.textContent = "Synthesizing and converting…";
+    const buttons = [els.btnWavConvertSpeech, els.btnWavQuickAddSpeech];
+    buttons.forEach((button) => { button.disabled = true; });
+    try {
+      const { synthesizeTypedSpeech } = await import("./typedSpeech.js");
+      const { samples, sampleRate } = synthesizeTypedSpeech(els.wavSpeechText.value, {
+        mode: els.wavSpeechMode.value,
+        mood: els.wavSpeechMood.value
+      });
+      const result = await convertAudioFile(encodePreviewWav(samples, sampleRate));
+      if (addToProject) await quickAddDsoundFromResult(result, "Speech converted.");
+      else await renderDsoundResult(result, "Speech converted.");
+      els.wavSpeechStatus.textContent = "Speech converted.";
+    } catch (error) {
+      els.wavSpeechStatus.textContent = error.message || String(error);
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  }
+
+  els.btnWavConvertSpeech?.addEventListener("click", () => convertTypedSpeech(false));
+  els.btnWavQuickAddSpeech?.addEventListener("click", () => convertTypedSpeech(true));
+
   els.btnWavConvert.addEventListener("click", async () => {
     const file = els.wavFile.files[0];
     if (!file) {
