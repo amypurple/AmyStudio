@@ -3,6 +3,7 @@ import { createScrollHelpers } from "./scrollHelpers.js";
 import { createSampledVoiceHelpers } from "./sampledVoiceHelpers.js";
 import { lowerTimedQuanta } from "./timedQuantum.js";
 import { createRaycastHelpers } from "./raycastHelpers.js";
+import { createBoxListCollision } from "./boxListCollision.js";
 import { requiredUserRamStart } from "../project.js?v=20260804-compact-asm-comments";
 import {
   handleFujinetStatement as defaultHandleFujinetStatement,
@@ -4648,6 +4649,16 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let emitConditionalJump;
   let emitOnIndexedJump;
   let activeSourceLineNumber = 0;
+  const boxListCollision = createBoxListCollision({
+    splitArgs: splitTopLevelArgs,
+    getRuntimeInfo,
+    loadArray: (...args) => emitLoadArrayAddressIntoHL(...args),
+    loadWord: (token) => emitLoadInt16IntoHL(token, "u16"),
+    declaredType: resolveDeclaredValueType,
+    constantValue: tryEvaluateCompileTimeNumericExpression,
+    makeLabel: makeGeneratedLabel,
+    fixedData: fixedRomData
+  });
   ({
     invertOperator,
     evaluateConstantComparison,
@@ -4704,7 +4715,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
     emitComputedCompareGoto: (...args) => emitComputedCompareGoto(...args),
     getTileTypeInfo,
     getHitboxInfo,
-    resolveWholeRecord: resolveStaticWholeRecord
+    resolveWholeRecord: resolveStaticWholeRecord,
+    emitBoxListJump: boxListCollision.compile
   }));
   ({
     emitLoadArrayAddressIntoHL,
@@ -7597,6 +7609,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
   const raycastError = raycast.finish();
   if (raycastError) return { ok: false, asmBody: "", log: raycastError };
   sampledVoice.finish();
+  boxListCollision.finish();
   return finalizeAmyTranspile({
     state: {
       inAsm,

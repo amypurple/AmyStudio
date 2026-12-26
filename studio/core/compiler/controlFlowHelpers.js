@@ -48,7 +48,8 @@ export function createControlFlowHelpers(ctx) {
     describeGlobalDeclaredAfterUse,
     getTileTypeInfo,
     getHitboxInfo,
-    resolveWholeRecord
+    resolveWholeRecord,
+    emitBoxListJump
   } = ctx;
 
   function invertOperator(operator) {
@@ -1576,6 +1577,8 @@ export function createControlFlowHelpers(ctx) {
       };
     }
 
+    const boxList = emitBoxListJump?.(condition, asmJumpTarget, branchWhenFalse);
+    if (boxList) return boxList;
     const ifBoxCollision = condition.match(/^box\s+(.+?)\s*,\s*(.+?)\s+size\s+(.+?)\s*,\s*(.+?)\s+collides\s+with\s+box\s+(.+?)\s*,\s*(.+?)\s+size\s+(.+?)\s*,\s*(.+)$/i);
     if (ifBoxCollision) {
       const [, x1, y1, width1, height1, x2, y2, width2, height2] = ifBoxCollision;

@@ -3429,6 +3429,36 @@ state, not VDP-filtered visible sprites. Sprite indexes, offsets, and dimensions
 accept byte-sized runtime expressions, including record and overlay-qualified fields.
 `if box X1,Y1 size W1,H1 collides with box X2,Y2 size W2,H2` tests two logical pixel-space rectangles directly from Amy values. It performs a short-circuited AABB test without reading VRAM or consuming a sprite slot, making it appropriate for tile-rendered bosses, doors, platforms, and other logical objects.
 
+#### Box-list collision in world coordinates
+
+```amy
+u16 PlayerX = 396, PlayerY = 125
+u16 DomeX[2]
+u8 DomeY[2]
+u8 Blocked = 0
+DomeX[0] = 400
+DomeY[0] = 128
+DomeX[1] = 704
+DomeY[1] = 144
+if box PlayerX + 3,PlayerY + 9 size 10,7 overlaps boxes DomeX,DomeY size 16,16 count 2 then Blocked = 1
+loop forever
+```
+
+Each index in the two coordinate arrays supplies the upper-left corner of
+one box. Use named `u8` or `u16` arrays. Coordinates and sizes are unsigned
+world pixels, and all boxes in the list use the same width and height.
+Collision needs a shared pixel area. Boxes that only touch at an edge or
+have a zero dimension do not overlap. Checks near 65535 keep their world
+coordinates when a box extends past that boundary.
+
+The condition checks up to 255 pairs and stops on the first hit. A constant
+count beyond the shorter array is a compile error. A runtime count is
+capped at the shorter array and 255. A count of zero always misses.
+Use the same coordinates regardless of the camera position. The test
+reads the coordinate arrays in CPU memory.
+
+#### Tile collision
+
 Tile gameplay collision uses pixel coordinates, not name-table coordinates:
 - `get char at TileX,TileY` reads the visible name table at tile coordinates
   `0..31,0..23` into any byte destination, including indexed arrays, local

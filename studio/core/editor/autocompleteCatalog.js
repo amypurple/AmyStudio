@@ -339,6 +339,7 @@ export const AMY_AUTOCOMPLETE = [
   ["hitbox PlayerHitbox = 3,5 size 10,9", "Declare a named local sprite hitbox rectangle"],
   ["if sprite 0 hitbox PlayerHitbox collides with sprite I + 1 hitbox EnemyHitbox goto Hit", "Branch using named hitboxes and byte-sized sprite index expressions"],
   ["if box PlayerX,PlayerY size 16,16 collides with box BossX,BossY size 56,24 goto Hit", "Test two logical pixel-space rectangles without reading VRAM"],
+  ["if box X,Y size W,H overlaps boxes ListX,ListY size 16,16 count N goto Blocked", "Test an unsigned world-space box against coordinate arrays"],
   ["tile type solid = $23,$24", "Declare a named tile property group for pixel-to-tile gameplay collision"],
   ["if tile under PlayerX + 4,PlayerY + 15 is solid goto OnGround", "Test the tile containing a pixel coordinate"],
   ["if tiles under box PlayerX,PlayerY size 16,16 contain hazard goto Hurt", "Test all tiles touched by a pixel-space box"],
