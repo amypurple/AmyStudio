@@ -5,6 +5,9 @@
 This note records the current Amy NMI runtime shape, the lib4ksa legacy model it
 comes from, and the contract for Amy-level per-VBlank hooks.
 
+For the generated OS7 and native EOS service order and measured timings, see
+[ColecoVision frame, VRAM, and PSG timing](colecovision-frame-and-audio-timing.md).
+
 ## Current Amy NMI Shapes
 
 Amy currently emits generated `Nmi:` bodies from

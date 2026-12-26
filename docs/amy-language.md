@@ -3364,7 +3364,7 @@ enable spinner
 disable spinner
 ```
 
-DSOUND (4-bit PCM via AY-3-8910):
+DSOUND (4-bit PCM via the ColecoVision SN76489 PSG):
 
 ```basic
 play dsound SoundData
@@ -3374,6 +3374,9 @@ play tripcm SpeechData
 
 `play tripcm` plays blocking three-channel digital audio and restores the
 previous display/NMI state when it returns.
+
+See [ColecoVision frame, VRAM, and PSG timing](colecovision-frame-and-audio-timing.md)
+for OS7 channel ownership and measured DSound playback rates.
 
 Coleco BIOS sound indexes are `1..61`. The BIOS reserves index `62` for its
 special-effect state and index `63` for its free-area sentinel. The compiler

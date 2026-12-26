@@ -40,6 +40,9 @@ studio/vendor/gearcoleco-test-core/
 
 ## PAL and NTSC
 
+See [ColecoVision frame, VRAM, and PSG timing](colecovision-frame-and-audio-timing.md)
+for frame budgets, raster deadlines and measured cycle costs.
+
 By default, `loadRom` selects PAL or NTSC from the loaded OS7 BIOS.
 Use `getRegionName()` after loading the ROM to read the effective region.
 For repeatable cycle and frame measurements, select a region explicitly

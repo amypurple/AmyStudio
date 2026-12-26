@@ -408,10 +408,9 @@ Not supported yet:
 
 ### What it is
 
-Digital sound playback on the ColecoVision AY-3-8910 chip, authored by Amy Bienvenu
-(previously Daniel Bienvenu). The technique rapidly modulates the AY-3-8910 volume
-registers at high frequency to simulate a DAC. Produces speech, sampled effects, and
-sounds impossible with standard PSG tone/noise channels.
+Digital sound playback on the ColecoVision SN76489 PSG, authored by Amy Bienvenu
+(previously Daniel Bienvenu). The routine rapidly updates the three tone-channel
+attenuation registers through port `$FF` to play speech and sampled effects.
 
 This path does not infer musical notes, PSG voices, or BIOS sweep commands from the WAV. Use the separate WAV-to-PSG reconstruction workflow for that purpose.
 
@@ -423,9 +422,8 @@ This is a **blocking call** — PSG music and sound effects stop during playback
 
 4-bit PCM encoded as nibble pairs with RLE compression.
 
-Nibble values 1–15 represent AY-3-8910 logarithmic volume levels (1 = near-silent,
-15 = maximum). Value 0 is reserved as the RLE/termination marker and never appears
-as audio data.
+Nibble values 1–15 encode PSG attenuation, with larger values quieter.
+Value 0 is reserved as the RLE/termination marker.
 
 **Normal byte:** two samples packed as `(hi_nibble << 4) | lo_nibble`
 
@@ -440,20 +438,23 @@ as audio data.
 CVSampleRate = 3010000 / (step × 13 + 146)
 ```
 
-Where 3010000 Hz is the calibrated Z80 clock for ColecoVision hardware timing
-(not the theoretical 3579545 — Amy's correction for actual hardware behavior).
+The converter uses this legacy calibration for resampling and preview. The
+ColecoVision CPU runs at approximately 3,579,545 Hz. In Gearcoleco, literal
+DSound playback measured `261 + 14 * step` cycles per sample at steps 0, 1,
+10 and 50. See [frame, VRAM and PSG timing](colecovision-frame-and-audio-timing.md)
+for the timing model, OS7 channel ownership and measured rates.
 
-| step | sample rate | quality |
+| step | converter's target rate | quality |
 |------|------------|---------|
 | 0    | ~20616 Hz  | highest |
-| 1    | ~19150 Hz  | high |
-| 10   | ~11765 Hz  | medium |
-| 50   | ~4930 Hz   | low |
+| 1    | ~18931 Hz  | high |
+| 10   | ~10906 Hz  | medium |
+| 50   | ~3781 Hz   | low |
 
-### AY-3-8910 volume table
+### Legacy converter amplitude table
 
-The 16 volume levels (0–15) map to PCM amplitude values via a logarithmic curve
-matching the AY-3-8910 hardware. Generated as:
+The legacy converter uses a logarithmic curve to map input sample
+amplitudes to the 16 PSG attenuation levels. Its threshold table is generated as:
 
 ```javascript
 // JavaScript equivalent
