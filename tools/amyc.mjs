@@ -530,11 +530,12 @@ async function compileMegaCartCliProject(opts, manifestPath, singleSource = null
       return `org $C000\n${transpiled.asmBody}`;
     },
     compileAsm: (source, filename) => assemble(source, filename),
-    compileFixed: async ({ linkMap }) => {
+    compileFixed: async ({ linkMap, preview }) => {
       const trampolines = buildMegaCartImportTrampolines({
         imports: fixedTranspiled.metadata?.megaCart?.imports || [],
         currentBankLabel: fixedTranspiled.metadata?.megaCart?.currentBankLabel,
-        linkMap
+        linkMap,
+        preview
       });
       finalFixedAsm = `${fixedAsm}${trampolines}`;
       finalFixedResult = await assemble(finalFixedAsm, "fixed.asm", { optimize: true });

@@ -928,13 +928,14 @@ export function bindStudioRuntimeEvents(ctx) {
       const isFujiNetAppBankBuild = buildManifest?.target?.platform === "colecovision-fujinet-appbank";
       let result = null;
       let megaCartBuild = null;
-      const compileFixed = async ({ linkMap } = {}) => {
+      const compileFixed = async ({ linkMap, preview } = {}) => {
         const imports = built.res.metadata?.megaCart?.imports || [];
         const trampolines = isMegaCartBuild
           ? buildMegaCartImportTrampolines({
               imports,
               currentBankLabel: built.res.metadata?.megaCart?.currentBankLabel,
-              linkMap
+              linkMap,
+              preview
             })
           : "";
         result = await compileGeneratedAsm(

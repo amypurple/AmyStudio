@@ -59,3 +59,51 @@ output as `STALE` when a dependency changed. The cache lasts for the current
 Studio session only. A reload or explicit clean environment remains the
 reference build, and automated tests require its ROM to be byte-identical to
 the incremental result.
+
+## RAM addresses, table alignment and fixed imports
+
+Use `at` to pin a global to an address in the target's user RAM window,
+or `align` to start it on the next power-of-two boundary. An address and
+an alignment are alternative placement attributes. Specify the placement
+before an optional initializer. Amy checks the full allocation for
+overlaps and for available RAM. It counts any gap below the highest
+allocation when reporting stack headroom. Stack locals, packed boolean
+scalars, records and BCD declarations do not take placement attributes.
+
+```amy
+u8 State at $7251
+u8 Ring[32] align 256
+data Lookup in fixed bytes align 256
+    7, 11, 19
+end data
+```
+
+`data Lookup bytes align 256` aligns a table in the ordinary ROM data
+pool. The boundary is a power-of-two literal and alignment padding counts
+against the containing window. Add `in fixed` on a ColecoVision fixed-bank
+source to keep the table visible during bank switches.
+
+In a multifile MegaCart build, a switchable ASM or Amy source can
+declare `import fixed State, Lookup`. The linker supplies absolute
+assembler symbols for use in assembly, including an Amy `asm {}` block.
+The symbols carry addresses. Use an explicit memory operand to read or
+write the bytes. If the fixed build moves an imported symbol, the
+dependent bank is rebuilt. An undefined or ambiguous import fails the
+link.
+
+```asm
+org $C000
+import fixed State, Lookup
+export Setup
+AMY_UPROC_Setup:
+    ld a,(Lookup)
+    ld (State),a
+    ret
+```
+
+Fixed Amy code can reach this export with `call bank 1, Setup` when the
+file belongs to logical bank 1. A source `export` is equivalent to
+listing the name in the bank's manifest `exports`. ASM routines called
+with `call bank` use the `AMY_UPROC_` prefix and must follow the banked
+procedure calling convention. Fixed ROM and shared RAM remain mapped
+while a switchable bank runs.

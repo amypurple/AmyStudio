@@ -67,6 +67,35 @@ function outputCacheKey(output) {
   return `${Number(output.bank)}:${String(output.name || "").toLowerCase()}`;
 }
 
+function bankSourceSymbols(source, filename) {
+  const imports = new Map();
+  const exports = [];
+  const text = source.replace(/^[\t ]*(import[\t ]+fixed|export)[\t ]+([^;\r\n']+)(?:[;'][^\r\n]*)?$/gim, (_, directive, list) => {
+    const names = list.split(",").map((name) => name.trim());
+    if (names.some((name) => !/^[A-Za-z_]\w*$/.test(name))) {
+      throw new Error(`${filename}: invalid MegaCart ${directive} symbol list.`);
+    }
+    if (/^export/i.test(directive)) exports.push(...names);
+    else for (const name of names) imports.set(name.toLowerCase(), name);
+    return "";
+  });
+  return { text, imports, exports };
+}
+
+function resolveFixedSymbol(result, name) {
+  const key = name.toLowerCase();
+  const candidates = [key, ...["uvar", "udata", "uproc", "ufunc"].map((kind) => `amy_${kind}_${key}`)];
+  const addresses = new Set(Object.entries(result?.symbols || {})
+    .filter(([symbol]) => candidates.includes(symbol.toLowerCase()))
+    .map(([, address]) => address));
+  if (addresses.size !== 1) throw new Error(`MegaCart fixed import '${name}' is ${addresses.size ? "ambiguous" : "undefined"}.`);
+  const [address] = addresses;
+  if (!Number.isInteger(address) || address < 0x6000 || address >= 0xC000) {
+    throw new Error(`MegaCart fixed import '${name}' must be in RAM or the fixed ROM window.`);
+  }
+  return address;
+}
+
 export async function buildMegaCartProject({
   project,
   manifest,
@@ -87,10 +116,36 @@ export async function buildMegaCartProject({
   const switchableBanks = [];
   const rebuiltOutputs = [];
   const reusedOutputs = [];
+  const outputFingerprints = {};
+  let fixedPreview = null;
+  const linkedFixedSymbols = new Map();
   for (const output of outputs.filter((entry) => entry.type === "switchable-bank")) {
     const logicalBank = Number(output.bank);
     const cacheKey = outputCacheKey(output);
-    const fingerprint = megaCartOutputFingerprint({ output, project, sizeKb, buildSignature });
+    const sources = (output.sources || []).map((rawSource) => {
+      const source = sourceDescriptor(rawSource);
+      const file = findProjectFile(project, source.path);
+      if (!file) throw new Error(`MegaCart ${output.name} cannot find '${source.path}'.`);
+      const bytes = requiredProjectFileBytes(file, `MegaCart ${output.name} source '${source.path}'`);
+      const symbols = ["amy", "asm"].includes(source.kind)
+        ? bankSourceSymbols(new TextDecoder().decode(bytes), source.path)
+        : null;
+      return { source, bytes, symbols };
+    });
+    const imports = new Map();
+    for (const { symbols } of sources) {
+      for (const [key, name] of symbols?.imports || []) {
+        fixedPreview ??= typeof compileFixed === "function"
+          ? await compileFixed({ preview: true })
+          : fixedBank;
+        const address = resolveFixedSymbol(fixedPreview, name);
+        linkedFixedSymbols.set(name, address);
+        imports.set(key, { name, address });
+      }
+    }
+    const sourceFingerprint = megaCartOutputFingerprint({ output, project, sizeKb, buildSignature });
+    const fingerprint = imports.size ? fingerprintBuildInputs(sourceFingerprint, JSON.stringify([...imports])) : sourceFingerprint;
+    outputFingerprints[output.name || `bank ${logicalBank}`] = sourceFingerprint;
     const cached = incrementalCache instanceof Map ? incrementalCache.get(cacheKey) : null;
     if (cached?.fingerprint === fingerprint) {
       switchableBanks.push(cached.bank);
@@ -101,25 +156,22 @@ export async function buildMegaCartProject({
     let symbols = [];
     let sourceMap = null;
     const asmParts = [];
-    for (const rawSource of output.sources || []) {
-      const source = sourceDescriptor(rawSource);
-      const file = findProjectFile(project, source.path);
-      if (!file) throw new Error(`MegaCart ${output.name} cannot find '${source.path}'.`);
-      const fileBytes = requiredProjectFileBytes(file, `MegaCart ${output.name} source '${source.path}'`);
+    for (const { source, bytes, symbols: sourceSymbols } of sources) {
       if (source.kind === "amy") {
         if (typeof compileAmyBank !== "function") {
           throw new Error(`MegaCart ${output.name} uses Amy source '${source.path}', but no bank-local Amy compiler is available.`);
         }
-        asmParts.push(await compileAmyBank(new TextDecoder().decode(fileBytes), source.path, {
+        asmParts.push(await compileAmyBank(sourceSymbols.text, source.path, {
           bank: logicalBank,
           outputName: output.name || `bank${logicalBank}`
         }));
-      } else if (source.kind === "asm") asmParts.push(new TextDecoder().decode(fileBytes));
-      else chunks.push(fileBytes);
+      } else if (source.kind === "asm") asmParts.push(sourceSymbols.text);
+      else chunks.push(bytes);
     }
     if (asmParts.length) {
       if (chunks.length) throw new Error(`MegaCart ${output.name} cannot mix ASM and binary assets in one output yet.`);
-      const source = asmParts.join("\n");
+      const equates = [...imports.values()].map(({ name, address }) => `${name} equ $${address.toString(16)}`);
+      const source = [...asmParts, ...equates].join("\n");
       const assembled = normalizedAssembly(
         await compileAsm(source, `${output.name || `bank${logicalBank}`}.asm`),
         0xC000,
@@ -137,13 +189,18 @@ export async function buildMegaCartProject({
       bytes.set(chunk, offset);
       offset += chunk.length;
     }
+    const exports = Array.isArray(output.exports) ? [...output.exports] : [];
+    const manifestExports = new Set(exports.map((name) => String(name).trim().toLowerCase()));
+    for (const { symbols: sourceSymbols } of sources) {
+      exports.push(...(sourceSymbols?.exports || []).filter((name) => !manifestExports.has(name.toLowerCase())));
+    }
     const bank = {
       bank: logicalBank - 1,
       logicalBank,
       id: output.name || `bank ${logicalBank}`,
       bytes,
       symbols,
-      exports: Array.isArray(output.exports) ? output.exports : [],
+      exports,
       sourceMap
     };
     switchableBanks.push(bank);
@@ -159,6 +216,11 @@ export async function buildMegaCartProject({
   const resolvedFixedBank = typeof compileFixed === "function"
     ? await compileFixed({ linkMap: preliminaryLinkMap })
     : fixedBank;
+  for (const [name, address] of linkedFixedSymbols) {
+    if (resolveFixedSymbol(resolvedFixedBank, name) !== address) {
+      throw new Error(`MegaCart fixed import '${name}' moved during linking.`);
+    }
+  }
   const normalizedFixed = normalizedAssembly(resolvedFixedBank, 0x8000, 0xC000);
   const resolvedFixedSymbols = fixedSymbols.length ? fixedSymbols : normalizedFixed.symbols;
   const resolvedFixedSourceMap = fixedSourceMap || normalizedFixed.sourceMap;
@@ -175,14 +237,7 @@ export async function buildMegaCartProject({
     incremental: {
       rebuiltOutputs: [fixedOutputs[0].name || "fixed", ...rebuiltOutputs],
       reusedOutputs,
-      outputFingerprints: Object.fromEntries(outputs
-        .filter((output) => output.type === "switchable-bank")
-        .map((output) => [output.name || `bank ${Number(output.bank)}`, megaCartOutputFingerprint({
-          output,
-          project,
-          sizeKb,
-          buildSignature
-        })]))
+      outputFingerprints
     }
   };
 }

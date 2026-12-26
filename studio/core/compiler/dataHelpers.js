@@ -9,6 +9,7 @@ export function createDataHelpers(ctx) {
     romData,
     fixedRomData,
     fixedDataNames,
+    dataAlignments,
     getInData,
     setInData
   } = ctx;
@@ -275,6 +276,8 @@ export function createDataHelpers(ctx) {
     if (!inData) return;
     const { name } = inData;
     const destination = fixedDataNames.has(name.toLowerCase()) ? fixedRomData : romData;
+    const alignment = dataAlignments?.get(name.toLowerCase());
+    if (alignment > 1) destination.push(`    align ${alignment}`);
     if (inData.layout === "words") {
       const { values } = inData;
       if (!values.length) {

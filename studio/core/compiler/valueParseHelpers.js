@@ -66,14 +66,15 @@ export function createValueParseHelpers({
       throw new Error(`Array declarations accept one fill value, not an element list. Use a data bytes/words table instead: ${rawLine || source}`);
     }
     return parts.map((part) => {
-      const match = part.match(/^([A-Za-z_][A-Za-z0-9_]*)(?:\[(.+)\])?(?:\s*=\s*(.+))?$/);
+      const match = part.match(/^([A-Za-z_][A-Za-z0-9_]*)(?:\[(.+)\])?(?:\s+(at|align)\s+([^=]+?))?(?:\s*=\s*(.+))?$/i);
       if (!match) {
         throw new Error(`Invalid declaration entry '${part}' in ${rawLine || source}`);
       }
       return {
         name: match[1],
         lengthToken: match[2] ? normalizeExpression(match[2].trim()) : null,
-        initial: normalizeExpression((match[3] || "0").trim())
+        placement: match[3] ? { kind: match[3].toLowerCase(), expression: match[4].trim() } : null,
+        initial: normalizeExpression((match[5] || "0").trim())
       };
     });
   }

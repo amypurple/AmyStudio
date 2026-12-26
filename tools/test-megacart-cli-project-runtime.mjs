@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { GearcolecoTestCore, GEARCOLECO_TEST_REGION } from "../studio/core/gearcolecoTestCore.js";
+import { buildMegaCartProject } from "../studio/core/megaCartProjectBuild.js";
 
 const root = resolve(import.meta.dirname, "..");
 const biosPath = process.env.AMY_COLECO_BIOS || process.env.COLECO_BIOS || join(root, "studio", "bios", "colecovision.rom");
@@ -20,29 +21,46 @@ try {
     'project "MegaCart CLI project runtime"',
     'memory "colecovision-megacart"',
     "bank rom 64",
+    "u8 Prefix at $72FF",
+    "u8 PageBuffer[16] align 256",
+    "u8 SharedByte at $7251",
+    "data SharedTable in fixed bytes align 256",
+    "$31, $4D",
+    "end data",
     "call bank 1, MarkBankOne",
     "call bank 2, MarkBankTwo",
     "loop forever",
+    "sub MarkFixed:",
+    "  poke($7252, $5C)",
+    "end sub",
     ""
   ].join("\n"));
   writeFileSync(join(temp, "bank1.asm"), [
     "org $C000",
+    "import fixed SharedByte, SharedTable, MarkFixed",
+    "export MarkBankOne",
     "AMY_UPROC_MarkBankOne:",
-    "  ld a,$31",
-    "  ld ($73B1),a",
+    "  ld a,(SharedTable)",
+    "  ld (SharedByte),a",
+    "  call MarkFixed",
     "  ret",
     ""
   ].join("\n"));
   const assetBytes = Buffer.from([0x41, 0x53, 0x53, 0x45, 0x54, 0x2D, 0x42, 0x41, 0x4E, 0x4B, 0x2D, 0x33]);
   writeFileSync(join(temp, "bank3.bin"), assetBytes);
   writeFileSync(join(temp, "bank2.amy"), [
+    "import fixed PageBuffer, SharedTable",
     "sub MarkBankTwo:",
     "  asm {",
-    "    ld a,$4D",
-    "    ld ($73B0),a",
+    "    ld a,(SharedTable+1)",
+    "    ld (PageBuffer),a",
+    "    ld ($7250),a",
     "  }",
     "  return",
     "end sub",
+    "data BankTable bytes align 256",
+    "$A7",
+    "end data",
     ""
   ].join("\n"));
   writeFileSync(join(temp, "project.amy.json"), JSON.stringify({
@@ -51,7 +69,7 @@ try {
     target: { platform: "colecovision-megacart", romSizeKb: 64 },
     outputs: [
       { name: "FIXED", type: "fixed-bank", sources: [{ path: "main.amy", kind: "amy" }] },
-      { name: "BANK1", type: "switchable-bank", bank: 1, exports: ["MarkBankOne"], sources: [{ path: "bank1.asm", kind: "asm" }] },
+      { name: "BANK1", type: "switchable-bank", bank: 1, sources: [{ path: "bank1.asm", kind: "asm" }] },
       { name: "BANK2", type: "switchable-bank", bank: 2, exports: ["MarkBankTwo"], sources: [{ path: "bank2.amy", kind: "amy" }] },
       { name: "BANK3", type: "switchable-bank", bank: 3, sources: [{ path: "bank3.bin", kind: "asset" }] }
     ]
@@ -82,8 +100,12 @@ try {
     if (profile === "balanced") {
       assert.equal(existsSync(join(temp, "fixed.asm")), true, "linked fixed-bank ASM was not written");
       assert.equal(existsSync(join(temp, "fixed.opt.asm")), true, "optimized fixed-bank ASM was not written");
-      assert.match(readFileSync(join(temp, "project.sym"), "utf8"), /01:C000 AMY_UPROC_MarkBankOne/i, "bank-qualified ASM symbol missing");
-      assert.match(readFileSync(join(temp, "project.sym"), "utf8"), /02:C000 AMY_UPROC_MarkBankTwo/i, "bank-qualified Amy symbol missing");
+      const symbols = readFileSync(join(temp, "project.sym"), "utf8");
+      assert.match(symbols, /00:[89AB][0-9A-F]00 AMY_UDATA_SharedTable/i, "fixed table is not page-aligned");
+      assert.match(symbols, /01:C000 AMY_UPROC_MarkBankOne/i, "bank-qualified ASM symbol missing");
+      assert.match(symbols, /02:C000 AMY_UPROC_MarkBankTwo/i, "bank-qualified Amy symbol missing");
+      assert.match(symbols, /02:C100 AMY_UDATA_BankTable/i, "switchable table is not page-aligned");
+      assert.equal(rom[16 * 1024 + 0x100], 0xA7, "aligned table bytes are misplaced");
     }
     const core = await GearcolecoTestCore.create({ seed: 0x4D435052 });
     try {
@@ -91,8 +113,10 @@ try {
       core.loadRom(rom, { region: GEARCOLECO_TEST_REGION.NTSC });
       assert.equal(core.isMegaCart(), true, `${profile}: emulator did not detect MegaCart`);
       for (let frame = 0; frame < 8; frame += 1) core.runFrame();
-      assert.equal(core.readRam(0x73B1, 1)[0], 0x31, `${profile}: fixed bank did not call bank 1 ASM procedure`);
-      assert.equal(core.readRam(0x73B0, 1)[0], 0x4D, `${profile}: fixed bank did not call bank 2 Amy procedure`);
+      assert.equal(core.readRam(0x7251, 1)[0], 0x31, `${profile}: fixed bank did not call bank 1 ASM procedure`);
+      assert.equal(core.readRam(0x7250, 1)[0], 0x4D, `${profile}: fixed bank did not call bank 2 Amy procedure`);
+      assert.equal(core.readRam(0x7300, 1)[0], 0x4D, `${profile}: bank 2 did not write the page-aligned buffer`);
+      assert.equal(core.readRam(0x7252, 1)[0], 0x5C, `${profile}: bank 1 did not call the fixed-bank procedure`);
       assert.equal(core.getRomBank(), 0, `${profile}: trampoline did not restore the original bank`);
     } finally {
       core.destroy();
@@ -138,7 +162,48 @@ try {
     assert.match(invalid.stderr, diagnostic);
   }
   console.log("MegaCart single-source banked sub runtime: PASS (5 profiles)");
-  console.log("MegaCart multifile CLI project runtime: PASS (Amy + ASM + asset banks, 5 profiles)");
+  const mainPath = join(temp, "main.amy");
+  const mainSource = readFileSync(mainPath, "utf8");
+  for (const [source, expected] of [
+    [mainSource.replace("align 256", "align 3"), /invalid RAM align/i],
+    [mainSource.replace("at $7251", "at $7300"), /overlaps 'PageBuffer'/i],
+    [mainSource.replace("at $7251", "at $7400"), /out of user RAM/i],
+    [mainSource.replace("bytes align 256", "bytes align 3"), /ROM alignment.*power of two/i],
+    [mainSource.replaceAll("SharedTable", "RenamedTable"), /fixed import 'SharedTable' is undefined/i]
+  ]) {
+    writeFileSync(mainPath, source);
+    const build = spawnSync(process.execPath, [join(root, "tools", "amyc.mjs"),
+      join(temp, "project.amy.json"), "--opt", "off"], { cwd: root, encoding: "utf8" });
+    assert.notEqual(build.status, 0, `invalid placement or import passed: ${expected}`);
+    assert.match(build.stdout + build.stderr, expected);
+  }
+  const bankSource = "import fixed State\norg $C000\nret\n";
+  const incrementalCache = new Map();
+  let address = 0x7251;
+  let bankAssembly;
+  const incrementalOptions = {
+    project: { projectFiles: [{ path: "bank.asm", base64: Buffer.from(bankSource).toString("base64") }] },
+    manifest: {
+      target: { platform: "colecovision-megacart", romSizeKb: 64 },
+      outputs: [
+        { name: "FIXED", type: "fixed-bank" },
+        { name: "BANK1", type: "switchable-bank", bank: 1, sources: ["bank.asm"] }
+      ]
+    },
+    compileFixed: () => ({ bytes: Uint8Array.of(0x55, 0xAA), symbols: { AMY_UVAR_State: address } }),
+    compileAsm: (source) => {
+      bankAssembly = source;
+      return Uint8Array.of(0xC9);
+    },
+    incrementalCache
+  };
+  assert.deepEqual((await buildMegaCartProject(incrementalOptions)).incremental.rebuiltOutputs, ["FIXED", "BANK1"]);
+  assert.match(bankAssembly, /State equ \$7251/i);
+  assert.deepEqual((await buildMegaCartProject(incrementalOptions)).incremental.reusedOutputs, ["BANK1"]);
+  address += 1;
+  assert.deepEqual((await buildMegaCartProject(incrementalOptions)).incremental.rebuiltOutputs, ["FIXED", "BANK1"]);
+  assert.match(bankAssembly, /State equ \$7252/i);
+  console.log("MegaCart multifile CLI project runtime: PASS (Amy + ASM + asset banks, 5 profiles, placement and link diagnostics)");
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

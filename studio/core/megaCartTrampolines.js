@@ -1,6 +1,6 @@
 import { resolveMegaCartExport } from "./megaCartLinkMap.js";
 
-export function buildMegaCartImportTrampolines({ imports = [], currentBankLabel, linkMap }) {
+export function buildMegaCartImportTrampolines({ imports = [], currentBankLabel, linkMap, preview = false }) {
   if (!imports.length) return "";
   if (!currentBankLabel) throw new Error("MegaCart imports require active-bank RAM tracking.");
   const lines = ["", "; --- Generated MegaCart import trampolines ---"];
@@ -15,7 +15,10 @@ export function buildMegaCartImportTrampolines({ imports = [], currentBankLabel,
     const key = `${kind}:${operation}:${codec}:${bank}:${name.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const exported = resolveMegaCartExport(linkMap, name);
+    // Keep instruction sizes identical while discovering the fixed bank's addresses.
+    const exported = preview
+      ? { bank, address: 0xC000, symbol: kind === "data" ? "AMY_UDATA_PREVIEW" : "AMY_UPROC_PREVIEW" }
+      : resolveMegaCartExport(linkMap, name);
     if (!exported || exported.bank !== bank) {
       throw new Error(`MegaCart import '${name}' was not exported by logical bank ${bank}.`);
     }

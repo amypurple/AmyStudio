@@ -1813,6 +1813,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
   const forEachLowering = lowerForEachLoops(prunedLines);
   if (!forEachLowering.ok) return { ok: false, asmBody: "", log: forEachLowering.log };
   const fixedDataNames = new Set();
+  const dataAlignments = new Map();
+  let dataAlignmentError = null;
   let scanningInlineAsm = false;
   const dataPlacementLines = forEachLowering.lines.map((rawLine) => {
     const code = stripAmyInlineComment(rawLine).trim();
@@ -1821,11 +1823,21 @@ function transpileAmyCoreOnce(sourceText, deps) {
       if (code === "}") scanningInlineAsm = false;
       return rawLine;
     }
-    const placement = rawLine.match(/^(\s*data\s+([A-Za-z_][A-Za-z0-9_]*)\s+)in\s+fixed\s+(?=(?:bytes|words|chars|bitmap8|sprite16)\b)/i);
+    const placement = rawLine.match(/^(\s*data\s+([A-Za-z_][A-Za-z0-9_]*)\s+)(in\s+fixed\s+)?(bytes|words|chars|bitmap8|sprite16)\b(\s+align\s+([^\s;,']+))?/i);
     if (!placement) return rawLine;
-    fixedDataNames.add(placement[2].toLowerCase());
-    return placement[1] + rawLine.slice(placement[0].length);
+    const key = placement[2].toLowerCase();
+    if (placement[3]) fixedDataNames.add(key);
+    if (placement[5]) {
+      const alignment = parseNumericLiteral(placement[6]);
+      if (!Number.isInteger(alignment) || alignment < 1 || alignment > 0x8000 || (alignment & (alignment - 1)) !== 0) {
+        dataAlignmentError = `ROM alignment for '${placement[2]}' must be a power of two from 1 to 32768.`;
+      } else {
+        dataAlignments.set(key, alignment);
+      }
+    }
+    return placement[1] + placement[4] + rawLine.slice(placement[0].length);
   });
+  if (dataAlignmentError) return { ok: false, asmBody: "", log: dataAlignmentError };
   if (fixedDataNames.size && !["colecovision-cartridge", "colecovision-megacart"].includes(buildContext?.platform ?? "colecovision-cartridge")) {
     return { ok: false, asmBody: "", log: "DATA IN FIXED requires a ColecoVision cartridge or MegaCart fixed-bank source." };
   }
@@ -4480,6 +4492,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     romData,
     fixedRomData,
     fixedDataNames,
+    dataAlignments,
     getInData: () => inData,
     setInData: (value) => { inData = value; }
   }));

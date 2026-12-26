@@ -189,6 +189,7 @@ export function handleDeclarationStatement({
     let declarationsForLine = [];
     try {
       declarationsForLine = parseAmyDeclarationList(bcdDecl[4], rawLine);
+      if (declarationsForLine.some((entry) => entry.placement)) throw new Error(`RAM placement is unsupported on BCD declarations: ${rawLine}`);
     } catch (error) {
       return { handled: true, ok: false, log: String(error.message || error) };
     }
@@ -293,6 +294,7 @@ export function handleDeclarationStatement({
       let localDeclarations = [];
       try {
         localDeclarations = parseAmyDeclarationList(scopedDecl[3], rawLine);
+        if (localDeclarations.some((entry) => entry.placement)) throw new Error(`RAM placement requires a global: ${rawLine}`);
       } catch (error) {
         return { handled: true, ok: false, log: String(error.message || error) };
       }
@@ -345,6 +347,7 @@ export function handleDeclarationStatement({
       const name = declEntry.name;
       const lengthToken = declEntry.lengthToken;
       const initial = declEntry.initial;
+      if (declEntry.placement) return { handled: true, ok: false, log: `RAM placement is unsupported on records: ${rawLine}` };
       const zeroDivisorOp = findConstantZeroDivisor?.(initial);
       if (zeroDivisorOp) return { handled: true, ok: false, log: `Constant ${zeroDivisorOp === "%" ? "modulo" : "division"} by zero: ${rawLine}` };
       const globalVarNameError = validateGlobalUserName(name, "Variable", rawLine);
@@ -421,6 +424,19 @@ export function handleDeclarationStatement({
       const name = declEntry.name;
       const lengthToken = declEntry.lengthToken;
       const initial = declEntry.initial;
+      let placement;
+      if (declEntry.placement) {
+        const { kind, expression } = declEntry.placement;
+        if (isLocalDecl || (declaredType === "boolean" && !lengthToken)) {
+          return { handled: true, ok: false, log: `RAM placement requires a global with its own byte storage: ${rawLine}` };
+        }
+        const value = resolveArrayLength(expression);
+        if (!Number.isInteger(value) || value < 1 || value > 0xFFFF ||
+          (kind === "align" && (value & (value - 1)) !== 0)) {
+          return { handled: true, ok: false, log: `Invalid RAM ${kind} value '${expression}': ${rawLine}` };
+        }
+        placement = kind === "at" ? { address: value } : { alignment: value };
+      }
       const zeroDivisorOp = findConstantZeroDivisor?.(initial);
       if (zeroDivisorOp) return { handled: true, ok: false, log: `Constant ${zeroDivisorOp === "%" ? "modulo" : "division"} by zero: ${rawLine}` };
       if (isLocalDecl) {
@@ -592,7 +608,7 @@ export function handleDeclarationStatement({
           }
           let address;
           try {
-            address = reserveRam(name, 4 * length, rawLine.trim());
+            address = reserveRam(name, 4 * length, rawLine.trim(), placement);
           } catch (error) {
             return { handled: true, ok: false, log: String(error.message || error) };
           }
@@ -621,7 +637,7 @@ export function handleDeclarationStatement({
         }
         let address;
         try {
-          address = reserveRam(name, 4, rawLine.trim());
+          address = reserveRam(name, 4, rawLine.trim(), placement);
         } catch (error) {
           return { handled: true, ok: false, log: String(error.message || error) };
         }
@@ -649,7 +665,7 @@ export function handleDeclarationStatement({
       if (declaredType === "fp5" && !lengthToken) {
         let address;
         try {
-          address = reserveRam(name, 5, rawLine.trim());
+          address = reserveRam(name, 5, rawLine.trim(), placement);
         } catch (error) {
           return { handled: true, ok: false, log: String(error.message || error) };
         }
@@ -684,7 +700,7 @@ export function handleDeclarationStatement({
           }
           let address;
           try {
-            address = reserveRam(name, 4 * length, rawLine.trim());
+            address = reserveRam(name, 4 * length, rawLine.trim(), placement);
           } catch (error) {
             return { handled: true, ok: false, log: String(error.message || error) };
           }
@@ -712,7 +728,7 @@ export function handleDeclarationStatement({
         }
         let address;
         try {
-          address = reserveRam(name, 4, rawLine.trim());
+          address = reserveRam(name, 4, rawLine.trim(), placement);
         } catch (error) {
           return { handled: true, ok: false, log: String(error.message || error) };
         }
@@ -740,7 +756,7 @@ export function handleDeclarationStatement({
         }
         let address;
         try {
-          address = reserveRam(name, runtimeTypeSize(type) * length, rawLine.trim());
+          address = reserveRam(name, runtimeTypeSize(type) * length, rawLine.trim(), placement);
         } catch (error) {
           return { handled: true, ok: false, log: String(error.message || error) };
         }
@@ -777,7 +793,7 @@ export function handleDeclarationStatement({
       } else {
         let address;
         try {
-          address = reserveRam(name, runtimeTypeSize(type), rawLine.trim());
+          address = reserveRam(name, runtimeTypeSize(type), rawLine.trim(), placement);
         } catch (error) {
           return { handled: true, ok: false, log: String(error.message || error) };
         }

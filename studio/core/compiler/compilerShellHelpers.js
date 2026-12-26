@@ -446,15 +446,24 @@ export function createCompilerShellHelpers({
     return optimized;
   }
 
-  function reserveRam(name, size, rawLine) {
+  const ramAllocations = [];
+
+  function reserveRam(name, size, rawLine, { address: fixedAddress, alignment = 1 } = {}) {
     const limit = state.getRamLayout()?.userRamEndExclusive ?? 0x7400;
-    if (state.getNextRamAddress() + size > limit) {
+    const start = state.getRamLayout()?.userRamStart ?? 0x7100;
+    const next = state.getNextRamAddress();
+    const address = fixedAddress ?? Math.ceil(next / alignment) * alignment;
+    if ((fixedAddress !== undefined && address < start) || address + size > limit) {
       const startLabel = state.getRamLayout() ? formatHex16(state.getRamLayout().userRamStart) : "$7100";
       const endLabel = state.getRamLayout() ? formatHex16(limit - 1) : "$73FF";
       throw new Error(`Out of user RAM while allocating ${name} from ${rawLine}. User RAM window is ${startLabel}-${endLabel}.`);
     }
-    const address = state.getNextRamAddress();
-    state.setNextRamAddress(address + size);
+    const overlap = ramAllocations.find((entry) =>
+      (entry.fixed || fixedAddress !== undefined) && address < entry.end && entry.address < address + size
+    );
+    if (overlap) throw new Error(`RAM allocation '${name}' overlaps '${overlap.name}' at ${formatHex16(Math.max(address, overlap.address))}.`);
+    ramAllocations.push({ name, address, end: address + size, fixed: fixedAddress !== undefined });
+    state.setNextRamAddress(Math.max(next, address + size));
     return address;
   }
 
