@@ -38,6 +38,22 @@ studio/vendor/gearcoleco-test-core/
 - Deterministic builds serialize the complete SN76489 oscillator and stereo
   resampler state; audio after a rewind is sample-identical.
 
+## PAL and NTSC
+
+By default, `loadRom` selects PAL or NTSC from the loaded OS7 BIOS.
+Use `getRegionName()` after loading the ROM to read the effective region.
+For repeatable cycle and frame measurements, select a region explicitly
+and pass a callback to report what the core is running:
+
+```javascript
+core.loadBios(bios);
+core.loadRom(rom, { region: GEARCOLECO_TEST_REGION.NTSC, reportRegion: console.log });
+// GearColeco region: NTSC (60 Hz, explicit override)
+```
+
+The CLI smoke test accepts `--region auto|ntsc|pal` and reports the
+effective region and frame rate in JSON. Its default is NTSC.
+
 ## Controller mask
 
 The browser API follows GearColeco's libretro input order:

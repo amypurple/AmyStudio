@@ -14,6 +14,7 @@ function parseArguments(argv) {
     bios: resolve(repoRoot, "studio/bios/colecovision.rom"),
     rom: "",
     frames: 10,
+    region: "ntsc",
     symbols: "",
     checkpoint: ""
   };
@@ -22,10 +23,12 @@ function parseArguments(argv) {
     if (arg === "--bios") options.bios = resolve(argv[++index]);
     else if (arg === "--rom") options.rom = resolve(argv[++index]);
     else if (arg === "--frames") options.frames = Number(argv[++index]);
+    else if (arg === "--region") options.region = argv[++index]?.toLowerCase();
     else if (arg === "--symbols") options.symbols = resolve(argv[++index]);
     else if (arg === "--checkpoint") options.checkpoint = argv[++index];
     else throw new Error(`Unknown argument: ${arg}`);
   }
+  if (!["auto", "ntsc", "pal"].includes(options.region)) throw new Error("--region must be auto, ntsc or pal.");
   if (!options.rom) {
     throw new Error("Usage: node tools/test-gearcoleco-web-core.mjs --rom path/to/test.rom");
   }
@@ -52,7 +55,7 @@ async function runOnce(options, bios, rom, checkpointAddress) {
   const core = await GearcolecoTestCore.create({ seed: 0xA5A55A5A });
   try {
     core.loadBios(bios);
-    core.loadRom(rom, { region: GEARCOLECO_TEST_REGION.NTSC });
+    core.loadRom(rom, { region: GEARCOLECO_TEST_REGION[options.region.toUpperCase()] });
     let framesRun = 0;
     let checkpointHit = false;
     let lastPc = 0;
@@ -110,6 +113,9 @@ async function runOnce(options, bios, rom, checkpointAddress) {
       checkpointAddress,
       checkpointHit,
       framesRun,
+      region: core.getRegionName(),
+      framesPerSecond: core.getFramesPerSecond(),
+      regionSelection: options.region,
       width: framebuffer.width,
       height: framebuffer.height
     };

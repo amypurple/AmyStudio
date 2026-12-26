@@ -30,7 +30,7 @@ import { transpileAmySource } from "../studio/core/amyCompiler.js";
 import { buildMegaCartImage, MEGACART_BANK_BYTES } from "../studio/core/megaCartImage.js";
 import { buildMegaCartProject } from "../studio/core/megaCartProjectBuild.js";
 import { buildMegaCartImportTrampolines } from "../studio/core/megaCartTrampolines.js";
-import { buildFujiNetAppBankImage, buildFujiNetImage } from "../studio/core/fujiNetImage.js";
+import { buildFujiNetAppBankImage, buildFujiNetImage, FUJINET_PROGRAM_BYTES } from "../studio/core/fujiNetImage.js";
 import { buildFujiNetAppBankProject } from "../studio/core/fujiNetAppBankProjectBuild.js";
 import { formatMegaCartDebuggerSymbols } from "../studio/core/megaCartLinkMap.js";
 import { emitSafeCall as emitSafeCallCore } from "../studio/core/compiler/runtimeCallHelpers.js";
@@ -388,6 +388,23 @@ function loadMegaCartCliProject(manifestPath) {
   };
 }
 
+const CARTRIDGE_ROM_BYTES = 32 * 1024;
+
+function reportRomSize(romBytes, details, usage = null) {
+  if (!usage) {
+    console.log(`ROM  ${romBytes} bytes (${details})`);
+    return null;
+  }
+  const { usedBytes, capacityBytes, scope } = usage;
+  const freeBytes = capacityBytes - usedBytes;
+  const label = scope ? ` ${scope}` : "";
+  const capacity = usedBytes === romBytes
+    ? `limit ${capacityBytes} bytes`
+    : `${usedBytes}/${capacityBytes} bytes used${label}`;
+  console.log(`ROM  ${romBytes} bytes (${details}; ${capacity}, ${freeBytes} free)`);
+  return { ...usage, freeBytes };
+}
+
 function printRamUsageAndWarnings(transpiled) {
   if (transpiled.ramUsage) {
     const capacity = transpiled.ramUsage.capacityBytes ?? transpiled.ramUsage.usedBytes;
@@ -550,9 +567,16 @@ async function compileMegaCartCliProject(opts, manifestPath, singleSource = null
     writeOutputFile(symbolsPath, symbolsText, "utf8");
     console.log(`SYM  -> ${symbolsPath}`);
   }
-  console.log(projectManifest.target.platform === "colecovision-fujinet-appbank"
-    ? `ROM  ${built.image.length} bytes (${opts.opt} optimizer, ${built.layout.pageCount} FujiNet APPBANK pages)`
-    : `ROM  ${built.image.length} bytes (${opts.opt} optimizer, ${built.layout.bankCount} MegaCart banks)`);
+  const appBank = projectManifest.target.platform === "colecovision-fujinet-appbank";
+  const romUsage = reportRomSize(built.image.length, appBank
+    ? `${opts.opt} optimizer, ${built.layout.pageCount} FujiNet APPBANK pages`
+    : `${opts.opt} optimizer, ${built.layout.bankCount} MegaCart banks`, appBank
+    ? { usedBytes: finalFixedResult.bytes.length, capacityBytes: FUJINET_PROGRAM_BYTES, scope: "in program window" }
+    : {
+        usedBytes: built.linkMap.sections.reduce((total, section) => total + section.used, 0),
+        capacityBytes: MEGACART_BANK_BYTES + (built.layout.bankCount - 1) * built.layout.switchableCapacity,
+        scope: "across banks"
+      });
   const fixedSection = projectManifest.target.platform === "colecovision-megacart"
     ? built.linkMap?.sections.find(section => section.kind === "fixed")
     : null;
@@ -564,6 +588,7 @@ async function compileMegaCartCliProject(opts, manifestPath, singleSource = null
     memoryProfile: project.memoryProfile,
     optimization: opts.opt,
     romBytes: built.image.length,
+    romUsage,
     ...(fixedBank ? { fixedBank } : {}),
     ramUsage: fixedTranspiled.ramUsage || null,
     diagnostics: (fixedTranspiled.warnings || [])
@@ -897,6 +922,7 @@ async function main() {
     }
   }
   let rom = assembled.binary || assembled.bytes || new Uint8Array();
+  const programBytes = rom.length;
   let fixedBank = null;
   if (opts.target === "colecovision-megacart") {
     try {
@@ -931,8 +957,8 @@ async function main() {
       process.exit(1);
     }
   }
-  if (opts.target === "colecovision-cartridge" && rom.length > 32 * 1024) {
-    const capacity = 32 * 1024;
+  if (opts.target === "colecovision-cartridge" && rom.length > CARTRIDGE_ROM_BYTES) {
+    const capacity = CARTRIDGE_ROM_BYTES;
     const overflow = rom.length - capacity;
     const message = `ColecoVision cartridge exceeds its 32 KiB mapped ROM window: ${rom.length} / ${capacity} bytes (${overflow} bytes over). Optimize the project or select a MegaCart target.`;
     writeBuildReport(opts, { ok: false, source: srcPath, stage: "package", diagnostics: [diagnosticFromLog(srcPath, "package", message)] });
@@ -960,7 +986,16 @@ async function main() {
     writeOutputFile(optimizedAsmPath, optimizedAsm, "utf8");
     console.log("OPT  -> " + optimizedAsmPath + " (" + optimizedAsm.length + " chars)");
   }
-  console.log("ROM  " + rom.length + " bytes  (" + opts.opt + " optimizer)");
+  const romCapacity = opts.target === "colecovision-cartridge" ? CARTRIDGE_ROM_BYTES
+    : opts.target === "colecovision-megacart" ? MEGACART_BANK_BYTES
+    : ["colecovision-fujinet", "colecovision-fujinet-appbank"].includes(opts.target) ? FUJINET_PROGRAM_BYTES
+    : null;
+  const romUsage = reportRomSize(rom.length, `${opts.opt} optimizer`, romCapacity === null ? null : {
+    usedBytes: programBytes,
+    capacityBytes: romCapacity,
+    ...(opts.target === "colecovision-megacart" ? { scope: "in fixed bank" }
+      : opts.target === "colecovision-fujinet-appbank" ? { scope: "in program window" } : {})
+  });
   if (opts.rom !== undefined) {
     const romPath = typeof opts.rom === "string" ? path.resolve(opts.rom) : defaultBinaryPath;
     writeOutputFile(romPath, rom);
@@ -978,6 +1013,7 @@ async function main() {
     memoryProfile: project.memoryProfile,
     optimization: opts.opt,
     romBytes: rom.length,
+    ...(romUsage ? { romUsage } : {}),
     ...(fixedBank ? { fixedBank } : {}),
     ramUsage: transpiled.ramUsage || null,
     diagnostics,

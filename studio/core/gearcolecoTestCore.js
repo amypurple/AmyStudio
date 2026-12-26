@@ -125,7 +125,7 @@ export class GearcolecoTestCore {
     });
   }
 
-  loadRom(bytes, { region = GEARCOLECO_TEST_REGION.AUTO } = {}) {
+  loadRom(bytes, { region = GEARCOLECO_TEST_REGION.AUTO, reportRegion = null } = {}) {
     const resolvedRegion = region === GEARCOLECO_TEST_REGION.AUTO ? this.biosRegion : region;
     if (resolvedRegion !== GEARCOLECO_TEST_REGION.NTSC && resolvedRegion !== GEARCOLECO_TEST_REGION.PAL) {
       throw new RangeError(`Invalid GearColeco region ${region}.`);
@@ -135,6 +135,10 @@ export class GearcolecoTestCore {
         throw new Error(`GearColeco rejected ROM (${size} bytes).`);
       }
       this.region = this.module._gcw_get_region() | 0;
+      if (reportRegion) {
+        const source = region === GEARCOLECO_TEST_REGION.AUTO ? "BIOS auto-detect" : "explicit override";
+        reportRegion(`GearColeco region: ${this.getRegionName()} (${this.getFramesPerSecond()} Hz, ${source})`);
+      }
       return true;
     });
   }

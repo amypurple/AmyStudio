@@ -46,6 +46,13 @@ retains bank-qualified labels in `--symbols`.
 | `--report-json path` | Write the machine-readable build result and diagnostics. |
 | `--report-jr-candidates` | List in-range user-ASM `jp` instructions with their relaxation or timing status. |
 
+The ROM summary shows the output size, applicable capacity, and free bytes.
+In JSON, `romBytes` is the output file size and `romUsage` describes
+program occupancy before packaging. MegaCart project totals exclude mapper
+bytes and sum free space across banks. FujiNet APPBANK reports capacity
+within the base program window. Native ADAM outputs retain their size-only
+summary because cartridge limits do not apply.
+
 Paths in square brackets are optional. Without one, the output is written beside the source. Parent directories are created automatically. Compilation and the ROM/RAM report still run when no output option is selected.
 
 For MegaCart images packaged by `amyc`, the `FIXED` line reports the occupied
