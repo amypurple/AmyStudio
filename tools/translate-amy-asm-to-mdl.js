@@ -121,12 +121,18 @@ async function translateAmyAsm(text, inputPath, { projectRoot = null, target = "
   for (const line of text.split(/\r?\n/)) {
     let { code, comment } = splitComment(line);
     if (target === "mdl") {
+      // The native assembler checks these generated bounds before the oracle runs.
+      const fixedWindowCheck = /^\s*assert\s+\$\s*[<>]=\s*\$(?:8000|C000)\s*,\s*"Amy fixed data (?:must start at or above \$8000|exceeds the fixed window ending at \$BFFF)"\s*$/i;
+      if (fixedWindowCheck.test(code)) {
+        translatedLines.push("");
+        continue;
+      }
       // Recompute padding from the current address after optimization.
       const align = code.match(/^(\s*(?:(?:[A-Za-z_?$][\w.$?]*|\.[\w?]+)\s*:\s*)?)align\s+(\d+)\s*$/i);
       if (align) {
         const boundary = Number(align[2]);
         if (boundary >= 1 && boundary <= 65536) {
-          code = `${align[1]}ds (${boundary} - ($ % ${boundary})) % ${boundary}, 0`;
+          code = `${align[1]}ds (${boundary} - ($ % ${boundary})) % ${boundary}, $FF`;
         }
       }
     }

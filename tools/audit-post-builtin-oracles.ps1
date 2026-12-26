@@ -30,7 +30,7 @@ New-Item -ItemType Directory -Force -Path $coptDir | Out-Null
 
 function To-RepoRel {
   param([string]$Path)
-  return (($Path.Substring($repoRoot.Length + 1)) -replace "\\", "/")
+  return ([System.IO.Path]::GetRelativePath($repoRoot, $Path) -replace "\\", "/")
 }
 
 function Resolve-CoptPath {
