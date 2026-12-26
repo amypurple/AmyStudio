@@ -1433,6 +1433,29 @@ export function bindStudioRuntimeEvents(ctx) {
   els.btnWavConvertSpeech?.addEventListener("click", () => convertTypedSpeech(false));
   els.btnWavQuickAddSpeech?.addEventListener("click", () => convertTypedSpeech(true));
 
+  els.btnWavGenerateSp0256?.addEventListener("click", async () => {
+    els.wavSp0256OutputWrap.hidden = true;
+    els.btnWavGenerateSp0256.disabled = true;
+    try {
+      const { encodeTypedSp0256Speech, formatTypedSp0256Source } = await import("./typedSp0256Speech.js");
+      const bytes = encodeTypedSp0256Speech(els.wavSpeechText.value, { mode: els.wavSpeechMode.value });
+      const label = els.wavLabel.value.trim() || "SpeechPhrase";
+      const { routine, source } = formatTypedSp0256Source(label, bytes);
+      els.wavSp0256Output.value = source;
+      els.wavSp0256OutputWrap.hidden = false;
+      els.wavSpeechStatus.textContent = `Call ${routine} to speak with EVE or Lundy. The module uses its own voice.`;
+    } catch (error) {
+      els.wavSpeechStatus.textContent = error.message || String(error);
+    } finally {
+      els.btnWavGenerateSp0256.disabled = false;
+    }
+  });
+  els.btnWavInsertSp0256?.addEventListener("click", () => {
+    insertTextIntoSource(els.wavSp0256Output.value, { beforeProcedures: true });
+    els.wavConverterDialog.close();
+    setStatus("Inserted the SP0256 voice routine.");
+  });
+
   els.btnWavConvert.addEventListener("click", async () => {
     const file = els.wavFile.files[0];
     if (!file) {

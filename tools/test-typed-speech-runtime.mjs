@@ -59,23 +59,29 @@ try {
     assert.equal(result.status, 0, result.error?.message || result.stdout + result.stderr);
     const address = Number.parseInt(readFileSync(symbols, "utf8").match(/^AMY_UVAR_Progress:\s+equ\s+\$([0-9a-f]+)/im)[1], 16);
     for (const region of [Region.NTSC, Region.PAL]) {
-      const core = await GearcolecoTestCore.create({ seed: 0x53504545 });
-      try {
-        core.loadBios(readFileSync(bios));
-        core.loadRom(readFileSync(rom), { region });
-        let audible = 0;
-        let completed = false;
-        for (let frame = 0; frame < 240; frame++) {
-          core.runFrame();
-          const progress = core.readRam(address, 1)[0];
-          if (progress === 2) { completed = true; break; }
-          if (progress === 1 && core.getAudioFrame().samples.some((value) => Math.abs(value) > 64)) audible++;
+      const measured = new Map();
+      for (const profile of ["absent", "lundy", "eve"]) {
+        const core = await GearcolecoTestCore.create({ seed: 0x53504545 });
+        try {
+          core.loadBios(readFileSync(bios));
+          core.loadRom(readFileSync(rom), { region });
+          core.setVoiceModuleProfile(profile);
+          let audible = 0;
+          let completed = false;
+          for (let frame = 0; frame < 240; frame++) {
+            core.runFrame();
+            const progress = core.readRam(address, 1)[0];
+            if (progress === 2) { completed = true; break; }
+            if (progress === 1 && core.getAudioFrame().samples.some((value) => Math.abs(value) > 64)) audible++;
+          }
+          assert.ok(completed && audible > 18, `${kind} produced ${audible} audible frames; returned: ${completed}`);
+          measured.set(profile, audible);
+        } finally {
+          core.destroy();
         }
-        assert.ok(completed && audible > 18, `${kind} produced ${audible} audible frames; returned: ${completed}`);
-        console.log(`${kind} ${region === Region.NTSC ? "NTSC" : "PAL"}: ${audible} audible frames and returned`);
-      } finally {
-        core.destroy();
       }
+      assert.equal(new Set(measured.values()).size, 1, "PSG playback should be independent of the external module profile");
+      console.log(`${kind} ${region === Region.NTSC ? "NTSC" : "PAL"}: ${measured.get("absent")} audible frames with either module or absent`);
     }
   }
 } finally {

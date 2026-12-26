@@ -119,7 +119,7 @@ import { createPreviewShellHelpers } from "./core/previewShell.js";
 import { exportProject as exportProjectCore, importProjectObject as importProjectObjectCore } from "./core/projectPersistence.js";
 import { createStatusAsmUiHelpers } from "./core/statusAsmUi.js";
 import { transpileAmyCore } from "./core/compiler/transpileAmyCore.js?v=20261220-fujinet-merge";
-import { bindAsmViewEvents, bindTopUiEvents, bindStudioRuntimeEvents } from "./core/uiEvents.js?v=20261226-typed-speech";
+import { bindAsmViewEvents, bindTopUiEvents, bindStudioRuntimeEvents } from "./core/uiEvents.js?v=20261226-sp0256-typed-speech";
 import { bindStudioShellEvents } from "./core/bindStudioEvents.js?v=20261226-typed-speech";
 import { bytesToBase64, formatByteSize } from "./core/utils/bytes.js";
 import { getCartridgeNormalizationWarning, appendCartridgeNormalizationWarning } from "./core/utils/cartridgeMeta.js";
@@ -268,6 +268,10 @@ const els = {
   wavSpeechStatus: document.getElementById("wavSpeechStatus"),
   btnWavConvertSpeech: document.getElementById("btnWavConvertSpeech"),
   btnWavQuickAddSpeech: document.getElementById("btnWavQuickAddSpeech"),
+  btnWavGenerateSp0256: document.getElementById("btnWavGenerateSp0256"),
+  btnWavInsertSp0256: document.getElementById("btnWavInsertSp0256"),
+  wavSp0256OutputWrap: document.getElementById("wavSp0256OutputWrap"),
+  wavSp0256Output: document.getElementById("wavSp0256Output"),
   btnWavQuickAddFile: document.getElementById("btnWavQuickAddFile"),
   btnWavConvertPsg: document.getElementById("btnWavConvertPsg"),
   btnWavRecordStart: document.getElementById("btnWavRecordStart"),

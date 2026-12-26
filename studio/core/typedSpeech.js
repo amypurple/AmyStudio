@@ -69,7 +69,7 @@ function phoneme(name, stress = false, length = 1) {
   throw new Error(`Unknown phoneme '${name}'. Check the bracketed pronunciation.`);
 }
 
-function englishSegments(text) {
+function englishPhonemes(text) {
   const tokens = [];
   const words = text.toUpperCase().match(/\[[^\[\]]*\]|[A-Z']+|[,;:.?!]|[^\s]/g) || [];
   for (const word of words) {
@@ -86,10 +86,10 @@ function englishSegments(text) {
     }
   }
   while (tokens.at(-1) === ".") tokens.pop();
-  return tokens.flatMap((token) => phoneme(token.replace(/[012]$/, ""), /[12]$/.test(token)));
+  return tokens.map((token) => ({ name: token.replace(/[012]$/, ""), stress: /[12]$/.test(token) }));
 }
 
-function syllableSegments(text) {
+function syllablePhonemes(text) {
   const out = [];
   let stressed = false;
   const source = text.toLowerCase().replace(/\s+/g, " ");
@@ -97,22 +97,22 @@ function syllableSegments(text) {
     const char = source[i++];
     if (char === "'") stressed = true;
     else if (char === "-") continue;
-    else if (char === " " || ",.?".includes(char)) out.push(...phoneme(char === " " ? "." : ","));
+    else if (char === " " || ",.?".includes(char)) out.push({ name: char === " " ? "." : "," });
     else if (char === "^") {
       const value = /^[+-]?\d+/.exec(source.slice(i))?.[0];
-      const vowel = out.findLast((item) => item.vowel);
+      const vowel = out.findLast(({ name }) => Object.hasOwn(VOWELS, name) || Object.hasOwn(DIPH, name));
       if (!vowel || !value || Math.abs(Number(value)) > 24) throw new Error("Use ^ followed by a pitch from -24 to 24 after a vowel.");
       vowel.pin = Number(value);
       i += value.length;
     } else if (char === "r" && source[i] === "r") {
       i++;
-      out.push(...phoneme("RR"));
+      out.push({ name: "RR" });
     } else if (Object.hasOwn(ROMAN_V, char)) {
       let count = 1;
       while (source[i] === char) { i++; count++; }
-      out.push(...phoneme(ROMAN_V[char], stressed, 1 + 0.55 * (count - 1)));
+      out.push({ name: ROMAN_V[char], stress: stressed, length: 1 + 0.55 * (count - 1), repeats: count });
       stressed = false;
-    } else if (Object.hasOwn(ROMAN_C, char)) out.push(...phoneme(ROMAN_C[char]));
+    } else if (Object.hasOwn(ROMAN_C, char)) out.push({ name: ROMAN_C[char] });
     else throw new Error(`Unknown syllable character '${char}'. Try romanized syllables such as ka 'zuu-zuu.`);
   }
   return out;
@@ -208,12 +208,22 @@ function render(segments, mood, noise) {
   return { samples, sampleRate: RATE };
 }
 
-export function synthesizeTypedSpeech(text, { mode = "english", mood = "grand" } = {}) {
+export function parseTypedSpeech(text, mode = "english") {
   const source = String(text || "").trim();
   if (!source || source.length > 160) throw new Error("Enter 1–160 characters of speech.");
-  if (!Object.hasOwn(MOODS, mood)) throw new Error("Choose a supported speech mood.");
   if (mode !== "english" && mode !== "syllables") throw new Error("Choose English or romanized syllables.");
-  const segments = mode === "english" ? englishSegments(source) : syllableSegments(source);
-  if (!segments.length) throw new Error("Enter text containing a spoken sound.");
+  const phonemes = mode === "english" ? englishPhonemes(source) : syllablePhonemes(source);
+  if (!phonemes.length) throw new Error("Enter text containing a spoken sound.");
+  return { source, phonemes };
+}
+
+export function synthesizeTypedSpeech(text, { mode = "english", mood = "grand" } = {}) {
+  if (!Object.hasOwn(MOODS, mood)) throw new Error("Choose a supported speech mood.");
+  const { source, phonemes } = parseTypedSpeech(text, mode);
+  const segments = phonemes.flatMap(({ name, stress, length, pin }) => {
+    const parts = phoneme(name, stress, length);
+    if (pin !== undefined) parts[0].pin = pin;
+    return parts;
+  });
   return render(segments, MOODS[mood], seededNoise(`${mode}|${mood}|${source}`));
 }

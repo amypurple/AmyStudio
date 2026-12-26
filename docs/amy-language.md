@@ -3615,6 +3615,14 @@ for other words, for example `[HH AX L OW1] PLAYER`. A vowel followed by
 next vowel, and `^7` after a vowel raises it by seven semitones.
 Each clip can contain up to 160 characters and six seconds of speech.
 
+Choose **Generate for EVE / Lundy** to turn the line into SP0256-AL2
+allophones. **Insert voice routine** adds the generated data and a
+subroutine that detects either module and calls `voice speak`. Call the
+subroutine named in the status message from your game. The module supplies
+its own voice. Mood, stress and pitch settings affect the PCM conversion.
+To audition the generated program, choose EVE or Lundy under **Voice
+module** in ROM Test & Debug.
+
 ### Sequenced sampled speech
 
 ```amy
