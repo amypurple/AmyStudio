@@ -3519,6 +3519,37 @@ areas for effects and rejects tables beyond 61 sound entries.
 for testing, and `--report` records frames, areas and encoded byte
 counts. The score's timing follows the console's video frame rate.
 
+### Sequenced sampled speech
+
+```amy
+voice bank Bellowese from "@project/bellowese_bank_8k.inc" lines "@project/bellowese_lines.inc"
+say Line_V15 stage 2
+WaitForVoice:
+wait
+if voice playing then goto WaitForVoice
+```
+
+`voice bank` declares one packed 4-bit sample bank per cartridge.
+The bank include defines `VoiceTable` with four words per clip:
+sample address, packed byte count, onset byte offset and vowel-end byte
+offset. Use `table CustomLabel` after the file options to select another
+table. Line labels can be in the bank or in a separate `lines` include.
+Each line consists of clip-index, pitch and gap byte triples ending in
+`$FF`. Pitch uses values 0–14 with optional glide flags in bits 6 and 7.
+Gap uses the low six bits for frames and the high bits for stutter and join
+flags. Attach these files to the project or pass `--project-dir` in the CLI.
+
+`say` starts a line and returns immediately. The optional stage accepts
+a byte expression. Stage 0 uses pitch and glides, 1 flattens pitch, 2 trims
+onsets, 3 adds stutters and pauses, and 4 speeds up and trims the samples.
+An omitted stage or a runtime value outside 0–4 uses stage 0. A new
+`say` or `play pcm` replaces the active line. `stop pcm` cancels it.
+`voice playing` stays true through gaps between syllables.
+
+Speech advances during frame waits. It uses PSG tone 3 while sending
+samples, and the other music channels continue running. Referenced clips
+and their descriptors must fit in the fixed ROM window of a MegaCart.
+
 ### Non-blocking PCM during frame waits
 
 ```basic

@@ -242,6 +242,14 @@ export function buildColecoLegacyRuntimeMap(capabilities = null) {
     reserved.push({ start: current, endExclusive: current + 9, label: "Amy PCM state and PSG carrier" });
     current += 9;
   }
+  if (caps.needsSampledVoice) {
+    addresses.sample_voice_line = current;
+    addresses.sample_voice_bias = current + 2;
+    addresses.sample_voice_gap = current + 3;
+    addresses.sample_voice_delay = current + 4;
+    reserved.push({ start: current, endExclusive: current + 5, label: "Amy sampled voice sequencer" });
+    current += 5;
+  }
   const lowRuntimeEnd = current;
 
   if (needsSprites) {

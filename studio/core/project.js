@@ -2,6 +2,7 @@ import { renderAlexisRuntime } from "./alexisRuntime.js?v=20261118-fujinet";
 import { getSplitLibraryCatalog, resolveSelectedLibModulesDetailed } from "./libraryModules.js";
 import { getRamLayout, buildColecoLegacyRuntimeMap } from "../ramLayouts.js";
 import { renderColecoPcmRuntime } from "./colecoPcmRuntime.js";
+import { renderColecoSampledVoiceRuntime } from "./colecoSampledVoiceRuntime.js";
 import { inferAmyMemoryCapabilities, inferControllerBackendFromSource, stripAmyCommentsForCapabilityScan } from "./compilerFrontend.js?v=20260609-show-picture-nmi1";
 import { EOS_PUBLIC_VECTORS } from "./firmwareMaps.js";
 import { normalizeCompressionIncludes } from "./compressionIncludes.js";
@@ -1539,7 +1540,8 @@ function inferRuntimeCapabilities(project, asmBody, controllerUsageText = projec
   const needsControllers = usesJoypadVars;
   const needsSpinner = usesSpinner;
   const needsFrameCounter = usesFrameCounter || usesTinySound;
-  const needsPcm = /\bAMY_PCM_(?:START|STOP|REMAINING)\b/i.test(asmBody);
+  const needsSampledVoice = /\bAMY_SAMPLE_VOICE_(?:START|LINE)\b/i.test(asmBody);
+  const needsPcm = needsSampledVoice || /\bAMY_PCM_(?:START|STOP|REMAINING)\b/i.test(asmBody);
   const needsNmiFlagShadow = !nativeEosTarget && (usesNmiFlagShadow || needsPcm);
   const needsVdpStatusShadow = usesVdpStatusShadow;
   const needsVdpGuardPending = /\bAMY_RELEASE_VDP_GUARD\b/.test(asmBody)
@@ -1592,6 +1594,7 @@ function inferRuntimeCapabilities(project, asmBody, controllerUsageText = projec
     needsUpkr,
     needsVoiceQueue,
     needsPcm,
+    needsSampledVoice,
     needsEnlargePattern,
     soundAreaCount,
     needsNmiAckOnly,
@@ -1911,6 +1914,12 @@ function buildLegacyGeneratedHeaders(caps, symbolText = "", options = {}) {
       lines.push(`AMY_PCM_POINTER EQU ${hex16(addr.pcm_pointer)}`);
       lines.push(`AMY_PCM_REMAINING EQU ${hex16(addr.pcm_remaining)}`);
       lines.push(`AMY_PCM_CARRIER EQU ${hex16(addr.pcm_carrier)}`);
+    }
+    if (caps.needsSampledVoice) {
+      lines.push(`AMY_SAMPLE_VOICE_LINE EQU ${hex16(addr.sample_voice_line)}`);
+      lines.push(`AMY_SAMPLE_VOICE_BIAS EQU ${hex16(addr.sample_voice_bias)}`);
+      lines.push(`AMY_SAMPLE_VOICE_GAP EQU ${hex16(addr.sample_voice_gap)}`);
+      lines.push(`AMY_SAMPLE_VOICE_DELAY EQU ${hex16(addr.sample_voice_delay)}`);
     }
     if (needsSprites) {
       lines.push(`AMY_SPRITE_COUNT EQU ${hex16(addr.sprite_count)}`);
@@ -2753,7 +2762,8 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
     lines.push(runtime);
     lines.push("");
   }
-  if (runtimeCaps.needsPcm) lines.push(renderColecoPcmRuntime(runtimeCaps.needsSound), "");
+  if (runtimeCaps.needsPcm) lines.push(renderColecoPcmRuntime(runtimeCaps.needsSound, runtimeCaps.needsSampledVoice), "");
+  if (runtimeCaps.needsSampledVoice) lines.push(renderColecoSampledVoiceRuntime(), "");
 
   if (bundles.length) {
     lines.push("; --- Selected SDCC bundles ---");

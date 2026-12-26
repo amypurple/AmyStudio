@@ -1,12 +1,16 @@
 // Packed PCM pump based on UNDERFOOT's PcmWait. Each byte holds two
 // SN76489 attenuation nibbles in playback order.
-export function renderColecoPcmRuntime(hasOs7Sound) {
+export function renderColecoPcmRuntime(hasOs7Sound, hasSampledVoice = false) {
+  const clearVoice = hasSampledVoice ? `    xor a
+    ld (AMY_SAMPLE_VOICE_LINE),a
+    ld (AMY_SAMPLE_VOICE_LINE+1),a
+` : "";
   return `
 AMY_PCM_START:
     ld a,(NO_NMI)
     or a
     ret nz
-    ld (AMY_PCM_POINTER),hl
+${clearVoice}${hasSampledVoice ? "AMY_PCM_START_SHARED:\n" : ""}    ld (AMY_PCM_POINTER),hl
     ld a,d
     or e
     jr z,AMY_PCM_STOP
@@ -33,7 +37,7 @@ AMY_PCM_STOP:
     ld a,(NO_NMI)
     or a
     ret nz
-    ld hl,(AMY_PCM_REMAINING)
+${clearVoice}    ld hl,(AMY_PCM_REMAINING)
     ld a,h
     or l
     ret z
@@ -64,7 +68,11 @@ AMY_PCM_PLAY_SOUNDS:
 ; arrived. Return to the existing bounded wait path when idle or when
 ; the pump exhausts its own timeout.
 AMY_PCM_FRAME:
-    ld a,(NO_NMI)
+${hasSampledVoice ? `    ld hl,(AMY_SAMPLE_VOICE_LINE)
+    ld a,h
+    or l
+    jp nz,AMY_SAMPLE_VOICE_FRAME
+` : ""}    ld a,(NO_NMI)
     or a
     ret nz
     ld de,(AMY_PCM_REMAINING)

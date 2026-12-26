@@ -142,7 +142,11 @@ export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
   const needsExomizer = /\b(?:decompress\s+exomizer|exomizer_decompress|codec\s+exomizer)\b/i.test(codeText);
   const needsUpkr = /\b(?:decompress\s+upkr|upkr_decompress|codec\s+upkr)\b/i.test(codeText);
   const needsVoiceQueue = /^\s*voice\s+(?:start|stop|speaking)\b/im.test(codeText);
-  const needsPcm = /^\s*(?:play|stop)\s+pcm\b/im.test(codeText) ||
+  const codeWithoutStrings = codeText.replace(/"(?:[^"\r\n]|"")*"/g, "");
+  const needsSampledVoice = /^[\t ]*voice[\t ]+bank\b/im.test(codeWithoutStrings)
+    && (/(?:^|\bthen[\t ]+|\belse[\t ]+)[\t ]*say[\t ]+[A-Za-z_]\w*(?:[\t ]+stage\b|[\t ]*$)/im.test(codeWithoutStrings)
+      || /\bvoice[\t ]+playing\b/i.test(codeWithoutStrings));
+  const needsPcm = needsSampledVoice || /^\s*(?:play|stop)\s+pcm\b/im.test(codeText) ||
     /\bpcm\s+playing\b/i.test(codeText.replace(/"(?:[^"]|"")*"/g, ""));
   const needs120c = /^\s*120\s+colors\s+(?:on|off)\s*$/im.test(codeText) ||
     /\bAMY_120C_(?:ON|OFF|UPDATE)\b/i.test(text);
@@ -233,6 +237,7 @@ export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
   return {
     needsSound,
     needsPcm,
+    needsSampledVoice,
     needsSoundState: /^\s*(?:set\s+screen\s+pages\b|swap\s+screens\b)/im.test(codeText) ||
       /\bAMY_(?:SET_SCREEN_PAGES|SWAP_SCREEN_PAGES|SCREEN_VIEW_POINTER)\b/i.test(codeText),
     needsMusic,

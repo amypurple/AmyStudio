@@ -8,6 +8,7 @@ export const AMY_FIXED_PHRASES = Object.freeze([
   ["wait fire","keyword"],["wait no fire","keyword"],["pause until press","keyword"],["pause until press and release","keyword"],["sleep after","keyword"],["show coleco options","keyword"],["choose menu","keyword"],["choose keypad","keyword"],["at list","keyword"],["gap","keyword"],
   ["sound runtime on","keyword"],["sound runtime off","keyword"],["stop all","keyword"],["mute all","keyword"],["loop forever","keyword"],
   ["voice detect into","keyword"],["voice speak","keyword"],["voice start","keyword"],["voice stop","keyword"],["voice speaking into","keyword"],["voice allophone","keyword"],["voice ready","keyword"],["voice reset","keyword"],
+  ["voice bank","keyword"],["voice playing","keyword"],["say","keyword"],
   ["psg tone","keyword"],["psg volume","keyword"],["psg noise","keyword"],
   ["ay write","keyword"],["ay read","keyword"],["ay mute","keyword"],["ay tone","keyword"],["ay volume","keyword"],["ay noise","keyword"],["ay mix tone","keyword"],["ay envelope","keyword"],
   ["network open","keyword"],["network close","keyword"],["network status","keyword"],["network read","keyword"],["network write","keyword"],

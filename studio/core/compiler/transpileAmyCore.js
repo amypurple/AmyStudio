@@ -1,5 +1,6 @@
 import { analyzeStaticAbiEligibility } from "./staticAbiAnalysis.js?v=20261103-claude-open6";
 import { createScrollHelpers } from "./scrollHelpers.js";
+import { createSampledVoiceHelpers } from "./sampledVoiceHelpers.js";
 import { requiredUserRamStart } from "../project.js?v=20260804-compact-asm-comments";
 import {
   handleFujinetStatement as defaultHandleFujinetStatement,
@@ -1912,7 +1913,9 @@ function transpileAmyCoreOnce(sourceText, deps) {
     return { ok: false, asmBody: "", log: "partial sprite upload is not allowed in a project using sprites flicker" };
   }
   const inferredMemoryCaps = inferAmyMemoryCapabilities(lines.join("\n"), sourceHintsTinySound);
-  if (inferredMemoryCaps.needsPcm && buildContext?.platform && buildContext.platform !== "colecovision-cartridge") {
+  const sampledVoicePlatform = !buildContext?.platform || ["colecovision-cartridge", "colecovision-megacart"].includes(buildContext.platform);
+  if (inferredMemoryCaps.needsPcm && buildContext?.platform && buildContext.platform !== "colecovision-cartridge"
+    && !(inferredMemoryCaps.needsSampledVoice && sampledVoicePlatform)) {
     return { ok: false, asmBody: "", log: "PCM requires a standalone ColecoVision cartridge." };
   }
   const tinySoundOnceEnabled = /^\s*play\s+song\s+[A-Za-z_][A-Za-z0-9_]*\s+once\s*(?:'.*)?$/im.test(lines.join("\n"));
@@ -5341,6 +5344,13 @@ function transpileAmyCoreOnce(sourceText, deps) {
     warn: addCompilerWarning,
     supported: ["colecovision-cartridge", "colecovision-megacart"].includes(buildContext?.platform ?? "colecovision-cartridge")
   });
+  const sampledVoice = createSampledVoiceHelpers({
+    resolveInclude: resolveStaticAbiInclude,
+    fixedData: fixedRomData,
+    constantValue: tryEvaluateCompileTimeNumericExpression,
+    loadByte: emitLoadInt8ValueInto,
+    makeLabel: makeGeneratedLabel
+  });
   for (let sourceLineNumber = 0; sourceLineNumber < lines.length; sourceLineNumber += 1) {
     activeSourceLineNumber = sourceLineNumber;
     const overlayDefinition = overlayDefinitions.get(sourceLineNumber);
@@ -5596,6 +5606,14 @@ function transpileAmyCoreOnce(sourceText, deps) {
       if (/^(?:strip\s+\w+\s+from\b|shifted\s+tiles\b)/i.test(line) && !inData) {
         if (currentProc || currentFunction) return { ok: false, asmBody: "", log: `Scroll declarations must appear at top level: ${rawLine}` };
         const declaration = scroll.compile(line, rawLine, nmiExplicitlyOff);
+        if (!declaration.ok) return { ok: false, asmBody: "", log: declaration.log };
+        continue;
+      }
+      if (/^voice\s+bank\b/i.test(line) && !inData) {
+        if (currentProc || currentFunction || !sampledVoicePlatform) {
+          return { ok: false, asmBody: "", log: "Voice bank requires a top-level ColecoVision cartridge or MegaCart fixed source." };
+        }
+        const declaration = sampledVoice.declare(line);
         if (!declaration.ok) return { ok: false, asmBody: "", log: declaration.log };
         continue;
       }
@@ -6412,6 +6430,12 @@ function transpileAmyCoreOnce(sourceText, deps) {
     }
 
     {
+      const sampledVoiceStmt = sampledVoice.say(line);
+      if (sampledVoiceStmt.handled) {
+        if (!sampledVoiceStmt.ok) return { ok: false, asmBody: "", log: sampledVoiceStmt.log };
+        body.push(...sampledVoiceStmt.lines);
+        continue;
+      }
       const soundSpinnerStmt = handleSoundSpinnerStatement({
         line,
         rawLine,
@@ -6902,21 +6926,25 @@ function transpileAmyCoreOnce(sourceText, deps) {
         emitLoadInt8Into,
         emitStoreInt8FromA
       }),
-      compileSoundSpinnerStatement: (inlineLine, inlineRawLine) => handleSoundSpinnerStatement({
-        line: inlineLine,
-        rawLine: inlineRawLine,
-        buildContext,
-        emitLoadInt8Into,
-        emitLoadInt8ValueInto,
-        emitLoadInt16IntoHL,
-        tryEvaluateCompileTimeNumericExpression,
-        normalizeExpression,
-        makeGeneratedLabel,
-        resolveAddressSymbol,
-        emitLoadSourceAddressIntoHL,
-        emitStoreInt8FromA,
-        tinySoundOnceEnabled
-      })
+      compileSoundSpinnerStatement: (inlineLine, inlineRawLine) => {
+        const voice = sampledVoice.say(inlineLine);
+        if (voice.handled) return voice;
+        return handleSoundSpinnerStatement({
+          line: inlineLine,
+          rawLine: inlineRawLine,
+          buildContext,
+          emitLoadInt8Into,
+          emitLoadInt8ValueInto,
+          emitLoadInt16IntoHL,
+          tryEvaluateCompileTimeNumericExpression,
+          normalizeExpression,
+          makeGeneratedLabel,
+          resolveAddressSymbol,
+          emitLoadSourceAddressIntoHL,
+          emitStoreInt8FromA,
+          tinySoundOnceEnabled
+        });
+      }
     });
 
     {
@@ -7346,7 +7374,10 @@ function transpileAmyCoreOnce(sourceText, deps) {
     const handlers = new Set([lowerName(onFrameHook.name), ...analysis.nmiReachable]);
     for (const key of handlers) {
       const routine = analysis.routines.get(key);
-      if (routine?.body.some((line) => /(?:^|\bthen\s+|\belse\s+)\s*(?:play|stop)\s+pcm\b/i.test(line))) {
+      if (routine?.body.some((line) =>
+        /(?:^|\bthen\s+|\belse\s+)\s*(?:play|stop)\s+pcm\b/i.test(line)
+        || (inferredMemoryCaps.needsSampledVoice
+          && /(?:^|\bthen[\t ]+|\belse[\t ]+)[\t ]*say[\t ]+[A-Za-z_]\w*\b/i.test(line)))) {
         return { ok: false, asmBody: "", log: `PCM playback commands must run outside on vblank. Move the command out of '${routine.name}'.` };
       }
     }
@@ -7529,6 +7560,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
 
   const scrollError = scroll.finish();
   if (scrollError) return { ok: false, asmBody: "", log: scrollError };
+  sampledVoice.finish();
   return finalizeAmyTranspile({
     state: {
       inAsm,

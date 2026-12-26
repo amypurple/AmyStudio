@@ -1156,8 +1156,10 @@ export function createControlFlowHelpers(ctx) {
   }
 
   function emitSimpleConditionalJump(conditionText, asmJumpTarget, branchWhenFalse = false) {
-    if (/^pcm\s+playing$/i.test(String(conditionText).trim())) {
-      return { ok: true, lines: ["    ld hl,(AMY_PCM_REMAINING)", "    ld a,h", "    or l",
+    const samplePlaying = String(conditionText).trim().match(/^(pcm|voice)\s+playing$/i);
+    if (samplePlaying) {
+      const address = samplePlaying[1].toLowerCase() === "pcm" ? "AMY_PCM_REMAINING" : "AMY_SAMPLE_VOICE_LINE";
+      return { ok: true, lines: [`    ld hl,(${address})`, "    ld a,h", "    or l",
         `    jp ${branchWhenFalse ? "z" : "nz"},${asmJumpTarget}`], log: "" };
     }
     const condition = String(conditionText || "").trim();
