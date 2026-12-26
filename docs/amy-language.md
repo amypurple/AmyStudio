@@ -3386,6 +3386,10 @@ counts table entries initialized by OS7, not necessarily contiguous area numbers
 Addresses at `$707B` or above are not sound areas and can overwrite Amy's NMI,
 controller, and runtime state, so the compiler rejects them.
 
+On OS7, `play song Name` starts the first row immediately and guards the
+whole update from the frame handler. A vertical blank during setup is
+acknowledged, and the next sound update sees all of the row's voices together.
+
 `play song Name once` is the one-shot form for Tiny Sound songs. Each active
 Tiny Sound channel stops when it reaches its `$FF` terminator instead of returning
 to the beginning of its stream. A later ordinary `play song Name` restores looping.

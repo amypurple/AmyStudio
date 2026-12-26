@@ -289,18 +289,23 @@ export function handleSoundSpinnerStatement({
   const playSong = line.match(/^play\s+song\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(once))?$/i);
   if (playSong) {
     const playOnce = !!playSong[2];
+    const guardNmi = buildContext?.memoryProfile !== "adam-eos-application";
     return {
       ok: true,
       handled: true,
       lines: [
-        `    ld hl,${resolveAddressSymbol(playSong[1])}`,
+        // Publish the entire first row before the OS7 frame handler can read it.
+        ...(guardNmi ? ["    ld a,(NO_NMI)", "    push af"] : []),
         "    ld a,1",
+        ...(guardNmi ? ["    ld (NO_NMI),a"] : []),
+        `    ld hl,${resolveAddressSymbol(playSong[1])}`,
         "    ld (AMY_SOUND_ENABLED),a",
         "    ld (AMY_MUSIC_ENABLED),a",
         ...(tinySoundOnceEnabled
           ? [`    call ${playOnce ? "AMY_TINY_SOUND_ONCE_MODE" : "AMY_TINY_SOUND_LOOP_MODE"}`]
           : []),
-        "    call AMY_PLAY_SONG"
+        "    call AMY_PLAY_SONG",
+        ...(guardNmi ? ["    pop af", "    ld (NO_NMI),a"] : [])
       ]
     };
   }
