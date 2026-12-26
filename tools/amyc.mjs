@@ -388,6 +388,20 @@ function loadMegaCartCliProject(manifestPath) {
   };
 }
 
+function printRamUsageAndWarnings(transpiled) {
+  if (transpiled.ramUsage) {
+    const capacity = transpiled.ramUsage.capacityBytes ?? transpiled.ramUsage.usedBytes;
+    const free = transpiled.ramUsage.freeBytes ?? Math.max(0, capacity - transpiled.ramUsage.usedBytes);
+    const headroom = transpiled.ramUsage.stackHeadroomBytes;
+    const recommended = transpiled.ramUsage.recommendedStackReserveBytes || 0;
+    console.log(`RAM  ${transpiled.ramUsage.usedBytes}/${capacity} bytes used, ${free} free${headroom != null ? `, ${headroom}-byte stack headroom` : ""}${recommended ? ` (${recommended} recommended)` : ""}`);
+  }
+  if (transpiled.ramUsage?.overlays?.length) {
+    console.log(`RAM  overlays save ${transpiled.ramUsage.overlaySavedBytes} bytes (${transpiled.ramUsage.overlayLogicalBytes} logical in ${transpiled.ramUsage.overlayPhysicalBytes} physical)`);
+  }
+  for (const warning of transpiled.warnings || []) console.warn(`WARN ${warning}`);
+}
+
 async function compileMegaCartCliProject(opts, manifestPath, singleSource = null) {
   const loaded = singleSource || loadMegaCartCliProject(manifestPath);
   const { project, manifest: projectManifest, projectDir } = loaded;
@@ -419,6 +433,7 @@ async function compileMegaCartCliProject(opts, manifestPath, singleSource = null
   });
   const fixedTranspiled = transpileSource(project.sourceText, buildContext);
   if (!fixedTranspiled.ok) throw new Error(`Fixed bank failed:\n${fixedTranspiled.log}`);
+  printRamUsageAndWarnings(fixedTranspiled);
   const fixedAsm = generateAsm(project, fixedTranspiled.asmBody, fixedTranspiled.assets || [], {
     ...(fixedTranspiled.metadata || {}), buildTarget: buildContext
   });
@@ -550,7 +565,9 @@ async function compileMegaCartCliProject(opts, manifestPath, singleSource = null
     optimization: opts.opt,
     romBytes: built.image.length,
     ...(fixedBank ? { fixedBank } : {}),
-    diagnostics: [],
+    ramUsage: fixedTranspiled.ramUsage || null,
+    diagnostics: (fixedTranspiled.warnings || [])
+      .map((warning) => diagnosticFromLog(manifestPath, "transpile", warning, "warning", project.sourceText)),
     artifacts: { rom: outputPath, asm: asmPath, optimizedAsm: optimizedAsmPath, symbols: symbolsPath }
   });
 }
@@ -739,17 +756,7 @@ async function main() {
   if (staticAbiRam?.routineCount > 0) {
     console.log(`ABI  ${staticAbiRam.totalBytes} RAM bytes (${staticAbiRam.parameterBytes} params + ${staticAbiRam.localBytes} locals) across ${staticAbiRam.routineCount} frameless routine(s)`);
   }
-  if (transpiled.ramUsage) {
-    const capacity = transpiled.ramUsage.capacityBytes ?? transpiled.ramUsage.usedBytes;
-    const free = transpiled.ramUsage.freeBytes ?? Math.max(0, capacity - transpiled.ramUsage.usedBytes);
-    const headroom = transpiled.ramUsage.stackHeadroomBytes;
-    const recommended = transpiled.ramUsage.recommendedStackReserveBytes || 0;
-    console.log(`RAM  ${transpiled.ramUsage.usedBytes}/${capacity} bytes used, ${free} free${headroom != null ? `, ${headroom}-byte stack headroom` : ""}${recommended ? ` (${recommended} recommended)` : ""}`);
-  }
-  if (transpiled.ramUsage?.overlays?.length) {
-    console.log(`RAM  overlays save ${transpiled.ramUsage.overlaySavedBytes} bytes (${transpiled.ramUsage.overlayLogicalBytes} logical in ${transpiled.ramUsage.overlayPhysicalBytes} physical)`);
-  }
-  for (const warning of transpiled.warnings || []) console.warn(`WARN ${warning}`);
+  printRamUsageAndWarnings(transpiled);
   const generatedAsm = generateAsm(project, transpiled.asmBody, transpiled.assets || [], transpiled.metadata || {});
 
   if (opts.asm !== undefined) {
