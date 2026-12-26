@@ -1262,7 +1262,7 @@ if Refresh then copy Tiles count 32 to vram.pattern + 256
 
 The guarded statement uses the same compiler implementation as its standalone form.
 This includes `put char`, `put ... count/frame`, `fill`, `print ... at`,
-`play sound`/`play sounds`, `play voxpcm`/`play tripcm`,
+`play sound`/`play sounds`, `play voxpcm`/`play tripcm`, `play pcm`/`stop pcm`,
 `set sprite`/`hide sprite`, `vpoke`, and `backdrop`.
 Only one statement is allowed in each branch; use a block `if` for multiple actions.
 
@@ -3377,6 +3377,35 @@ previous display/NMI state when it returns.
 
 See [ColecoVision frame, VRAM, and PSG timing](colecovision-frame-and-audio-timing.md)
 for OS7 channel ownership and measured DSound playback rates.
+
+### Non-blocking PCM during frame waits
+
+```basic
+asset Roar from "@project/roar.pcm4" codec raw
+play pcm Roar
+wait
+if pcm playing then wait
+stop pcm
+```
+
+`play pcm` starts or replaces a clip and returns immediately. The asset
+contains two unsigned SN76489 attenuation nibbles per byte, high nibble
+first. Zero is loudest and 15 is silent. For an inline data table or a
+shorter clip, supply the packed byte count with `play pcm Roar count N`.
+The compiler accepts this feature on standalone ColecoVision cartridges.
+Start and stop PCM in the main program or a subroutine it calls.
+
+The player, based on UNDERFOOT's PCM prototype, uses tone 3 and advances
+during `wait` and `wait N frames` with NMI enabled. Game logic and
+NMI-off waits pause the stream. The console reports a warning when PCM
+is used with input, pause, or menu waits that may pause playback.
+`wait 0` still returns immediately. `stop pcm` silences an active clip.
+
+OS7 music and effects can continue on tone 1, tone 2, and independent
+noise. During playback, tone 3 output is reserved for PCM. Noise clocked
+from tone 3 will follow the PCM carrier period. In Gearcoleco the
+uninterrupted pump emits one sample every 447 cycles, about 8 kHz.
+Game logic and VBlank work stretch the clip's wall-clock duration.
 
 Coleco BIOS sound indexes are `1..61`. The BIOS reserves index `62` for its
 special-effect state and index `63` for its free-area sentinel. The compiler

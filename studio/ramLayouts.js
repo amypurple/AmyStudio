@@ -235,6 +235,13 @@ export function buildColecoLegacyRuntimeMap(capabilities = null) {
     current += 2;
   }
 
+  if (caps.needsPcm) {
+    addresses.pcm_pointer = current;
+    addresses.pcm_remaining = current + 2;
+    addresses.pcm_carrier = current + 4;
+    reserved.push({ start: current, endExclusive: current + 9, label: "Amy PCM state and PSG carrier" });
+    current += 9;
+  }
   const lowRuntimeEnd = current;
 
   if (needsSprites) {

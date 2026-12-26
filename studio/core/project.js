@@ -1,6 +1,7 @@
 import { renderAlexisRuntime } from "./alexisRuntime.js?v=20261118-fujinet";
 import { getSplitLibraryCatalog, resolveSelectedLibModulesDetailed } from "./libraryModules.js";
 import { getRamLayout, buildColecoLegacyRuntimeMap } from "../ramLayouts.js";
+import { renderColecoPcmRuntime } from "./colecoPcmRuntime.js";
 import { inferAmyMemoryCapabilities, inferControllerBackendFromSource, stripAmyCommentsForCapabilityScan } from "./compilerFrontend.js?v=20260609-show-picture-nmi1";
 import { EOS_PUBLIC_VECTORS } from "./firmwareMaps.js";
 import { normalizeCompressionIncludes } from "./compressionIncludes.js";
@@ -1538,7 +1539,8 @@ function inferRuntimeCapabilities(project, asmBody, controllerUsageText = projec
   const needsControllers = usesJoypadVars;
   const needsSpinner = usesSpinner;
   const needsFrameCounter = usesFrameCounter || usesTinySound;
-  const needsNmiFlagShadow = !nativeEosTarget && usesNmiFlagShadow;
+  const needsPcm = /\bAMY_PCM_(?:START|STOP|REMAINING)\b/i.test(asmBody);
+  const needsNmiFlagShadow = !nativeEosTarget && (usesNmiFlagShadow || needsPcm);
   const needsVdpStatusShadow = usesVdpStatusShadow;
   const needsVdpGuardPending = /\bAMY_RELEASE_VDP_GUARD\b/.test(asmBody)
     || sourceMemoryCaps.needsVdpGuardPending;
@@ -1589,6 +1591,7 @@ function inferRuntimeCapabilities(project, asmBody, controllerUsageText = projec
     needsExomizer,
     needsUpkr,
     needsVoiceQueue,
+    needsPcm,
     needsEnlargePattern,
     soundAreaCount,
     needsNmiAckOnly,
@@ -1903,6 +1906,11 @@ function buildLegacyGeneratedHeaders(caps, symbolText = "", options = {}) {
       lines.push(`AMY_SOUND_AREA_COUNT EQU ${hex16(addr.sound_area_count)}`);
       lines.push(`AMY_SOUND_TABLE_POINTER EQU ${hex16(addr.sound_table_pointer)}`);
       lines.push(`AMY_SCREEN_VIEW_POINTER EQU ${hex16(addr.screen_view_pointer)}`);
+    }
+    if (caps.needsPcm) {
+      lines.push(`AMY_PCM_POINTER EQU ${hex16(addr.pcm_pointer)}`);
+      lines.push(`AMY_PCM_REMAINING EQU ${hex16(addr.pcm_remaining)}`);
+      lines.push(`AMY_PCM_CARRIER EQU ${hex16(addr.pcm_carrier)}`);
     }
     if (needsSprites) {
       lines.push(`AMY_SPRITE_COUNT EQU ${hex16(addr.sprite_count)}`);
@@ -2449,7 +2457,7 @@ function emitLegacyRuntime(lines, caps) {
     lines.push("        ld a,(AMY_SOUND_ENABLED)");
     lines.push("        or a");
     lines.push("        jr z,AMY_SKIP_SOUND_UPDATE");
-    lines.push("        call PLAY_SOUNDS");
+    lines.push(`        call ${caps.needsPcm ? "AMY_PCM_PLAY_SOUNDS" : "PLAY_SOUNDS"}`);
     lines.push("        call UPDATE_SOUND_ADDR");
     lines.push("AMY_SKIP_SOUND_UPDATE:");
   }
@@ -2737,9 +2745,15 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
   }
 
   if (alexisRuntime) {
-    lines.push(alexisRuntime);
+    // Preserve the regular frame count, fallback and controller-edge wrappers.
+    const runtime = runtimeCaps.needsPcm
+      ? alexisRuntime.replace(/(AMY_WAIT_FRAMES_SAFE_NMI_ON:\r?\n\s*xor a\r?\n\s*ld \(NMI_FLAG\),a)/i,
+          "$1\n    push de\n    push hl\n    call AMY_PCM_FRAME\n    pop hl\n    pop de\n    jr c,AMY_WAIT_FRAMES_SAFE_NMI_ON_DONE")
+      : alexisRuntime;
+    lines.push(runtime);
     lines.push("");
   }
+  if (runtimeCaps.needsPcm) lines.push(renderColecoPcmRuntime(runtimeCaps.needsSound), "");
 
   if (bundles.length) {
     lines.push("; --- Selected SDCC bundles ---");
@@ -2752,13 +2766,15 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
     lines.push("; --- Project assets ---");
     for (const assetPath of assets) {
       const safePath = assetPath.replace(/\\/g, "/");
-      lines.push(`${assetLabelForPath(safePath, assetDeclarations)}:`);
+      const assetLabel = assetLabelForPath(safePath, assetDeclarations);
+      lines.push(`${assetLabel}:`);
       const embeddedFile = embeddedProjectFiles.get(safePath);
       if (embeddedFile) {
         lines.push(...formatInlineDbLines(decodeProjectFileBytes(embeddedFile)));
       } else {
         lines.push(`    incbin "${safePath}"`);
       }
+      if (runtimeCaps.needsPcm) lines.push(`${assetLabel}_AMY_PCM_END:`);
     }
     lines.push("");
   }

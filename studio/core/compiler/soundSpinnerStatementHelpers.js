@@ -401,6 +401,25 @@ export function handleSoundSpinnerStatement({
     };
   }
 
+  const playPcm = line.match(/^play\s+pcm\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+count\s+(.+))?$/i);
+  const stopPcm = /^stop\s+pcm$/i.test(line);
+  if (playPcm || stopPcm) {
+    if (buildContext?.platform && buildContext.platform !== "colecovision-cartridge") {
+      return { ok: false, handled: true, log: `PCM requires a standalone ColecoVision cartridge: ${rawLine}` };
+    }
+    if (stopPcm) return { ok: true, handled: true, lines: ["    call AMY_PCM_STOP"] };
+    const label = resolveAddressSymbol(playPcm[1]);
+    const literalCount = playPcm[2] ? tryEvaluateCompileTimeNumericExpression(playPcm[2]) : null;
+    if (Number.isFinite(literalCount) && (!Number.isInteger(literalCount) || literalCount < 0 || literalCount > 65535)) {
+      return { ok: false, handled: true, log: `play pcm count must be 0..65535 packed bytes: ${rawLine}` };
+    }
+    const count = playPcm[2]
+      ? emitLoadInt16IntoHL(playPcm[2], "u16")
+      : [`    ld hl,${label}_AMY_PCM_END - ${label}`];
+    if (!count) return { ok: false, handled: true, log: `play pcm requires a 16-bit packed byte count: ${rawLine}` };
+    return { ok: true, handled: true, lines: [...count, "    ex de,hl", `    ld hl,${label}`, "    call AMY_PCM_START"] };
+  }
+
   // The language reference documents `halt` (stop until the next NMI). It is
   // the bare Z80 instruction: with NMI off it never returns, so `wait` is the
   // statement for ordinary frame timing.

@@ -1899,6 +1899,9 @@ function transpileAmyCoreOnce(sourceText, deps) {
     return { ok: false, asmBody: "", log: "partial sprite upload is not allowed in a project using sprites flicker" };
   }
   const inferredMemoryCaps = inferAmyMemoryCapabilities(lines.join("\n"), sourceHintsTinySound);
+  if (inferredMemoryCaps.needsPcm && buildContext?.platform && buildContext.platform !== "colecovision-cartridge") {
+    return { ok: false, asmBody: "", log: "PCM requires a standalone ColecoVision cartridge." };
+  }
   const tinySoundOnceEnabled = /^\s*play\s+song\s+[A-Za-z_][A-Za-z0-9_]*\s+once\s*(?:'.*)?$/im.test(lines.join("\n"));
   if ((inferredMemoryCaps.usesJoypadPressed1 || inferredMemoryCaps.usesJoypadPressed2
       || inferredMemoryCaps.usesJoypadReleased1 || inferredMemoryCaps.usesJoypadReleased2)
@@ -2168,6 +2171,10 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let expandDataValueToken = null;
   let flushDataBlock = null;
   const compilerWarnings = [];
+  if (inferredMemoryCaps.needsPcm && lines.some((line) =>
+    /(?:^|\bthen\s+|\belse\s+)\s*(?:wait\s+(?:key\b|[^'\r\n]*\bor\s+press\b)|pause\s+until\s+press\b|choose\s+(?:menu|keypad)\b)/i.test(line))) {
+    compilerWarnings.push("PCM advances during wait and wait N frames with NMI enabled. Input, pause and menu waits can pause the sample.");
+  }
   const compilerWarningSet = new Set();
   let vdpR1ModifierContexts = [];
   let knownVdpR1Value = null;
@@ -7296,6 +7303,17 @@ function transpileAmyCoreOnce(sourceText, deps) {
     localBytes: staticAbiLocalBytes,
     totalBytes: staticAbiParamBytes + staticAbiLocalBytes
   };
+
+  if (inferredMemoryCaps.needsPcm && onFrameHook) {
+    const analysis = analyzeStaticAbiEligibility(lines, { resolveInclude: resolveStaticAbiInclude });
+    const handlers = new Set([lowerName(onFrameHook.name), ...analysis.nmiReachable]);
+    for (const key of handlers) {
+      const routine = analysis.routines.get(key);
+      if (routine?.body.some((line) => /(?:^|\bthen\s+|\belse\s+)\s*(?:play|stop)\s+pcm\b/i.test(line))) {
+        return { ok: false, asmBody: "", log: `PCM playback commands must run outside on vblank. Move the command out of '${routine.name}'.` };
+      }
+    }
+  }
 
   // A FujiNet transaction from the NMI would interleave with one the main
   // program has in flight, so no NMI-driven path may contain one.

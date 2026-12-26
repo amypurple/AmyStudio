@@ -110,7 +110,7 @@ export function createInlineStatementCompiler(ctx) {
           : { ok: false, lines: [], log: vramPixelResult.log };
       }
     }
-    if (/^(?:play\s+(?:sounds?|voxpcm|tripcm)|stop\s+sound)\b/i.test(inlineStmt)) {
+    if (/^(?:play\s+(?:sounds?|voxpcm|tripcm|pcm)|stop\s+(?:sound|pcm))\b/i.test(inlineStmt)) {
       const soundResult = compileSoundSpinnerStatement?.(inlineStmt, rawLineText);
       if (soundResult?.handled) {
         return soundResult.ok
