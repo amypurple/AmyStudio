@@ -2190,6 +2190,57 @@ dropped VRAM writes over 640 frames. The measurement uses a dedicated
 scrolling scene. Account for any game logic, audio and sprite writes
 when budgeting a full game.
 
+### Raycast views
+
+`raycast view` casts 32 rays and stores a height and wall variant for each
+column in a named compiler-managed buffer. `draw columns` renders the
+buffer as 32 eight-pixel strips with pixel-height walls in Graphics Mode II.
+It draws the upper 20 tile rows on a hidden NAME page and presents them
+at the next vertical blank. The bottom four rows show the floor pattern.
+
+```amy
+u16 CameraX = $0180, CameraY = $0180
+u8 Heading = 0
+mode 2 screen
+screen on
+nmi off
+LookAround:
+raycast view map Room at CameraX, CameraY heading Heading into View
+draw columns View with variants WallColors
+inc Heading
+goto LookAround
+
+data Room bytes
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+  1,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,1
+  2,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,2
+  3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+end data
+data WallColors bytes
+  9,8,8,6,6,1, 7,5,5,4,4,1, 3,2,2,12,12,1
+  11,10,10,8,10,1, 15,14,14,14,14,1
+end data
+```
+
+Declare `Room` with `data Room bytes` followed by 32 bytes per row for
+3–32 rows. Tiles 0–4 are wall materials, and 255 is open space. Enclose
+the boundary with wall tiles. Position values are unsigned 8.8 tile
+coordinates, so `$0180` is tile 1 plus half a tile. Heading is an
+unsigned byte with east, south, west and north at 0, 64, 128 and 192.
+A camera inside a wall or outside the map produces an empty view.
+
+Declare `WallColors` as 30 palette nibbles in data bytes. In material
+order, supply the two alternating scanline colors for each of its three
+brightness variants, starting with the brightest. The renderer installs
+the variants on the first draw. It uses one column buffer and one wall
+palette per cartridge, with separate named maps allowed. Map and
+projection tables occupy fixed ROM space on MegaCart.
+
+Keep VDP NMI disabled while drawing. The renderer owns NAME pages
+`$1800` and `$1C00`, and the pattern and color tiles for the view.
+The first draw installs the wall patterns and restores the caller's
+display state when the completed page is ready.
+
 ### Graphics modes
 
 ```basic

@@ -2,6 +2,7 @@ import { analyzeStaticAbiEligibility } from "./staticAbiAnalysis.js?v=20261103-c
 import { createScrollHelpers } from "./scrollHelpers.js";
 import { createSampledVoiceHelpers } from "./sampledVoiceHelpers.js";
 import { lowerTimedQuanta } from "./timedQuantum.js";
+import { createRaycastHelpers } from "./raycastHelpers.js";
 import { requiredUserRamStart } from "../project.js?v=20260804-compact-asm-comments";
 import {
   handleFujinetStatement as defaultHandleFujinetStatement,
@@ -5355,6 +5356,17 @@ function transpileAmyCoreOnce(sourceText, deps) {
     loadByte: emitLoadInt8ValueInto,
     makeLabel: makeGeneratedLabel
   });
+  const raycast = createRaycastHelpers({
+    reserveRam,
+    loadWord: (value) => emitLoadInt16IntoHL(value, "uint16"),
+    loadByte: emitLoadInt8ValueInto,
+    constantValue: tryEvaluateCompileTimeNumericExpression,
+    dataBlocks,
+    fixedData: fixedRomData,
+    runtimeDeclarations,
+    runtimeInitRecords,
+    supported: ["colecovision-cartridge", "colecovision-megacart"].includes(buildContext?.platform ?? "colecovision-cartridge")
+  });
   for (let sourceLineNumber = 0; sourceLineNumber < lines.length; sourceLineNumber += 1) {
     activeSourceLineNumber = sourceLineNumber;
     const overlayDefinition = overlayDefinitions.get(sourceLineNumber);
@@ -6319,6 +6331,12 @@ function transpileAmyCoreOnce(sourceText, deps) {
         continue;
       }
 
+      const raycastStmt = raycast.compile(line, rawLine, currentGraphicsMode, nmiExplicitlyOff);
+      if (raycastStmt.handled) {
+        if (!raycastStmt.ok) return { ok: false, asmBody: "", log: raycastStmt.log };
+        body.push(...raycastStmt.lines);
+        continue;
+      }
       const scrollStmt = scroll.compile(line, rawLine, nmiExplicitlyOff);
       if (scrollStmt.handled) {
         if (!scrollStmt.ok) return { ok: false, asmBody: "", log: scrollStmt.log };
@@ -7388,6 +7406,17 @@ function transpileAmyCoreOnce(sourceText, deps) {
     }
   }
 
+  if (raycast.active && onFrameHook) {
+    const analysis = analyzeStaticAbiEligibility(lines, { resolveInclude: resolveStaticAbiInclude });
+    const handlers = new Set([lowerName(onFrameHook.name), ...analysis.nmiReachable]);
+    for (const key of handlers) {
+      const routine = analysis.routines.get(key);
+      if (routine?.body.some((line) => /^\s*(?:raycast\s+view|draw\s+columns)\b/i.test(line))) {
+        return { ok: false, asmBody: "", log: `Raycasting must run outside on vblank. Move the command out of '${routine.name}'.` };
+      }
+    }
+  }
+
   // A FujiNet transaction from the NMI would interleave with one the main
   // program has in flight, so no NMI-driven path may contain one.
   if (buildContext?.capabilities?.includes("fujinet") || buildContext?.singleSourceBankedSubs) {
@@ -7565,6 +7594,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
 
   const scrollError = scroll.finish();
   if (scrollError) return { ok: false, asmBody: "", log: scrollError };
+  const raycastError = raycast.finish();
+  if (raycastError) return { ok: false, asmBody: "", log: raycastError };
   sampledVoice.finish();
   return finalizeAmyTranspile({
     state: {

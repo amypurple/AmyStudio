@@ -185,6 +185,8 @@ export const AMY_AUTOCOMPLETE = [
   ["on vblank GameTick", "Call one parameterless Amy sub from the generated VBlank NMI wrapper"],
   [`include asm "@project/my_engine.inc"`, "Include an external ASM/data file at this source position"],
   ["asm relax {", "Allow only range-proven JP-to-JR shortening in this ASM block"],
+  ["raycast view map Room at X, Y heading H into View", "Cast 32 rays from a camera in 8.8 tile coordinates"],
+  ["draw columns View with variants WallColors", "Present a raycast view with a double-buffered Graphics II draw"],
   ["timed asm quantum 93 using Emit {", "Budget each assembly work interval and schedule a counted sample slot"],
   [".quantum", "Pad the current interval and emit the sample slot"],
   [".timed", "Begin a cycle-sensitive subsection inside asm relax"],
