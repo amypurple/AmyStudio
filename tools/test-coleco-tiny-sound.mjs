@@ -41,7 +41,8 @@ assert.ok(decoded.commands.every((command) => Number.isInteger(command.startFram
 assert.equal(decoded.commands.at(-1).startFrame, decoded.totalFrames);
 assert.match(describeTinySoundCommand(decoded.commands[1]), /Hz/);
 assert.equal(tinyNoteIndex(0x1f), 55, "ordinary note follows the runtime's code-minus-four indexing");
-assert.equal(tinyNoteIndex(0x40), 9, "note indexing wraps the low six bits like the runtime");
+assert.equal(tinyNoteIndex(0x3c), 113, "the highest supported plain note uses the extended table");
+assert.equal(tinyNoteIndex(0x84), 1, "vibrato leaves the base pitch index intact");
 assert.equal(tinyNoteHasArpeggio(0x40), false);
 assert.equal(tinyNoteHasArpeggio(0x44), true);
 assert.equal(tinyNoteHasArpeggio(0x80), true);

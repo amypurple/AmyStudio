@@ -3466,6 +3466,59 @@ previous display/NMI state when it returns.
 See [ColecoVision frame, VRAM, and PSG timing](colecovision-frame-and-audio-timing.md)
 for OS7 channel ownership and measured DSound playback rates.
 
+### Tiny Sound text scores
+
+Use the score encoder based on UNDERFOOT's music tool to turn a text
+arrangement into an Amy sound table and song schedule. It uses the
+existing OS7 Tiny Sound runtime and needs Python 3.
+
+```text
+table StageMusic
+inst soft atn=5 step=1 vals=3 per=2 first=2
+tiny First ch=1 tempo=4 bar=4
+  @soft C4:2 -:2 |
+echo Second ch=2 of=First delay=1
+song StageTune barframes=16
+  row 1b First Second
+  stop
+```
+
+```powershell
+python tools/audio/tinymusic.py score.txt -o music.alexis --report score-report.txt
+Get-Content main.alexis,music.alexis | Set-Content combined.alexis -Encoding utf8
+node tools/amyc.mjs combined.alexis --output combined.rom
+```
+
+Put the playback commands in `main.alexis`. The generated source
+defines the table, the schedule and `SndAreas` for your arrangement.
+
+```basic
+set sound table StageMusic areas SndAreas
+screen on
+play song StageTune
+wait 24 frames
+```
+
+A Tiny pattern uses channel 1 or 2. `tempo` is frames per step. A note
+such as `C4:2` lasts two steps. `-` is a rest, `.` holds the
+previous note, and `|` checks the bar length. `@instrument` selects an
+envelope. The tool also accepts two-note arpeggios, vibrato, delayed
+vibrato, portamento, falls and frame chords. Run `python tools/audio/tinymusic.py --help`
+for the command options. The encoder source lists the full score syntax.
+[Tiny Sound text score encoder](../tools/audio/tinymusic.py)
+
+Use `pitch` for muted tone 3 and `noise` for periodic bass and drums.
+A row can use up to four distinct lanes and must contain a whole number
+of repeats of each selected pattern. Use `mark` before a row to set
+the restart point of a `loop` schedule. End a finite schedule with
+`stop`. An optional `effects` section uses the existing
+`os7music.py` effect syntax. The encoder reserves higher-priority OS7
+areas for effects and rejects tables beyond 61 sound entries.
+
+`--model model.json` emits the predicted frame state and schedule
+for testing, and `--report` records frames, areas and encoded byte
+counts. The score's timing follows the console's video frame rate.
+
 ### Non-blocking PCM during frame waits
 
 ```basic
