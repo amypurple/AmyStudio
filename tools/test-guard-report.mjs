@@ -58,8 +58,8 @@ try {
   assert.equal(report.totals.guardedStatements, 8);
   assert.equal(report.totals.siteBytes, 6 + 4 + 5, "one shared wrapper, the zero-count test, the wait");
   const helper = (name) => report.helpers.find((entry) => entry.name === name)?.bytes;
-  assert.equal(helper("AMY_RELEASE_VDP_GUARD"), 22, "helper sizes come from the linked symbols");
-  assert.equal(helper("AMY_VRAM_SET_WRITE_ADDR"), 16);
+  assert.equal(helper("AMY_RELEASE_VDP_GUARD"), 16, "helper sizes come from the linked symbols");
+  assert.equal(helper("AMY_VRAM_SET_WRITE_ADDR"), 15);
   assert.deepEqual(report.nmiMarkerTest, { bytes: 14, cyclesPerFrame: 35, ramBytes: 1 });
   assert.match(reported.output, /line 11: copy Row32 count 32 to vram\.name \+ 64\n\s+wrapper: managed VRAM wrapper/, "console form");
   assert.match(reported.output, /-> raw copy Row32 count 32 to vram\.name \+ 64/);
@@ -94,6 +94,38 @@ try {
   assert.deepEqual(rawReport.lines.map((entry) => entry.line), [10, 17], "after taking every suggestion only the wait and the register write remain");
   assert.equal(/AMY_VRAM_BEGIN|AMY_VPOKE\b|AMY_PUT_AT_NMI/.test(rawBuilt.asm), false);
   assert.ok(rawBuilt.rom.length < plain.rom.length, `ROM ${plain.rom.length} -> ${rawBuilt.rom.length} bytes`);
+
+  // The additions of the repairs and machine-level series are in the report, with their measured
+  // costs: the guarded interrupt-off write in front of a mode statement (3 bytes, 207 cycles),
+  // the guarded vdp register (11 cycles; register 1: 16 bytes for the run-time test, raw form
+  // offered), and what happens to a VBlank that arrives inside a marker.
+  const stageOne = (hook) => `u8 V = 1\n${hook ? "on vblank Hook\n" : ""}text screen\nscreen on\nTop:\n  wait\n  Redraw\n  wait\n  Redraw\n  goto Top\nsub Redraw:\n  vdp register 7 = $F4\n  vdp register 1 = $E2\n  mode 2 screen\n  nmi on\n  vpoke vram.name + 5, V\n  nmi off\n  put char 65 at 3,3\n  nmi on\nend sub\n${hook ? "sub Hook:\n  V = V + 1\nend sub\n" : ""}`;
+  const stageJson = join(temp.dir, "stage-one.json");
+  const stageBuilt = build(temp.dir, "stage-one", stageOne(false), { extraArgs: ["--guard-report", "--guard-report-json", stageJson] });
+  const stageReport = JSON.parse(readFileSync(stageJson, "utf8"));
+  const stageLine = (text) => stageReport.lines.find((entry) => entry.statement === text)?.guards || [];
+  const modeGuard = stageLine("mode 2 screen").find((guard) => guard.routine === "AMY_DISABLE_NMI");
+  assert.deepEqual([modeGuard?.kind, modeGuard?.siteBytes, modeGuard?.cycles, modeGuard?.raw], ["register", 3, 207, null], JSON.stringify(stageLine("mode 2 screen")));
+  assert.match(modeGuard.instead, /guard off/);
+  const reg7 = stageLine("vdp register 7 = $F4")[0];
+  assert.deepEqual([reg7?.routine, reg7?.siteBytes, reg7?.cycles, reg7?.raw], ["AMY_VDP_WRITE_REG", 0, 11, "raw vdp register 7 = $F4"]);
+  const reg1 = stageLine("vdp register 1 = $E2")[0];
+  assert.deepEqual([reg1?.routine, reg1?.siteBytes, reg1?.raw], ["AMY_VDP_WRITE_REG", 16, "raw vdp register 1 = $E2"]);
+  assert.equal(stageReport.lines.some((entry) => entry.statement === "nmi off" && entry.guards.some((guard) => guard.routine === "AMY_DISABLE_NMI")), false, "nmi off is the statement's own work, not a guard");
+  assert.equal(stageReport.lines.some((entry) => entry.statement === "put char 65 at 3,3" && entry.guards.some((guard) => guard.kind === "wrapper")), false);
+  assert.equal(stageReport.deferredFrame, "served");
+  assert.match(stageBuilt.output, /a VBlank that arrives inside a marker is served when the marker is released/);
+  assert.equal(stageReport.helpers.find((helper) => helper.name === "AMY_RELEASE_VDP_GUARD")?.bytes, 16, "the release routine with the deferred frame service is 16 bytes");
+  // The sizes the report reads from the symbols are the ones in the listing.
+  assert.match(stageBuilt.asm, /AMY_RELEASE_VDP_GUARD:[\s\S]{0,260}jp Nmi/);
+  const hookJson = join(temp.dir, "stage-one-hook.json");
+  const hookBuilt = build(temp.dir, "stage-one-hook", stageOne(true), { extraArgs: ["--guard-report", "--guard-report-json", hookJson] });
+  assert.equal(JSON.parse(readFileSync(hookJson, "utf8")).deferredFrame, "skipped");
+  assert.match(hookBuilt.output, /only acknowledged: this program has an on vblank sub or 120 colours/);
+  // Taking the raw forms and a guard off region removes every one of them.
+  const openJson = join(temp.dir, "stage-one-open.json");
+  build(temp.dir, "stage-one-open", stageOne(false).replace("sub Redraw:\n", "sub Redraw:\n  guard off\n"), { extraArgs: ["--guard-report-json", openJson] });
+  assert.deepEqual(JSON.parse(readFileSync(openJson, "utf8")).lines.filter((entry) => entry.guards.some((guard) => guard.guard)).map((entry) => entry.statement), ["wait", "wait"]);
 
   // A program with nothing guarded says so.
   const none = build(temp.dir, "none", 'text screen\nprint at 1,1, "HI"\nL:\ngoto L\n'.replace("print", "raw print"), { extraArgs: ["--guard-report"] });

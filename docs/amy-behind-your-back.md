@@ -24,6 +24,7 @@ new figure with its own mark.
 | **TA** | Tiers audit of 2026-12-26 (persona test programs; cycles per frame handler measured from the NMI entry to its return). |
 | **RP** | Guard repairs of 2026-12-26: each statement moved one CPU cycle at a time across the VBlank (0 corrupted runs of 17,100 after the repairs), cycles counted between two markers. |
 | **PN** | Machine-level forms of 2026-12-26 (`on nmi ... raw`, `startup skip`, `controllers manual`, `service vblank`, `vdp register`): cycles from the emulator clock. |
+| **RF** | Raw forms of 2026-12-26: bytes at the statement and cycles of one execution right after `wait`, printed by `tools/test-raw-vram-forms.mjs --table` and `tools/test-raw-flush-vram.mjs --table`. |
 | **here** | Measured while writing or updating this page, by compiling the fixture shown or by the test named. |
 | **read** | Read in the generated listing or the runtime source; not timed. |
 

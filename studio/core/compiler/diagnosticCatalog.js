@@ -67,6 +67,7 @@ export const DIAGNOSTIC_CATALOG = Object.freeze([
   { code: "B208", voice: "hint", level: "beginner", severity: "warning", title: "number too large for the variable" },
   { code: "B209", voice: "hint", level: "game", severity: "warning", title: "screen statements before the screen mode are undone" },
   { code: "B210", voice: "hint", level: "beginner", severity: "warning", title: "joystick read in a program that never refreshes it" },
+  { code: "B211", voice: "hint", level: "beginner", severity: "warning", title: "raw or guard off in a program that never makes a safe moment for it" },
 
   // --- machine notes (existing warnings, now coded) -------------------------
   { code: "M101", voice: "note", level: "machine", severity: "warning", title: "display on leaves the VBlank interrupt off" },
@@ -87,6 +88,8 @@ export const DIAGNOSTIC_CATALOG = Object.freeze([
   { code: "M204", voice: "note", level: "machine", severity: "note", title: "controllers manual: the handler no longer polls" },
   { code: "M205", voice: "note", level: "machine", severity: "note", title: "service or poll statement where the frame handler may also run" },
   { code: "M206", voice: "note", level: "machine", severity: "note", title: "statements compiled with the VDP guard in a program that keeps the interrupt off" },
+  { code: "M207", voice: "note", level: "machine", severity: "note", title: "raw forms and guard off regions: what is no longer protected, and what the programmer guarantees" },
+  { code: "M208", voice: "note", level: "machine", severity: "note", title: "pcm manual: wait no longer feeds the PCM clip" },
   { code: "M299", voice: "note", level: "machine", severity: "note", title: "uncatalogued compiler note" },
 
   // --- machine-level forms: refusals (errors) -------------------------------
@@ -95,7 +98,14 @@ export const DIAGNOSTIC_CATALOG = Object.freeze([
   { code: "M303", voice: "note", level: "machine", severity: "error", title: "on vblank saving: register list" },
   { code: "M304", voice: "note", level: "machine", severity: "error", title: "controllers manual: nothing polls, or an input wait cannot be served" },
   { code: "M305", voice: "note", level: "machine", severity: "error", title: "vdp register / poll vdp status: operand" },
-  { code: "M306", voice: "note", level: "machine", severity: "error", title: "machine-level form in the wrong place or on the wrong target" }
+  { code: "M306", voice: "note", level: "machine", severity: "error", title: "machine-level form in the wrong place or on the wrong target" },
+  { code: "M307", voice: "note", level: "machine", severity: "error", title: "raw: the statement has no unguarded form" },
+  { code: "M308", voice: "note", level: "machine", severity: "error", title: "raw: operand out of range (the raw form does no run-time check)" },
+  { code: "M309", voice: "note", level: "machine", severity: "error", title: "raw update sprites with sprites flicker" },
+  { code: "M310", voice: "note", level: "machine", severity: "error", title: "paced clause where it has no meaning" },
+  { code: "M311", voice: "note", level: "machine", severity: "error", title: "draw columns and raw draw columns in one cartridge" },
+  { code: "M312", voice: "note", level: "machine", severity: "error", title: "pcm manual / pump pcm: place or count" },
+  { code: "M313", voice: "note", level: "machine", severity: "error", title: "inline ASM directive that the assembler would skip without a message (cond, endc, end)" }
 ]);
 
 const BY_CODE = new Map(DIAGNOSTIC_CATALOG.map((entry) => [entry.code, entry]));

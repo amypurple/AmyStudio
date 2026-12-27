@@ -179,7 +179,7 @@ const AMY_AUTOCOMPLETE_DETAIL_OVERRIDES = new Map([
 // label for the editor and the docs; it changes nothing in the compiler.
 export const AUTOCOMPLETE_LEVELS = Object.freeze(["beginner", "game", "machine"]);
 
-const MACHINE_ENTRY = /^(?:vpoke|vpeek|nmi\s|display\s|screen on no nmi|on vblank|halt$|asm\b|timed asm|call asm|include\b|psg\s|ay write|ay read|sound runtime|set sound table \w+ areas|mode 2 screen|picture screen|graphics mode|set default name table|set sprite pattern table|bank\b|call bank|import fixed|copy .*\bto vram\.|fill .*\bto vram\.|merge\b|flush vram|update sprites from|notes off|peek|poke|debug breakpoint|test checkpoint|memory\b)|\bvram\.|\bat \$[0-9A-Fa-f]{4}\b|\balign \d|\baddress of\b|\bin fixed\b|vdp\.status|^.*=\s*peek\(/i;
+const MACHINE_ENTRY = /^(?:raw\s+(?:copy|fill|vpoke|vpeek|put|print|update sprites|define|decompress|flush vram|draw columns|vdp register)|guard (?:on|off)$|pcm manual$|pump pcm\b|on nmi\b|controllers manual$|poll controllers$|poll vdp status|service (?:vblank|sound)$|startup (?:minimal|skip)\b|vdp register\b|vpoke|vpeek|nmi\s|display\s|screen on no nmi|on vblank|halt$|asm\b|timed asm|call asm|include\b|psg\s|ay write|ay read|sound runtime|set sound table \w+ areas|mode 2 screen|picture screen|graphics mode|set default name table|set sprite pattern table|bank\b|call bank|import fixed|copy .*\bto vram\.|fill .*\bto vram\.|merge\b|flush vram|update sprites from|notes off|peek|poke|debug breakpoint|test checkpoint|memory\b)|\bvram\.|\bat \$[0-9A-Fa-f]{4}\b|\balign \d|\baddress of\b|\bin fixed\b|vdp\.status|^.*=\s*peek\(/i;
 const BEGINNER_ENTRY = /^(?:text screen|screen on$|screen off$|cls$|print at \d+,\d+, "|print centered at|wait$|wait \d+ frames?$|wait fire$|beep\b|goto \w+$|loop forever|if joypad\(1\)\.(?:left|right|up|down|fire)(?:\.pressed)? then|u8 \w+ = \d+$|u16 \w+ = \d+$|u8 Counter = 0, Limit = 10|for I = \d+ to \d+$|next(?: I)?$|if .* then$|end if$|else$|inc \w+$|dec \w+$|set sprite count \d+$|set sprite \d+ to |update sprites$|sprites 16x16|sprites 8x8|backdrop \w+$|put char|hints off|quiet B)/i;
 
 const NOT_BEGINNER = /\b(?:voice|pcm|action|button[1-4]|released|Counter32)\b/i;
@@ -211,6 +211,7 @@ export const AMY_AUTOCOMPLETE = [
   ["startup skip sound, video", "Advanced: skip chosen start-up steps: interrupts, sound, video, ram"],
   ["vdp register 7 = $F4", "Advanced: write one VDP register through OS7, keeping the register copies coherent"],
   ["vdp register 7 = Colour direct", "Advanced: write one VDP register with two port writes, no BIOS call (cycle-exact)"],
+  ["raw vdp register 7 = Colour", "Advanced: the same two port writes as 'direct', in the raw family's spelling; no guard, no BIOS call"],
   ["poll vdp status into Flags", "Advanced: read the VDP status port now; clears the frame, fifth-sprite and collision flags"],
   ["poll vdp status", "Advanced: read and discard the VDP status port (acknowledges the frame interrupt)"],
   [`include asm "@project/my_engine.inc"`, "Include an external ASM/data file at this source position"],

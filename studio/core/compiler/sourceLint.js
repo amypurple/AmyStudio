@@ -72,7 +72,7 @@ export function lintAmySource(sourceText, { stripComment, machine = null } = {})
   // Machine-level forms: the programmer owns the NMI, the frame services or the VDP registers.
   // Advice about when to wait or how the picture is switched on is not for these programs.
   const machineLevel = Boolean(machine && (machine.ownsNmi || machine.savingHook || machine.controllersManual
-    || machine.servesItself || machine.pollsStatus || machine.writesRegisters));
+    || machine.servesItself || machine.pollsStatus || machine.writesRegisters || machine.rawForms || machine.pcmManual));
   const proTiming = machineLevel || statements.some(({ text }) => /^(?:nmi\s+off|disable\s+nmi|screen\s+on\s+no\s+nmi|on\s+vblank\b|timed\s+asm\b|sound\s+runtime\s+off)/i.test(text));
 
   // --- B201: play sound / play song with no sound table ---------------------
@@ -107,6 +107,25 @@ export function lintAmySource(sourceText, { stripComment, machine = null } = {})
       "Nothing in this program switches the picture on, so the TV stays blank. Write \"screen on\" after the lines that prepare the screen.",
       "screen on",
       "No 'screen on' or 'display on' statement: VDP register 1 keeps the blanked mode baseline.");
+  }
+
+  // --- B211: raw forms in a program that never makes a safe moment for them ----
+  // The beginner wording of note M207, for the one case that is clear from the source alone:
+  // the protection is switched off and nothing in the program waits for a picture, runs in the
+  // VBlank routine or switches the interrupt or the display off.
+  if (machine?.rawForms && !hasAsm) {
+    const makesWindow = statements.some(({ text }) => /^(?:on\s+(?:vblank|frame|nmi)\b|nmi\s+off$|disable\s+nmi$|screen\s+off$|display\s+off\b|screen\s+on\s+no\s+nmi$)/i.test(text)
+      || /^(?:wait\b|halt$|service\s+vblank$|poll\s+vdp\s+status\b)/i.test(inlineBody(text)));
+    const first = statements.find(({ text }) => /^guard\s+off$/i.test(text) || /^raw\s+\S/i.test(inlineBody(text)));
+    if (!makesWindow && first) {
+      const isRegion = /^guard\s+off$/i.test(first.text);
+      add("B211", first.number,
+        isRegion
+          ? "\"guard off\" switches off the protection Amy puts around drawing, and nothing in this program chooses a safe moment for it. Now and then a letter or a tile will land in the wrong place. Take the \"guard off\" line out, or draw right after a \"wait\"."
+          : "The word \"raw\" switches off the protection Amy puts around this line, and nothing in this program chooses a safe moment for it. Now and then a letter or a tile will land in the wrong place. Take the word \"raw\" out, or draw right after a \"wait\".",
+        isRegion ? null : inlineBody(first.text).replace(/^raw\s+/i, "").replace(/\s+paced(?:\s+after\s+.+)?$/i, ""),
+        "Raw forms and guard off regions send the VDP address bytes and data with no VRAM wrapper and no $701F marker. With the VBlank interrupt on and no wait, hook, nmi off or display off anywhere in the source, an NMI can arrive between the two control-port bytes of a statement.");
+    }
   }
 
   // --- per-statement checks ---------------------------------------------------

@@ -5,6 +5,7 @@
 // The core keeps producing its messages; nothing here touches generated code.
 
 import { DIAGNOSTIC_CATALOG, getDiagnosticInfo, isDiagnosticCode } from "./diagnosticCatalog.js";
+import { RAW_STATEMENT } from "./rawFormHelpers.js";
 import { explainAssemblerError, explainTranspileError, listStatementLines, splitSourceLines } from "./beginnerHints.js";
 import { lintAmySource } from "./sourceLint.js";
 
@@ -215,7 +216,9 @@ const MACHINE_NOTE_PATTERNS = [
   ["M203", /^on vblank \S+ saving .*?\(line (\d+)\):/i],
   ["M204", /^controllers manual\b/i],
   ["M205", /^line (\d+): '(?:poll controllers|service vblank|service sound)' runs work that the frame handler also does/i],
-  ["M206", /^line (\d+): \d+ statement\(s\) .*are compiled with the VDP guard/i]
+  ["M206", /^line (\d+): \d+ statement\(s\) .*are compiled with the VDP guard/i],
+  ["M207", /^line (\d+): raw forms: /i],
+  ["M208", /^pcm manual \(line (\d+)\):/i]
 ];
 
 function translateMachineNote(text, statements) {
@@ -241,7 +244,15 @@ const MACHINE_ERROR_PATTERNS = [
   ["M302", /\bon nmi \S+ raw\b|Expected 'on nmi SubName raw'|from the NMI handler while it waits|'wait' sees a new frame through NMI_FLAG/i],
   ["M304", /^(?:Line \d+: )?controllers manual:|with 'controllers manual' nothing refreshes/i],
   ["M305", /\bvdp register (?:needs|value)|poll vdp status into needs/i],
-  ["M306", /is a whole-program declaration and must be written at top level|is an OS7 cartridge form and is not available|needs the OS7 cartridge runtime and is not available/i]
+  ["M306", /is a whole-program declaration and must be written at top level|is an OS7 cartridge form and is not available|needs the OS7 cartridge runtime and is not available/i],
+  // Raw forms (rawFormHelpers.js, scrollHelpers.js, raycastHelpers.js, transpileAmyCore.js).
+  ["M310", /\bpaced after N is available for|\braw vdp register takes no paced clause|\braw flush vram paced after N needs a byte count/i],
+  ["M307", /\braw has no unguarded form for this statement/i],
+  ["M308", /\braw fill needs a count from|\braw put char needs a column from/i],
+  ["M309", /\braw update sprites sends the table in its own order/i],
+  ["M311", /\bUse either draw columns or raw draw columns in one cartridge/i],
+  ["M312", /\bpcm manual is a declaration|\bpump pcm (?:needs|takes) a count of byte pairs/i],
+  ["M313", /\binline ASM: '(?:cond|endc|end)' is not carried out by the assembler/i]
 ];
 
 export function machineErrorCode(log) {
@@ -367,6 +378,9 @@ export function describeMachineLevelSource(statements) {
     startupSkip: has(/^startup\s+(?:minimal|skip\b)/i),
     servesItself: has(/(?:^|\bthen\s+|\belse\s+)(?:service\s+(?:vblank|sound)|poll\s+controllers)$/i),
     pollsStatus: has(/(?:^|\bthen\s+|\belse\s+)poll\s+vdp\s+status\b/i),
-    writesRegisters: has(/(?:^|\bthen\s+|\belse\s+)vdp\s+register\b/i)
+    writesRegisters: has(/(?:^|\bthen\s+|\belse\s+)(?:raw\s+)?vdp\s+register\b/i),
+    // Raw forms: `raw <statement>`, a `guard off` region, a manual PCM pump.
+    rawForms: has(new RegExp(`(?:^|\\bthen\\s+|\\belse\\s+)raw\\s+${RAW_STATEMENT.source.replace(/^\^/, "")}`, "i")) || has(/^guard\s+off$/i),
+    pcmManual: has(/^pcm\s+manual$/i) || has(/(?:^|\bthen\s+|\belse\s+)pump\s+pcm\b/i)
   };
 }

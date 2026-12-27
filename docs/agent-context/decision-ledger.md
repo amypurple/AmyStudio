@@ -1,5 +1,21 @@
 # Decision Ledger
 
+## Tiers and raw forms follow-up
+
+The VRAM table fill keeps the destination in HL when loading a 16-bit count
+and preserves HL around computed count expressions. Inline ASM repeat and
+macro bodies retain source comments without duplicating debug marker labels.
+The sprite upload path now links the same deferred VBlank release routine as
+other guarded transfers, with the existing custom-hook and 120-colour
+exceptions. Regression coverage lives in `tools/test-fill-to-vram-variable-count.mjs`,
+`tools/test-inline-asm-rept.mjs`, and `tools/test-vdp-guard-deferred-frame-service.mjs`.
+
+The Off catalogue audit passed all 908 entries, including one delegated
+MegaCart project validated separately. Across the 907 flat ROMs, 641 changed
+size and the total decreased by 3,926 bytes from the display-off baseline.
+The deferred VBlank sweep passed all 10,620 runs. The existing display-off
+test still matched all 2,965 VDP port accesses.
+
 ## GearColeco 1.8.3 WASM
 
 Rebuilt Claude's timing-enabled GearColeco 1.8.3 port with Emscripten 4.0.10.

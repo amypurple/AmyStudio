@@ -12,7 +12,7 @@ import {
   MACHINE_STATEMENT_GATE
 } from "./machineStatementHelpers.js";
 import { checkMachineContract } from "./machineContract.js";
-import { createRawFormHelpers, markRawForms, parseRawMarker, unmarkRawText, RAW_STATEMENT } from "./rawFormHelpers.js";
+import { createRawFormHelpers, markRawForms, parseRawMarker, unmarkRawText, RAW_STATEMENT, OWNED_NMI_PLAIN_STATEMENT, ownedNmiMarkerUnread } from "./rawFormHelpers.js";
 import { describeGuards, guardCommentLines } from "./guardReport.js";
 import { requiredUserRamStart } from "../project.js?v=20260804-compact-asm-comments";
 import { applyAmyDiagnostics, readQuietDirectives } from "./diagnostics.js";
@@ -1960,6 +1960,9 @@ function transpileAmyCoreOnce(sourceText, deps) {
   // setting the marker would protect nothing, so statements are compiled in
   // their plain OS7 form (see applyVdpRegisterGuardPolicy, finishVramGuardChunk).
   const vdpMarkerUnread = Boolean(machine.rawNmi) && !machine.mentionsVdpGuardMarker;
+  // With nobody to read the marker, the statements that carry it inside their runtime routine
+  // are compiled as their paced raw twins (see OWNED_NMI_PLAIN_STATEMENT).
+  const ownedNmiPlainRouting = vdpMarkerUnread && ownedNmiMarkerUnread(sourceText);
   const sampledVoicePlatform = !buildContext?.platform || ["colecovision-cartridge", "colecovision-megacart"].includes(buildContext.platform);
   if (inferredMemoryCaps.needsPcm && buildContext?.platform && buildContext.platform !== "colecovision-cartridge"
     && !(inferredMemoryCaps.needsSampledVoice && sampledVoicePlatform)) {
@@ -2287,7 +2290,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let startupNmiOff = !startupStartIsCalled;
   let startupLoopDepth = 0;
   let startupNmiOffAtLine = false;
-  const STARTUP_DECLARATION = /^(?:project|memory|cartridge|const|data|record|end\s+record|type|local|u8|i8|u16|i16|u32|i32|bcd|bool|boolean|fixed|ufixed|fixed32|fx16|fp5|float|string|asset\s+[A-Za-z_]\w*\s+from|on\s+(?:vblank|frame)\s+[A-Za-z_]\w*|on\s+nmi\s+[A-Za-z_]\w*\s+raw|controllers\s+(?:manual|automatic)|startup\s+(?:minimal|skip)|timer\s+[A-Za-z_]\w*\s+(?:every|after)|bank\s+rom\s+\d+)\b/i;
+  const STARTUP_DECLARATION = /^(?:project|memory|cartridge|const|data|record|end\s+record|type|local|u8|i8|u16|i16|u32|i32|bcd|bool|boolean|fixed|ufixed|fixed32|fx16|fp5|float|string|asset\s+[A-Za-z_]\w*\s+from|on\s+(?:vblank|frame)\s+[A-Za-z_]\w*|on\s+nmi\s+[A-Za-z_]\w*\s+raw|controllers\s+(?:manual|automatic)|startup\s+(?:minimal|skip)|timer\s+[A-Za-z_]\w*\s+(?:every|after)|bank\s+rom\s+\d+|strip\s+[A-Za-z_]\w*\s+from|shifted\s+tiles\s+[A-Za-z_]\w*\s+from|guard\s+(?:on|off)$|pcm\s+manual$)\b/i;
   const STARTUP_SAFE_STATEMENT = new RegExp(`^(?:${[
     "text\\s+screen", "tile\\s+screen(?:\\s+shared)?", "mode\\s+2\\s+screen", "picture\\s+screen", "multicolor\\s+screen",
     "bitmap\\s+screen(?:\\s+color\\s+[^()]+)?", "graphics\\s+[^()]+", "backdrop\\s+[^()]+", "print\\s+[^()]+", "cls(?:\\s+with\\s+[^()]+)?",
@@ -2393,6 +2396,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let guardOffRoutine = false;      // `guard off` inside a routine: until `guard on` or the routine's end
   let rawFormsSeen = 0;
   let pcmManualDeclared = false;
+  const rawNoteLines = { unpaced: [], paced: [], regions: [], pcmManual: 0 };
   // Display known off, lexically: from `screen off` / `display off` written at the top level of a
   // routine (not under an if or in a loop) until anything that could turn the display back on or
   // move control: `screen on`, `display on`, a mode statement, a label, a call, inline ASM, the
@@ -5671,9 +5675,18 @@ function transpileAmyCoreOnce(sourceText, deps) {
       })()),
       supportsColecoBios: !buildContext || buildContext.capabilities?.includes("os7"),
       guardRegisterWrite: !nmiKnownOffNow() && !vdpMarkerUnread,
+      forceDirect: rawFormNow !== null,
       makeLabel: (tag) => makeGeneratedLabel(tag)
     });
     if (!result.handled || !result.ok) return result;
+    if (rawFormNow !== null && result.kind === "vdp-register") {
+      // `raw vdp register` / a register write in a `guard off` region: the direct form, two port
+      // writes. The bytes of a register write cannot be paced, so the clause is refused.
+      if (rawFormNow.explicit && rawFormNow.mode !== "fast") {
+        return { ok: false, handled: true, log: `raw vdp register takes no paced clause: a register write is two control-port bytes, there is nothing to pace: ${unmarkRawText(statementRawLine).trim()}` };
+      }
+      rawFormHandledSpecially = true;
+    }
     if (result.guarded) result.lines = applyVdpRegisterGuardPolicy(result.lines, false);
     const nmiKnownOff = knownVdpR1Value !== null && (knownVdpR1Value & 0x20) === 0;
     machineStatementSites.push({ kind: result.kind, line: lineNumber, nmiKnownOff, lexicalNmi: machineLexicalNmi, proc: currentProc || null });
@@ -5799,6 +5812,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     // routine; outside any routine it is the default for everything below, routines included.
     if (/^guard\s+(?:on|off)$/i.test(line) && !inAsm && !inData) {
       const off = /off$/i.test(line);
+      if (off) rawNoteLines.regions.push(sourceLineNumber + 1);
       if (currentProc || currentFunction) guardOffRoutine = off;
       else { guardOffDefault = off; guardOffRoutine = off; }
       continue;
@@ -5807,7 +5821,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     // `pcm manual`: `wait` no longer pumps the playing clip; the program calls `pump pcm`.
     if (/^pcm\s+manual$/i.test(line) && !inAsm && !inData) {
       if (currentProc || currentFunction) return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: pcm manual is a declaration; write it at top level: ${rawLine}` };
-      if (!pcmManualDeclared) { pcmManualDeclared = true; declarations.push("AMY_PCM_MANUAL EQU 1"); }
+      if (!pcmManualDeclared) { pcmManualDeclared = true; rawNoteLines.pcmManual = sourceLineNumber + 1; declarations.push("AMY_PCM_MANUAL EQU 1"); }
       continue;
     }
     // `pump pcm N`: play up to N byte pairs of the current clip now, ending early at the next
@@ -5843,9 +5857,13 @@ function transpileAmyCoreOnce(sourceText, deps) {
     }
     {
       const marked = parseRawMarker(rawLine);
-      if (marked) rawFormsSeen += 1;
+      if (marked) {
+        rawFormsSeen += 1;
+        (marked.mode === "paced" ? rawNoteLines.paced : rawNoteLines.unpaced).push(sourceLineNumber + 1);
+      }
       rawFormNow = marked
-        || (guardOffRoutine && !inAsm && RAW_STATEMENT.test(line.replace(/^(?:if\b.*?\bthen|else)\s+/i, "")) ? { mode: "paced", after: "", explicit: false } : null);
+        || (guardOffRoutine && !inAsm && RAW_STATEMENT.test(line.replace(/^(?:if\b.*?\bthen|else)\s+/i, "")) ? { mode: "paced", after: "", explicit: false } : null)
+        || (ownedNmiPlainRouting && !inAsm && OWNED_NMI_PLAIN_STATEMENT.test(line.replace(/^(?:if\b.*?\bthen|else)\s+/i, "")) ? { mode: "paced", after: "", explicit: false } : null);
       rawFormChunk = rawFormNow;
     }
     // State before this line: the line that ends the start-up prefix still runs with NMI off.
@@ -8168,6 +8186,29 @@ function transpileAmyCoreOnce(sourceText, deps) {
   if (rawFormsSeen !== rawFormMarking.count) {
     return { ok: false, asmBody: "", log: `Internal error: ${rawFormMarking.count} raw statement(s) were written and ${rawFormsSeen} reached the compiler. A raw form is not supported inside this construct.` };
   }
+  // Raw forms speak like the other machine-level forms: one note that says what was taken away
+  // and what the programmer now guarantees. Codes M207 and M208 (diagnostics.js).
+  {
+    const listLines = (numbers) => {
+      const shown = numbers.slice(0, 12).join(", ");
+      return numbers.length > 12 ? `${shown} and ${numbers.length - 12} more` : shown;
+    };
+    const rawCount = rawNoteLines.unpaced.length + rawNoteLines.paced.length;
+    if (rawCount || rawNoteLines.regions.length) {
+      const first = Math.min(...rawNoteLines.unpaced, ...rawNoteLines.paced, ...rawNoteLines.regions);
+      const parts = [];
+      if (rawNoteLines.unpaced.length) parts.push(`${rawNoteLines.unpaced.length} raw statement(s) with unpaced data bytes (line${rawNoteLines.unpaced.length > 1 ? "s" : ""} ${listLines(rawNoteLines.unpaced)})`);
+      if (rawNoteLines.paced.length) parts.push(`${rawNoteLines.paced.length} raw ... paced statement(s) (line${rawNoteLines.paced.length > 1 ? "s" : ""} ${listLines(rawNoteLines.paced)})`);
+      if (rawNoteLines.regions.length) parts.push(`${rawNoteLines.regions.length} guard off region(s) (from line${rawNoteLines.regions.length > 1 ? "s" : ""} ${listLines(rawNoteLines.regions)}), compiled as raw ... paced`);
+      const note = `line ${first}: raw forms: ${parts.join("; ")}. These are the bare VDP operations: no VRAM wrapper, no $701F marker, no guarded register write, no BIOS call, and a mode statement in a guard off region is not preceded by the interrupt-off write. You guarantee that no VBlank NMI arrives inside one of these statements (run them in the VBlank routine, right after wait, or with the interrupt or the display off)${rawNoteLines.unpaced.length ? ", and that the unpaced ones run in the vertical blank or with the display off (in the picture the VDP drops bytes that come less than 29 cycles apart)" : ""}.`;
+      if (!compilerNotes.includes(note)) compilerNotes.push(note);
+    }
+    if (rawNoteLines.pcmManual) {
+      const note = `pcm manual (line ${rawNoteLines.pcmManual}): wait no longer feeds the PCM clip. The clip advances only in 'pump pcm N' (N byte pairs, 894 cycles each, 324 for the statement); a clip that is not pumped stays silent and never ends.`;
+      if (!compilerNotes.includes(note)) compilerNotes.push(note);
+    }
+  }
+
   const scrollError = scroll.finish();
   if (scrollError) return { ok: false, asmBody: "", log: scrollError };
   const raycastError = raycast.finish();

@@ -15,10 +15,14 @@ const CONTROLLERS_RE = /^controllers\s+(manual|automatic)$/i;
 const STARTUP_RE = /^startup\s+(minimal|skip\s+(.+))$/i;
 const POLL_RE = /^poll\s+controllers$/i;
 const SERVICE_RE = /^service\s+(vblank|sound)$/i;
-const VDP_REGISTER_RE = /^vdp\s+register\s+(.+?)\s*=\s*(.+?)(\s+direct)?$/i;
+// `raw vdp register N = V` is the same form as `vdp register N = V direct` (the raw family's
+// spelling of "exactly the two port writes"). In the main pass the word `raw` has already been
+// taken off by the raw marker pass and arrives as `forceDirect`; the optional prefix here is for
+// the scans that read the source text as written.
+const VDP_REGISTER_RE = /^(?:raw\s+)?vdp\s+register\s+(.+?)\s*=\s*(.+?)(\s+direct)?$/i;
 const READ_STATUS_RE = /^poll\s+vdp\s+status(?:\s+into\s+(.+))?$/i;
 
-export const MACHINE_STATEMENT_GATE = /^(?:poll\s+controllers|service\s+(?:vblank|sound)|vdp\s+register\b|poll\s+vdp\s+status\b)/i;
+export const MACHINE_STATEMENT_GATE = /^(?:poll\s+controllers|service\s+(?:vblank|sound)|(?:raw\s+)?vdp\s+register\b|poll\s+vdp\s+status\b)/i;
 export const MACHINE_DECLARATION_GATE = /^(?:on\s+nmi\b|on\s+vblank\s+[A-Za-z_][A-Za-z0-9_]*\s+saving\b|controllers\s+(?:manual|automatic)$|startup\s+(?:minimal|skip\b))/i;
 
 function stripComment(rawLine) {
@@ -163,6 +167,8 @@ export function handleMachineStatement({
   // True where the VBlank NMI may be enabled and a handler reads the $701F
   // marker: the non-direct register write then goes through the guarded writer.
   guardRegisterWrite = false,
+  // True for `raw vdp register ...` and for `vdp register ...` inside a `guard off` region.
+  forceDirect = false,
   makeLabel = null
 }) {
   if (!MACHINE_STATEMENT_GATE.test(line)) return { handled: false };
@@ -203,7 +209,7 @@ export function handleMachineStatement({
 
   const register = line.match(VDP_REGISTER_RE);
   if (register) {
-    const direct = Boolean(register[3]);
+    const direct = Boolean(register[3]) || forceDirect || /^raw\s/i.test(line);
     const number = tryEvaluateCompileTimeNumericExpression(register[1]);
     if (!Number.isInteger(number) || number < 0 || number > 7) {
       return { ok: false, handled: true, log: `vdp register needs a constant register number 0..7: ${rawLine}` };

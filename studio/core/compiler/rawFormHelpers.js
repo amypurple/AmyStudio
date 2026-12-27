@@ -27,8 +27,23 @@ const MARKER_GLOBAL = new RegExp(`\\s*'${MARK}raw\\|[a-z]*\\|[^${MARK}]*${MARK}`
 
 // Statements that have a raw form. `raw` is not a reserved word: it only counts in front of one
 // of these, so `Raw = 1` or a label `raw:` keep working.
-export const RAW_STATEMENT = /^(?:copy|fill|print|put|vpoke|vpeek|update\s+sprites|decompress|flush\s+vram|define\s+(?:chars?|colou?rs?)|cls|draw\s+columns)\b/i;
+export const RAW_STATEMENT = /^(?:copy|fill|print|put|vpoke|vpeek|update\s+sprites|decompress|flush\s+vram|define\s+(?:chars?|colou?rs?)|cls|draw\s+columns|vdp\s+register)\b/i;
 const RAW_PREFIX = /^(\s*(?:(?:if\b.*?\bthen|else)\s+)?)raw\s+(.+)$/i;
+
+// Owned NMI handler (`on nmi Sub raw`) in a source that never reads the $701F marker: the marker
+// code inside the runtime routines of these statements protects nothing, because no handler
+// looks at it. They are compiled as their paced raw twins (same VRAM, bytes 31 cycles apart, no
+// marker), so such a program links no guard state at all. Left alone on purpose: `update sprites
+// from ... count ...` (the raw twin sends no end mark), `get char` (no raw twin), and every
+// program with `sprites flicker` (the raw sprite upload keeps its own order).
+export const OWNED_NMI_PLAIN_STATEMENT = /^(?:put\s+char\b|vpoke\b|vpeek\b|update\s+sprites$|fill(?:\s+.+?\s+count\s+.+?\s+at\b|\s+at\b))/i;
+export function ownedNmiMarkerUnread(text) {
+  const source = String(text || "");
+  return /^[ \t]*on[ \t]+nmi[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+raw[ \t]*(?:'.*)?$/im.test(source)
+    && !/701F\b|\bVDP_GUARD_PENDING\b/i.test(source)
+    && !/^\s*include\s+asm\b/im.test(source)
+    && !/^\s*sprites\s+flicker\b/im.test(source);
+}
 
 export function markRawForms(lines, stripComment) {
   let inAsm = false;
@@ -65,7 +80,8 @@ export function parseRawMarker(rawLine) {
 export function restoreRawPrefix(text) {
   if (typeof text !== "string") return text;
   const hasMarks = text.includes(MARK);
-  if (!hasMarks && !/^[ \t]*guard[ \t]+off\b/im.test(text)) return text;
+  const ownedPlain = ownedNmiMarkerUnread(text);
+  if (!hasMarks && !ownedPlain && !/^[ \t]*guard[ \t]+off\b/im.test(text)) return text;
   let inAsm = false;
   let inRoutine = false;
   let offDefault = false;
@@ -86,8 +102,10 @@ export function restoreRawPrefix(text) {
       if (inRoutine) offRoutine = off; else { offDefault = off; offRoutine = off; }
       return line;
     }
-    if (!offRoutine) return line;
     const statement = /^(\s*(?:(?:if\b.*?\bthen|else)\s+)?)(.*)$/i.exec(line);
+    if (!offRoutine) {
+      return ownedPlain && OWNED_NMI_PLAIN_STATEMENT.test(statement[2].replace(/'[^"]*$/, "").trim()) ? `${statement[1]}raw ${statement[2]}` : line;
+    }
     return RAW_STATEMENT.test(statement[2]) && !/^raw\s/i.test(statement[2]) ? `${statement[1]}raw ${statement[2]}` : line;
   }).join("\n");
 }

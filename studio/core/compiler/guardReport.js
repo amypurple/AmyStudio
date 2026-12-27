@@ -35,7 +35,15 @@ const BY_CALL = new Map([
   ["AMY_UPDATE_SPRITES_FLICKER", { kind: "marker", what: "$701F marker around the address, pacing pads per sprite", siteBytes: 0, cycles: 90, cyclesNote: "+ pads per sprite (402 for 8)",
     helpers: ["AMY_UPDATE_SPRITES_FLICKER", "AMY_RELEASE_VDP_GUARD"], measured: "guard inventory", noRaw: true }],
   ["AMY_VDP_WRITE_REG", { kind: "register", what: "VDP register write under the $701F marker", siteBytes: 0, cycles: 11, cyclesNote: "0 for register 1, measured against the plain OS7 write",
-    helpers: ["AMY_VDP_WRITE_REG", "AMY_RELEASE_VDP_GUARD"], measured: "repairs, fix 1", noRaw: true, instead: "nmi off or guard off around it gives the plain write" }],
+    helpers: ["AMY_VDP_WRITE_REG", "AMY_RELEASE_VDP_GUARD"], measured: "repairs, fix 1; vdp register: integration, decision a (145 cycles plain, 156 guarded)", noRaw: true, rawFor: /^vdp\s+register\b/i,
+    instead: "nmi off or guard off around it gives the plain write" }],
+  // A mode statement where the interrupt may be on starts with one guarded interrupt-off write
+  // (every mode statement leaves the interrupt off). `nmi off` itself calls the same routine as
+  // its own work, so the entry only counts for mode statements.
+  ["AMY_DISABLE_NMI", { kind: "register", what: "guarded interrupt-off write in front of the mode statement (25 to 50 cycle offsets per statement lost a register write before it)", siteBytes: 3, cycles: 207,
+    helpers: ["AMY_DISABLE_NMI", "AMY_VDP_WRITE_REG", "AMY_RELEASE_VDP_GUARD"], measured: "integration, decision f (mode 2 screen 1,750 to 1,957 cycles)", noRaw: true,
+    onlyFor: /^(?:text\s+screen|tile\s+screen|mode\s+2\s+screen|picture\s+screen|multicolor\s+screen|bitmap\s+screen|graphics\s+mode\b)/i,
+    instead: "in start-up code, after nmi off / screen off / screen on no nmi in the same routine, or inside guard off, the statement has no such write" }],
   ["AMY_SCREEN_ON_NMI_ANY", { kind: "register", what: "screen on with the NMI state tested at run time", siteBytes: 0, cycles: 30, helpers: ["AMY_SCREEN_ON_NMI_ANY"], measured: "read in the listing, not measured", noRaw: true,
     instead: "where the compiler knows NMI is off (start-up code, nmi off, guard off) the plain helper is used" }],
   ["AMY_ENABLE_NMI_ANY", { kind: "register", what: "nmi on with the NMI state tested at run time", siteBytes: 0, cycles: 30, helpers: ["AMY_ENABLE_NMI_ANY"], measured: "read in the listing, not measured", noRaw: true,
@@ -68,15 +76,21 @@ export function describeGuards(chunk, statement) {
   const wrapped = lines.some((entry) => callOf(entry) === "AMY_VRAM_BEGIN");
   for (let index = 0; index < lines.length; index += 1) {
     const call = callOf(lines[index]);
-    if (call && BY_CALL.has(call) && !seen.has(call)) {
+    const tailStatement = String(statement).replace(/^(?:if\b.*?\bthen|else)\s+/i, "");
+    if (call && BY_CALL.has(call) && !seen.has(call) && (!BY_CALL.get(call).onlyFor || BY_CALL.get(call).onlyFor.test(tailStatement))) {
       seen.add(call);
       const guard = BY_CALL.get(call);
+      const allowsRaw = !guard.noRaw || (guard.rawFor && guard.rawFor.test(tailStatement));
+      // vdp register 1 = V where the interrupt may be on: the run-time test of the stored
+      // interrupt bit is 16 bytes at the statement (22 against the 6 of the plain form).
+      const registerOneTest = call === "AMY_VDP_WRITE_REG" && lines.some((entry) => /^\s*and \$20\s*$/.test(entry)) && lines.some((entry) => callOf(entry) === "WRITE_REGISTER");
       const count = lines.filter((entry) => callOf(entry) === call).length;
       found.push({
         guard: true, kind: guard.kind, routine: call, what: guard.what,
-        siteBytes: guard.siteBytes, cycles: guard.cycles * (guard.kind === "wrapper" ? 1 : count), cyclesNote: guard.cyclesNote || null, measured: guard.measured,
+        siteBytes: registerOneTest ? 16 : guard.siteBytes, cycles: guard.cycles * (guard.kind === "wrapper" ? 1 : count),
+        cyclesNote: registerOneTest ? "register 1: the stored interrupt bit is tested at run time and the plain OS7 write is used when it is off; not timed alone" : guard.cyclesNote || null, measured: guard.measured,
         helpers: guard.helpers, uses: count,
-        raw: guard.noRaw ? null : raw, instead: guard.instead || (guard.noRaw ? null : raw ? null : "nmi off ... nmi on, or guard off ... guard on, around the statement")
+        raw: allowsRaw ? raw : null, instead: (allowsRaw && raw) ? null : guard.instead || (guard.noRaw ? null : "nmi off ... nmi on, or guard off ... guard on, around the statement")
       });
     } else if (call && OS7_ROUTE.has(call) && !seen.has(call) && !wrapped && raw) {
       seen.add(call);
@@ -159,6 +173,13 @@ export function buildGuardReport(entries, symbolsText = "", finalAsm = "") {
   const helpers = [...helperNames].map((name) => ({ name, bytes: sizes.get(name) ?? null })).filter((helper) => helper.bytes !== null || !symbolsText);
   // The NMI handler tests the marker when any marker routine is linked: 14 bytes, 35 cycles a frame.
   const nmiMarkerTest = helpers.some((helper) => helper.name === "AMY_RELEASE_VDP_GUARD") ? { bytes: 14, cyclesPerFrame: 35, ramBytes: 1 } : null;
+  // What happens to a VBlank that arrives inside a marker (read in the final listing): the
+  // release routine enters the frame handler (the frame is served late), or, with an on vblank
+  // sub or 120 colours, only acknowledges it (that frame's hook and services are skipped).
+  const releaseBody = /^AMY_RELEASE_VDP_GUARD:\s*\n((?:(?![A-Za-z_][A-Za-z0-9_]*:\s*$).*\n){1,16})/m.exec(String(finalAsm || ""));
+  const deferredFrame = !nmiMarkerTest || !releaseBody ? null
+    : /^\s*jp\s+Nmi\b/m.test(releaseBody[1]) ? "served"
+    : "skipped";
   const guarded = lines.flatMap((entry) => entry.guards.filter((guard) => guard.guard));
   // Adjacent wrapped statements share one wrapper: the compiler drops the END/BEGIN pair between them.
   const wrappersReported = guarded.filter((guard) => guard.kind === "wrapper").length;
@@ -170,6 +191,7 @@ export function buildGuardReport(entries, symbolsText = "", finalAsm = "") {
     lines,
     helpers,
     nmiMarkerTest,
+    deferredFrame,
     totals: {
       guardedStatements: lines.filter((entry) => entry.guards.some((guard) => guard.guard)).length,
       mergedWrappers,
@@ -198,6 +220,8 @@ export function formatGuardReport(report) {
     out.push("  routines linked once for these statements (whole routine, protection included):");
     for (const helper of report.helpers) out.push(`      ${helper.name}${helper.bytes === null ? "" : `  ${helper.bytes} B`}`);
     if (report.nmiMarkerTest) out.push(`      $701F test in the NMI handler  ${report.nmiMarkerTest.bytes} B, ${report.nmiMarkerTest.cyclesPerFrame} cycles every frame, ${report.nmiMarkerTest.ramBytes} RAM byte`);
+    if (report.deferredFrame === "served") out.push("      a VBlank that arrives inside a marker is served when the marker is released (the release routine enters the frame handler): controllers, music, timers and the frame counter run late, not never");
+    if (report.deferredFrame === "skipped") out.push("      a VBlank that arrives inside a marker is only acknowledged: this program has an on vblank sub or 120 colours, whose handler may write to the VDP, so that frame's hook and services are skipped");
   }
   const totals = report.totals;
   out.push(`  totals: ${totals.guardedStatements} guarded statement(s), ${totals.siteBytes} B at the sites, ${totals.helperBytes} B in routines linked once, about ${totals.cyclesIfEachRunsOnce} cycles of protection if each runs once; ${totals.withRawForm} line(s) have a raw form.`);

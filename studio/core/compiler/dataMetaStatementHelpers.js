@@ -114,6 +114,22 @@ export function handleDataMetaStatement({
       if (state.asmTimedDepth) {
         return { handled: true, ok: false, log: `Line ${state.sourceLineNumber}: ASM block ended before .endtimed.` };
       }
+      // Repeat blocks and macro bodies (`rept`/`repeat` ... `endm`/`endr`, `while` ... `wend`,
+      // `macro` ... `endm`) are expanded by the assembler. The per-line marker labels would be
+      // repeated with the body and stop the build with a duplicate-label error, so the lines
+      // inside such a block carry only their source-line comment.
+      {
+        const REPEAT_OPEN = /^\.?(?:rept|repeat|while|macro)(?:\s|$)/i;
+        const REPEAT_CLOSE = /^\.?(?:endm|endr|rend|wend|endw)(?:\s|$)/i;
+        let depth = 0;
+        state.asmBuffer = state.asmBuffer.filter((entry) => {
+          const text = String(entry || "").replace(/;.*$/, "").trim();
+          if (/^\.AMY_USER_ASM_LINE_\d+:$/.test(text)) return depth === 0;
+          if (REPEAT_OPEN.test(text)) depth += 1;
+          else if (REPEAT_CLOSE.test(text) && depth > 0) depth -= 1;
+          return true;
+        });
+      }
       const emitsInlineData = state.asmBuffer.some((entry) =>
         /^\s*(?:\.?d(?:b|w|s)|defb|defw|defs|incbin)\b/i.test(String(entry || ""))
       );
@@ -126,6 +142,7 @@ export function handleDataMetaStatement({
         if (!text || /^[A-Za-z_.$?@][\w.$?@]*:$/.test(text)) return false;
         if (/^(?:AMY_OPTIMIZER_TIMING_|\.AMY_USER_ASM_LINE_)/i.test(text)) return false;
         if (/^(?:\.?d(?:b|w|s)|defb|defw|defs|incbin|org|align)\b/i.test(text)) return false;
+        if (/^\.?(?:rept|repeat|endm|endr|rend)(?:\s|$)/i.test(text)) return false;
         if (/^[A-Za-z_][A-Za-z0-9_]*\s+equ\b/i.test(text)) return false;
         return true;
       });
@@ -194,6 +211,17 @@ export function handleDataMetaStatement({
           handled: true,
           ok: false,
           log: `Line ${state.sourceLineNumber}: ASM macros use 'macro ${nameFirstMacro[1]} params', not '${nameFirstMacro[1]} macro params'. Offending line: ${rawLine.trim()}`
+        };
+      }
+      // Directives the assembler reads and then ignores: the lines they should have left out or
+      // cut off would be assembled without any message.
+      const ignoredDirective = asmLine.replace(/;.*$/, "").trim().match(/^\.?(cond|endc|end)$|^\.?(cond)\s/i);
+      if (ignoredDirective) {
+        const word = (ignoredDirective[1] || ignoredDirective[2]).toLowerCase();
+        return {
+          handled: true,
+          ok: false,
+          log: `Line ${state.sourceLineNumber}: inline ASM: '${word}' is not carried out by the assembler (it would be skipped without a message). ${word === "end" ? "Close the block with } instead" : "Use 'if <expression>' ... 'endif'"}. Offending line: ${rawLine.trim()}`
         };
       }
       const asmEqu = asmLine.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)\s+equ\b/i);

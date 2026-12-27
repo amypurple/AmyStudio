@@ -1,3 +1,31 @@
+## 2026-12-27 - Raw statement forms, guard report, two assembler and fill fixes
+
+- **Raw forms** (opt-in, the floor under the machine-level forms; "Raw
+  statement forms" in `docs/amy-language.md`): `raw <statement>` is the bare
+  VDP operation with no wrapper, no `$701F` marker, no BIOS call and no pacing
+  (a 32-byte copy: 16 bytes and 793 cycles against 18 and 1,978);
+  `raw ... paced` keeps the bytes 31 cycles apart for the active picture;
+  `raw copy ... paced after N`, `raw flush vram`, `raw draw columns`,
+  `guard off` ... `guard on` for a region, `pcm manual` with `pump pcm N`.
+  `raw vdp register N = Value` is the same form as `... direct`. A program
+  that uses one gets the note M207 (M208 for `pcm manual`); refusals carry
+  M307 to M313; the beginner hint B211 speaks up when the protection is off
+  and nothing in the program makes a safe moment.
+- `--guard-report` lists, per source line, the protection the compiler
+  inserted, its cost, and the raw form of the line.
+- With an owned NMI handler that never reads the marker, `put char`, `vpoke`,
+  `vpeek`, `fill ... at` and `update sprites` no longer carry marker code.
+- Fixed: `fill V count N to vram.*` with a `u16` variable or computed count
+  filled nothing.
+- Fixed: `rept N` ... `endm` in an `asm` block (and in included ASM) was
+  assembled once, with no message; it now repeats, nesting included.
+  `repeat` ... `endr`, `while` ... `wend` and a macro used twice no longer
+  stop with a duplicate-label error inside an `asm` block. `cond`, `endc`
+  and a bare `end`, which the assembler skips silently, are refused there.
+- Fixed: the late frame service of the previous entry did not apply to
+  programs that use `update sprites` (a frame arriving inside a guarded write
+  was still dropped). Those ROMs are 6 bytes smaller.
+
 ## 2026-12-26 - Working VDP guards, machine-level forms, coded messages
 
 - **Safer by default.** `print at`, `put`, `fill row`, `cls`, `define chars`,

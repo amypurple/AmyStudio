@@ -3016,12 +3016,23 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
   const embeddedProjectFiles = new Map(
     (project.projectFiles || []).map((file) => [normalizeAsmIncludePath(file.path), file])
   );
-  const { headerIncludes, codeIncludes: libCodeIncludes } = splitHeaderAndCodeIncludes(libs);
+  // Deferred frame service: AMY_RELEASE_VDP_GUARD must be the routed copy (it ends with `jp Nmi`).
+  // A program that uses `update sprites` used to take the routine from the library file
+  // coleco_vdp_guard.asm, as an include, where routeDeferredVblankToFrameService() cannot reach
+  // it: such a program still lost the frame service of a VBlank that arrived inside a marker.
+  // The file holds that one routine, so it is left out of the includes and the routine comes
+  // from the runtime catalogue like in every other program.
+  const GUARD_RELEASE_LIB = "src/alexis_lib/coleco_vdp_guard.asm";
+  const routeGuardReleaseFromCatalogue = !nativeEos && deferredVblankRunsFrameService(runtimeCaps)
+    && libs.map(normalizeAsmIncludePath).includes(GUARD_RELEASE_LIB);
+  const libsForListing = routeGuardReleaseFromCatalogue ? libs.filter((path) => normalizeAsmIncludePath(path) !== GUARD_RELEASE_LIB) : libs;
+  const { headerIncludes, codeIncludes: libCodeIncludes } = splitHeaderAndCodeIncludes(libsForListing);
   const fx16RandomIncluded = libCodeIncludes.includes("src/alexis_lib/coleco_math_fx16_random.asm");
   const excludedRuntimeSourcePaths = expandCoveredLibrarySourcePaths(libCodeIncludes);
   // If a concrete .asm library file is already included, do not auto-emit runtime helpers
   // sourced from that same file. This avoids duplicate symbol bodies and silent address drift.
-  const alexisRuntimeRaw = renderAlexisRuntime(nativeEos ? asmBodyWithRuntimeInitForDependencyScan : asmBodyForDependencyScan, {
+  const alexisRuntimeRaw = renderAlexisRuntime((nativeEos ? asmBodyWithRuntimeInitForDependencyScan : asmBodyForDependencyScan)
+    + (routeGuardReleaseFromCatalogue ? "\n    call AMY_RELEASE_VDP_GUARD\n" : ""), {
     forceTinySound,
     excludedSourcePaths: excludedRuntimeSourcePaths,
     plainRegisterWrites: nativeEos || !!metadata?.machineRuntime?.vdpMarkerUnread

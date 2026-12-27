@@ -1268,7 +1268,16 @@ export function handleVramTextStatement({
     const done = needsRangeCheck ? makeGeneratedLabel("FillVramDone") : null;
     const guardedCall = [...targetCode];
     if (start === null && targetCode.at(-1)?.trim() === "add hl,de") guardedCall.push(`    jp c,${done}`);
-    guardedCall.push(...countCode);
+    // A count that is loaded through HL (a u16 variable: `ld hl,(N)` / `ex de,hl`, or any
+    // computed count) would destroy the target address that is already in HL; FILL_VRAM then got
+    // whatever DE held as its address and the range check usually skipped the fill. Keep the
+    // target across the count load.
+    const countUsesHL = countCode.some((entry) => /\bhl\b|\bcall\b/i.test(String(entry).replace(/;.*$/, "")));
+    const directCount = countCode.length === 2 && /^\s*ex de,hl\s*$/.test(String(countCode[1]))
+      ? String(countCode[0]).match(/^\s*ld hl,(\([A-Za-z_][A-Za-z0-9_+]*\))\s*$/) : null;
+    if (directCount) guardedCall.push(`    ld de,${directCount[1]}`);
+    else if (countUsesHL) guardedCall.push("    push hl", ...countCode, "    pop hl");
+    else guardedCall.push(...countCode);
     if (!Number.isInteger(constantCount)) guardedCall.push("    ld a,d", "    or e", `    jp z,${done}`);
     if (needsRangeCheck) {
       // Check the inclusive final address without changing HL or DE for FILL_VRAM.

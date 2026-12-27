@@ -898,14 +898,20 @@ function isIxIyDisplacementOperandText(value) {
                 // First pass: Pre-process LET directives so variables are available during block expansion
                 // BUT skip LET lines inside REPEAT/WHILE blocks - those are handled during expansion
                 let blockDepth = 0;
+                let reptLetDepth = 0;
                 for (const line of lines) {
                     const upperTrimmed = line.trim().toUpperCase();
                     // Track block nesting
-                    if (upperTrimmed.startsWith('REPEAT ') || upperTrimmed === 'REPEAT' ||
+                    const reptOpensHere = /^\.?REPT(?:\s|$)/.test(upperTrimmed);
+                    if (upperTrimmed.startsWith('REPEAT ') || upperTrimmed === 'REPEAT' || reptOpensHere ||
                         upperTrimmed.startsWith('WHILE ')) {
                         blockDepth++;
+                        if (reptOpensHere) reptLetDepth++;
                     }
-                    if (upperTrimmed === 'REND' || upperTrimmed === 'ENDR' ||
+                    if (reptLetDepth > 0 && /^\.?ENDM(?:\s|;|$)/.test(upperTrimmed)) {
+                        blockDepth--;
+                        reptLetDepth--;
+                    } else if (upperTrimmed === 'REND' || upperTrimmed === 'ENDR' ||
                         upperTrimmed.startsWith('REND ') || upperTrimmed.startsWith('ENDR ') ||
                         upperTrimmed === 'WEND' || upperTrimmed === 'ENDW' ||
                         upperTrimmed.startsWith('WEND ') || upperTrimmed.startsWith('ENDW ')) {
@@ -1250,10 +1256,13 @@ function isIxIyDisplacementOperandText(value) {
                     const trimmed = line.trim();
                     const upperTrimmed = trimmed.toUpperCase();
 
-                    // Check for REPEAT directive
-                    if (upperTrimmed.startsWith('REPEAT ') || upperTrimmed === 'REPEAT') {
+                    // Check for REPEAT directive. REPT n ... ENDM (or ENDR) is the same block under
+                    // the name most Z80 assemblers use; it used to be lexed as a directive and then
+                    // ignored, so its body was assembled once without any message.
+                    const reptOpener = /^\.?REPT(?:\s|$)/.test(upperTrimmed);
+                    if (upperTrimmed.startsWith('REPEAT ') || upperTrimmed === 'REPEAT' || reptOpener) {
                         // Parse: REPEAT count [, counterVar]
-                        const afterRepeat = trimmed.substring(6).trim();
+                        const afterRepeat = trimmed.replace(/^\.?[A-Za-z]+/, '').trim();
                         let countExpr, counterVar = null;
 
                         // Check for counter variable: REPEAT count, varName
@@ -1276,20 +1285,30 @@ function isIxIyDisplacementOperandText(value) {
                             throw new Error(`REPEAT at line ${i + 1}: Invalid count ${count} (must be 0-${MAX_ITERATIONS})`);
                         }
 
-                        // Find matching REND/ENDR (handle nesting)
-                        let depth = 1;
+                        // Find matching REND/ENDR (handle nesting). A block opened with REPT also
+                        // closes with ENDM; an ENDM that belongs to a MACRO definition inside the
+                        // block closes that definition, not the block.
+                        const openers = [reptOpener ? 'REPT' : 'REPEAT'];
                         let endIdx = i + 1;
-                        while (depth > 0 && endIdx < lines.length) {
-                            const checkLine = lines[endIdx].trim().toUpperCase();
-                            if (checkLine.startsWith('REPEAT ') || checkLine === 'REPEAT') depth++;
-                            if (checkLine === 'REND' || checkLine === 'ENDR' ||
-                                checkLine.startsWith('REND ') || checkLine.startsWith('ENDR ')) depth--;
+                        while (openers.length > 0 && endIdx < lines.length) {
+                            const checkLine = lines[endIdx].trim().toUpperCase().replace(/;.*$/, '').trim();
+                            if (checkLine.startsWith('REPEAT ') || checkLine === 'REPEAT') openers.push('REPEAT');
+                            else if (/^\.?REPT(?:\s|$)/.test(checkLine)) openers.push('REPT');
+                            else if (/^\.?MACRO(?:\s|$)/.test(checkLine)) openers.push('MACRO');
+                            else if (checkLine === 'REND' || checkLine === 'ENDR' || checkLine === '.ENDR' ||
+                                checkLine.startsWith('REND ') || checkLine.startsWith('ENDR ')) {
+                                if (openers[openers.length - 1] !== 'MACRO') openers.pop();
+                            } else if (/^\.?ENDM$/.test(checkLine)) {
+                                if (openers[openers.length - 1] !== 'REPEAT') openers.pop();
+                            }
                             endIdx++;
                         }
-                        endIdx--; // Point to REND/ENDR
+                        endIdx--; // Point to REND/ENDR/ENDM
 
-                        if (depth !== 0) {
-                            throw new Error(`REPEAT at line ${i + 1}: Missing REND/ENDR`);
+                        if (openers.length !== 0) {
+                            throw new Error(reptOpener
+                                ? `REPT at line ${i + 1}: Missing ENDM (or ENDR)`
+                                : `REPEAT at line ${i + 1}: Missing REND/ENDR`);
                         }
 
                         // Extract body lines
@@ -1344,7 +1363,7 @@ function isIxIyDisplacementOperandText(value) {
                 }
 
                 // Recursively expand nested REPEATs that were inside outer REPEATs
-                if (result.some(l => l.trim().toUpperCase().startsWith('REPEAT '))) {
+                if (result.some(l => /^(?:REPEAT\s|\.?REPT(?:\s|$))/.test(l.trim().toUpperCase()))) {
                     return this.expandRepeatBlocks(result);
                 }
 

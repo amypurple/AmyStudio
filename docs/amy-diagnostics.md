@@ -25,7 +25,8 @@ A warning does not stop the build. On the command line a hint starts with `HINT`
 warning with `WARN`; in Amy Studio they appear under **Hints** and **Warnings** in the build log.
 
 The machine-level forms (`on nmi ... raw`, `on vblank ... saving`, `controllers manual`,
-`startup skip`, `service vblank`) add a third kind of line, `NOTE` (**Notes** in the build log).
+`startup skip`, `service vblank`) and the raw forms (`raw <statement>`, `guard off`,
+`pcm manual`) add a third kind of line, `NOTE` (**Notes** in the build log).
 A note is not a warning: it states which automatic work the program has taken over, so that the
 list is in front of you when you build. Notes have `M2xx` codes, are in the machine voice and are
 silenced like any other coded message.
@@ -147,6 +148,7 @@ most likely to meet it.
 | B208 | beginner | number too large for the variable |
 | B209 | game | screen statements before the screen mode are undone |
 | B210 | beginner | joystick read in a program that never refreshes it |
+| B211 | beginner | raw or guard off in a program that never makes a safe moment for it |
 
 ### Machine notes
 
@@ -173,6 +175,8 @@ most likely to meet it.
 | M204 | machine | controllers manual: the handler no longer polls |
 | M205 | machine | service or poll statement where the frame handler may also run |
 | M206 | machine | statements compiled with the VDP guard in a program that keeps the interrupt off |
+| M207 | machine | raw forms and guard off regions: what is no longer protected, and what the programmer guarantees |
+| M208 | machine | pcm manual: wait no longer feeds the PCM clip |
 | M299 | machine | uncatalogued compiler note |
 
 ### Machine-level forms: refusals (the build stops)
@@ -185,6 +189,13 @@ most likely to meet it.
 | M304 | machine | controllers manual: nothing polls, or an input wait cannot be served |
 | M305 | machine | vdp register / poll vdp status: operand |
 | M306 | machine | machine-level form in the wrong place or on the wrong target |
+| M307 | machine | raw: the statement has no unguarded form |
+| M308 | machine | raw: operand out of range (the raw form does no run-time check) |
+| M309 | machine | raw update sprites with sprites flicker |
+| M310 | machine | paced clause where it has no meaning |
+| M311 | machine | draw columns and raw draw columns in one cartridge |
+| M312 | machine | pcm manual / pump pcm: place or count |
+| M313 | machine | inline ASM directive that the assembler would skip without a message (cond, endc, end) |
 
 ## Notes on some checks
 
@@ -211,6 +222,18 @@ most likely to meet it.
   `keypad()` are refreshed by the frame handler, and nothing in the program turns the VDP interrupt
   on. The machine wording is the diagnostic's `detail`. A program that polls on purpose with the
   interrupt off writes `poll controllers` and gets no hint.
+- **M207** is the one note of the raw forms. It is given once per program, on the first raw line
+  or `guard off`, and lists the unpaced raw statements, the paced ones and the regions by line.
+  It states the contract: no VBlank NMI inside one of these statements, and the vertical blank or
+  a blanked display for the unpaced ones. `raw vdp register` is the direct register write and is
+  not counted as a data statement. **M208** is the note of `pcm manual`.
+- **B211** is the beginner wording of M207 for the one case the source shows by itself: a raw
+  line or a `guard off` region in a program that has no `wait`, no `on vblank` / `on nmi` sub, no
+  `nmi off`, `screen off`, `display off` or `screen on no nmi` anywhere, and no inline ASM. It
+  offers the line without the word `raw`. The machine wording is the diagnostic's `detail`.
+  A program with any of those gets the note only.
+- **B205** and **B202** are not reported either for a program that uses a raw form, a `guard off`
+  region, `pcm manual` or `pump pcm`.
 - **M206** names the statements that were compiled with the VDP guard in a program that runs its
   services itself and never turns the interrupt on. The compiler knows the interrupt is off in
   start-up code and, inside one routine, after `screen on no nmi`, `screen off` or `nmi off`.

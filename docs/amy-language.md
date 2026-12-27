@@ -2273,9 +2273,20 @@ hundred cycles at the end of the blank.
 | `raw decompress [codec] Name to vram.*` | the decoder call alone, no wrapper | every codec. The decoders do not pace their writes: run them in the blank or with the display off. `paced` has no effect on a decoder |
 | `raw flush vram` | scroll strips with no wrapper, unpaced | see Scrolling strips |
 | `raw draw columns ...` | the raycast renderer without status read or wait | see Raycast views |
+| `raw vdp register N = Value` | two control-port writes, no BIOS call | the same form as `vdp register N = Value direct` (see Machine-Level Control); the stored copies of registers 0 and 1 are kept. Takes no `paced` clause |
 
 A statement with no raw form is refused: `raw has no unguarded form for this
-statement` (for example `put ... frame`, which is built on an OS7 routine).
+statement` (M307; for example `put ... frame`, which is built on an OS7 routine).
+
+**Messages.** A program with a raw statement or a `guard off` region gets one
+note, M207, that lists the lines and states what the programmer now
+guarantees; `pcm manual` gets M208. Refusals carry M307 to M312 (no raw form,
+operand out of range, `raw update sprites` with flicker, a `paced` clause with
+no meaning, both `draw columns` forms, `pcm manual` / `pump pcm`). The
+beginner hint B211 is given when a raw line or a `guard off` region stands in
+a program with no `wait`, hook, `nmi off` or `display off` anywhere: there the
+protection is off and nothing makes a safe moment. All of them are silenced
+like any other coded message (`docs/amy-diagnostics.md`).
 
 **`paced after N`** is for an upload that starts in the vertical blank and
 may run past its end. N is a constant, or a `u16` variable used as a running
@@ -2303,7 +2314,13 @@ on its own line.
 compile-time region and emits no code. Inside it every statement that has a
 raw form is compiled as `raw ... paced` (protection removed, pacing kept), and
 VDP register statements use the plain write. An explicit `raw` inside the
-region still selects the unpaced loop.
+region still selects the unpaced loop. The region also covers what the guard
+repairs added: a mode statement (`mode 2 screen`, `text screen`, ...) inside
+it is not preceded by the guarded interrupt-off write, `vdp register N = V` is
+compiled as the direct form, and a program whose only VDP work is raw or in
+such regions links no marker, no release routine and no guarded register
+writer (`tools/test-raw-forms-stage-one-guards.mjs`: 423 bytes against 524 for
+the test program).
 
 ```basic
 sub UploadLevel:
@@ -4132,7 +4149,7 @@ cycles per wait even when no clip is playing, and nothing else can feed the
 DAC. Two statements hand that decision to the programmer:
 
 ```basic
-pcm manual              ' top level: wait keeps its plain form, it no longer pumps
+pcm manual              ' top level: wait keeps its plain form and stops pumping
 ...
 wait
 raw update sprites
@@ -4784,6 +4801,7 @@ Test: `tools/test-startup-skip.mjs`. Example: `pro-startup-minimal`.
 vdp register 7 = $F4            ' through OS7 WRITE_REGISTER
 vdp register 1 = Mode           ' any byte expression
 vdp register 7 = Colour direct  ' two port writes, no BIOS call
+raw vdp register 7 = Colour     ' the same form, spelled as a raw statement
 poll vdp status into Flags      ' read the status port now
 poll vdp status                 ' read and discard (acknowledge)
 ```
@@ -4890,9 +4908,11 @@ instruction mixes alike; calibration is in progress. Until it is done, treat
 the demonstration as exact in the emulator and expect the bars to drift
 slowly on a console.
 
-The colour table of the example is written out in full: `rept ... endm`
-inside an `asm` block assembles its body once (see the known issues), and the
-first version of the example read past a 64-byte table because of it.
+The colour table of the example is written out in full. Its first version
+used `rept ... endm`, which the assembler then read and ignored: the body was
+assembled once and the example read past a 64-byte table. `rept N` ... `endm`
+now repeats its body in an `asm` block (see "Inline ASM" for the directives
+that are refused because the assembler would skip them).
 
 Test: `tools/test-pro-raster-bars.mjs`.
 
@@ -4945,6 +4965,18 @@ Rules:
   the Z80 rule that every callable block must end in `ret` or an intentional jump.
 - Write macros as `macro Name parameters` ... `endm`. The alternate
   `Name macro parameters` spelling is rejected at its source line.
+- Repeat blocks: `rept N` ... `endm` (or `endr`) and `repeat N` ... `endr`
+  assemble their body N times and may be nested; N is a number or an
+  expression the assembler can evaluate before the first pass. A label inside
+  a repeated body is defined N times and stops the build with a
+  duplicate-label error: put the label in front of the block. `times N db ...`
+  repeats one line. (`rept` used to be read and ignored: the body was assembled
+  once, with no message. `repeat`, `while` and a macro used twice used to stop
+  with a duplicate-label error inside an `asm` block.)
+- `cond` / `endc` and a bare `end` are refused in an `asm` block (M313): the
+  assembler would skip them without a message, so a `cond 0` body would be
+  assembled. Use `if <expression>` ... `endif`. `ds N` without a fill value is
+  refused by the assembler outside a RAM section; write `ds N,0`.
 - Conditional assembly accepts both Amy-style `ifdef Name` / `#else` /
   `end ifdef` and assembler-style `ifdef Name` / `else` / `endif` inside the
   ASM block. Symbols supplied with CLI `--define Name` select either form.
@@ -5622,6 +5654,7 @@ Opt-in forms for programmers who own the frame timing. See [Machine-Level Contro
 | `startup skip interrupts, sound, video, ram` | Top level: skip the named start-up steps |
 | `vdp register N = Value` | Write VDP register N (constant 0..7) through OS7, copies kept coherent |
 | `vdp register N = Value direct` | Same with two port writes and no BIOS call |
+| `raw vdp register N = Value` | The same form as `direct`, in the raw family's spelling |
 | `poll vdp status into ByteVar` | Read the VDP status port now (clears frame, fifth-sprite and collision flags) |
 | `poll vdp status` | Read and discard the VDP status port |
 

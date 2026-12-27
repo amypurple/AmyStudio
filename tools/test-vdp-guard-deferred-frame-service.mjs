@@ -84,13 +84,21 @@ const cases = [
 const shapes = [
   { label: "counter-only handler", extra: "" },
   { label: "full handler", extra: "u8 Pad = 0", tail: true },
-  { label: "sound handler", extra: "", sound: true }
+  { label: "sound handler", extra: "", sound: true },
+  // A program that uses `update sprites` used to take AMY_RELEASE_VDP_GUARD from the library
+  // include, which was not routed: 74 of 630 offsets of `print at` and 94 of 720 of `put char`
+  // lost the frame service. Two statements are enough to pin it.
+  { label: "program with update sprites", extra: "", sprites: true, cases: 2 }
 ];
 
 let runs = 0;
 for (const shape of shapes) {
-  for (const spec of cases) {
+  for (const spec of cases.slice(0, shape.cases || cases.length)) {
     let text = source(spec.stmt, shape.extra);
+    if (shape.sprites) {
+      text = text.replace("text screen\nscreen on", "text screen\nsprites 8x8\nset sprite count 1\nset sprite 0 to 40, 40, 0, 15\nscreen on")
+        .replace("GEnd:\ngoto GEnd", "GEnd:\nupdate sprites\ngoto GEnd");
+    }
     if (shape.tail) text = text.replace("GEnd:\ngoto GEnd", "GEnd:\nif joypad(1).fire then Pad = 1\ngoto GEnd");
     if (shape.sound) {
       text = text.replace("text screen\nscreen on", "text screen\nset sound table RaceSounds areas 1\nplay sound 1\nscreen on")
@@ -116,6 +124,9 @@ try {
     return readFileSync(join(temp, `${name}.asm`), "utf8");
   };
   const release = (asm) => asm.match(/AMY_RELEASE_VDP_GUARD:[\s\S]*?\n\s*\n/)?.[0] || "";
+  const withSprites = build("sprites", source('print at 1,1, "HI"').replace("GEnd:\ngoto GEnd", "GEnd:\nupdate sprites\ngoto GEnd"));
+  assert.match(release(withSprites), /jp Nmi\b/, "a program with update sprites gets the routed release routine too");
+  assert.doesNotMatch(withSprites, /include "src\/alexis_lib\/coleco_vdp_guard\.asm"/, "the unrouted library copy must not be included beside it");
   const plain = release(build("plain", source('print at 1,1, "HI"')));
   assert.match(plain, /jp Nmi\b/, "without a hook the release routine must enter the frame handler");
   assert.doesNotMatch(plain, /in a,\(VDP_CTRL_PORT\)/, "without a hook the release routine must not read the status itself");
