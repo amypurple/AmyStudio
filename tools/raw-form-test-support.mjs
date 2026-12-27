@@ -134,6 +134,44 @@ export function measureCall(core, built, symbol) {
   return { cycles: Number(core.getMasterClockCycles() - start), dropped: core.getDroppedVramAccesses() - droppedBefore };
 }
 
+// Every VDP port access between two labels, in order: "w BE 41" (data write), "w BF 00"
+// (control write), "r BE" / "r BF" (reads; BF is the status). Decoded from the instruction about
+// to run, so the list does not depend on timing. Returns { trace, cycles, dropped }.
+export function traceVdpPorts(core, built, from, to) {
+  if (core.getPc() !== addressOf(built, from)) runTo(core, addressOf(built, from));
+  const bios = readFileSync(biosPath);
+  const peek = (address) => (address >= 0x8000 ? built.rom[address - 0x8000] ?? 0xFF
+    : address < 0x2000 ? bios[address]
+      : core.readRam(address, 1)[0]);
+  const hex = (value) => value.toString(16).toUpperCase().padStart(2, "0");
+  const target = addressOf(built, to);
+  const trace = [];
+  const droppedBefore = core.getDroppedVramAccesses();
+  const start = core.getMasterClockCycles();
+  let steps = 0;
+  while (core.getPc() !== target) {
+    const before = core.getCpuState();
+    const pc = before.pc;
+    const op = peek(pc);
+    const op2 = peek((pc + 1) & 0xFFFF);
+    const step = core.stepInstruction();
+    assert.ok(!step.interruptType, `an interrupt arrived between ${from} and ${to}`);
+    assert.ok(++steps < 3000000, `${to} not reached from ${from}`);
+    const vdp = (port) => port === 0xBE || port === 0xBF;
+    if (op === 0xD3 && vdp(op2)) trace.push(`w ${hex(op2)} ${hex(before.af >> 8)}`);
+    else if (op === 0xDB && vdp(op2)) trace.push(`r ${hex(op2)}`);
+    else if (op === 0xED && vdp(before.bc & 255)) {
+      const port = hex(before.bc & 255);
+      const moved = () => { const after = core.getCpuState(); return (((before.bc >> 8) - (after.bc >> 8)) & 255) || 256; };
+      if (op2 === 0xA3 || op2 === 0xB3) { const count = moved(); for (let index = 0; index < count; index += 1) trace.push(`w ${port} ${hex(peek((before.hl + index) & 0xFFFF))}`); }
+      else if (op2 === 0xA2 || op2 === 0xB2) { const count = moved(); for (let index = 0; index < count; index += 1) trace.push(`r ${port}`); }
+      else if ((op2 & 0xC7) === 0x41) { const reg = (op2 >> 3) & 7; const value = [before.bc >> 8, before.bc & 255, before.de >> 8, before.de & 255, before.hl >> 8, before.hl & 255, 0, before.af >> 8][reg]; trace.push(`w ${port} ${hex(value)}`); }
+      else if ((op2 & 0xC7) === 0x40) trace.push(`r ${port}`);
+    }
+  }
+  return { trace, cycles: Number(core.getMasterClockCycles() - start), dropped: core.getDroppedVramAccesses() - droppedBefore };
+}
+
 export function bytesBetween(built, from, to) {
   return addressOf(built, to) - addressOf(built, from);
 }

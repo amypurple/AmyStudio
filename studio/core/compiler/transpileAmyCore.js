@@ -2393,6 +2393,39 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let guardOffRoutine = false;      // `guard off` inside a routine: until `guard on` or the routine's end
   let rawFormsSeen = 0;
   let pcmManualDeclared = false;
+  // Display known off, lexically: from `screen off` / `display off` written at the top level of a
+  // routine (not under an if or in a loop) until anything that could turn the display back on or
+  // move control: `screen on`, `display on`, a mode statement, a label, a call, inline ASM, the
+  // end of the routine. A loop entered inside the window keeps it only if its whole body is safe.
+  let displayOffLexical = false;
+  const DISPLAY_WINDOW_SAFE = /^(?:decompress\s+[^()]+|upload\s+picture\s+[^()]+|wait(?:\s+[^()]+\s+frames?)?|for\s+[^()]+|while\s+[^()]+|do|next(?:\s+[A-Za-z_]\w*)?|wend|end\s+while|loop(?:\s+(?:until|while)\s+[^()]+)?|select\s+case\s+[^()]+|case\s+[^()]+|end\s+select)$/i;
+  const DISPLAY_TURNS_ON = /^(?:screen\s+on(?:\s+no\s+nmi)?|display\s+on|text\s+screen|tile\s+screen(?:\s+shared)?|mode\s+2\s+screen|picture\s+screen|multicolor\s+screen|bitmap\s+screen\b.*|graphics\s+.+)$/i;
+  function displayWindowLineIsSafe(statement) {
+    const tail = statement.replace(/^(?:if\b[^()]*?\bthen|else)\s+(?=\S)/i, "");
+    if (!tail || DISPLAY_TURNS_ON.test(tail)) return !tail;
+    return STARTUP_DECLARATION.test(tail) || DISPLAY_WINDOW_SAFE.test(tail) || STARTUP_SAFE_STATEMENT.test(tail);
+  }
+  function trackDisplayOffWindow(statement, lineIndex, blockDepth) {
+    if (!statement) return;
+    if (/^(?:screen\s+off|display\s+off(?:\s+quiet)?)$/i.test(statement)) {
+      if (blockDepth === 0) displayOffLexical = true;
+      return;
+    }
+    if (!displayOffLexical) return;
+    if (!displayWindowLineIsSafe(statement)) { displayOffLexical = false; return; }
+    if (/^(?:for\s|while\s|do$)/i.test(statement)) {
+      // The body runs more than once: one unsafe line anywhere in it ends the window here.
+      let depth = 1;
+      for (let index = lineIndex + 1; index < lines.length && depth > 0; index += 1) {
+        const bodyLine = stripAmyInlineComment(lines[index]).trim();
+        if (!bodyLine) continue;
+        if (/^(?:for\s|while\s|do$)/i.test(bodyLine)) depth += 1;
+        else if (/^(?:next\b|wend$|end\s+while$|loop\b)/i.test(bodyLine)) depth -= 1;
+        if (!displayWindowLineIsSafe(bodyLine) || /^(?:screen\s+off|display\s+off)/i.test(bodyLine)) { displayOffLexical = false; return; }
+      }
+      if (depth !== 0) displayOffLexical = false;
+    }
+  }
   function nmiKnownOffNow() {
     return rawFormNow !== null || guardOffRoutine || nmiExplicitlyOff || (knownVdpR1Value !== null && (knownVdpR1Value & 0x20) === 0) || startupNmiOffAtLine;
   }
@@ -2438,12 +2471,23 @@ function transpileAmyCoreOnce(sourceText, deps) {
   // listing comments are added only when the build asks for them.
   const guardReportEntries = [];
   let vramGuardChunkLine = 0;
+  let vramGuardChunkDisplayOff = false;
   function finishVramGuardChunk() {
     const statement = vramGuardChunkStatement;
     const start = vramGuardChunkStart;
     const lineNumber = vramGuardChunkLine;
+    const displayOffWindow = vramGuardChunkDisplayOff && !rawFormChunk;
     settleVramGuardChunk();
     if (!statement || start >= body.length) return;
+    // Known display-off window: display blanked and NMI off, both proved from straight-line
+    // code. The OS7 transfers are replaced by exact fast twins (same port traffic, closer bytes).
+    if (displayOffWindow) {
+      const rewritten = rawForms.rewriteDisplayOff(body.slice(start));
+      if (rewritten.changed) {
+        body.splice(start, body.length - start, ...rewritten.lines);
+        vramGuardChunkStart = body.length;
+      }
+    }
     const guards = describeGuards(body.slice(start), statement);
     if (!guards.length) return;
     guardReportEntries.push({ line: lineNumber, statement, guards });
@@ -5825,6 +5869,14 @@ function transpileAmyCoreOnce(sourceText, deps) {
     if (/^(?:sub|function)\b/i.test(line) || /^end\s+(?:sub|function)$/i.test(line)) nmiExplicitlyOff = false;
     vramGuardChunkStatement = line;
     vramGuardChunkLine = sourceLineNumber + 1;
+    // Display known off (R1 bit 6 clear in the straight-line register state) and NMI known off by
+    // the ordinary rule (batch, start-up prefix or R1 bit 5), without the raw / guard off terms.
+    if (/^(?:sub|function)\b/i.test(line) || /^end\s+(?:sub|function)$/i.test(line)) displayOffLexical = false;
+    else if (!inAsm && !inData) trackDisplayOffWindow(line, sourceLineNumber, whileStack.length + doStack.length + forStack.length + selectStack.length + ifStack.length);
+    else if (inAsm) displayOffLexical = false;
+    vramGuardChunkDisplayOff = ((knownVdpR1Value !== null && (knownVdpR1Value & 0x40) === 0) || displayOffLexical)
+      && (nmiExplicitlyOff || (knownVdpR1Value !== null && (knownVdpR1Value & 0x20) === 0) || startupNmiOffAtLine)
+      && !(buildContext?.capabilities?.includes("eos") && !buildContext.capabilities.includes("os7"));
     vramGuardChunkNmiKnownOff = nmiKnownOffNow();
     if (fujinetCartridge) {
       const hazard = findFujinetCartridgeHazard(line);

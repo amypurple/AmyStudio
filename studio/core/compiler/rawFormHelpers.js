@@ -188,7 +188,39 @@ const outi16Group = [{ name: "AMY_RAW_OUTI16", lines: [
   "AMY_RAW_OUTI16_ENTER:", "    ex (sp),hl", "    ret",
   "AMY_RAW_OUTI16_BLOCK:", ...Array.from({ length: 16 }, () => "    outi"), "    jr nz,AMY_RAW_OUTI16_BLOCK", "    ret"] }];
 
+// Exact twins of the OS7 transfers for known display-off windows (see rewriteDisplayOff): the
+// same control bytes, the same data bytes, the same count conventions and the same status read,
+// with OTIR / INIR / OUT+DJNZ in place of the OS7 loops. Only the spacing of the bytes changes.
+const fastGroups = [
+  [// AMY_COPY_BYTES_TO_VRAM: HL = source, DE = VRAM address, BC = true byte count.
+    { name: "AMY_FAST_COPY", lines: ["    ld a,c", "    or a", "    jr z,AMY_FAST_WRITE", "    inc b"] },
+    // OS7 WRITE_VRAM, count in the OS7 form (C bytes, then 256 for each B above the first).
+    { name: "AMY_FAST_WRITE", lines: [...seekWriteDE, "    ld d,b", "    ld b,c", "    ld c,$BE",
+      "AMY_FAST_WRITE_PAGE:", "    otir", "    dec d", "    ret m", "    jr nz,AMY_FAST_WRITE_PAGE", "    ret"] }],
+  [// AMY_GET_VRAM: DE = VRAM address, HL = destination, BC = true byte count.
+    { name: "AMY_FAST_GET", lines: ["    ld a,c", "    or a", "    jr z,AMY_FAST_READ", "    inc b"] },
+    // OS7 READ_VRAM, count in the OS7 form.
+    { name: "AMY_FAST_READ", lines: [...seekReadDE, "    ld d,b", "    ld b,c", "    ld c,$BE",
+      "AMY_FAST_READ_PAGE:", "    inir", "    dec d", "    ret m", "    jr nz,AMY_FAST_READ_PAGE", "    ret"] }],
+  // OS7 FILL_VRAM: HL = VRAM address, DE = count (0 = 65,536), A = value; ends, like OS7, with a
+  // read of the VDP status.
+  [{ name: "AMY_FAST_FILL", lines: ["    ld c,a", ...seekWriteHL, "    ld a,c", "    ld b,e", "    inc b", "    dec b", "    jr z,AMY_FAST_FILL_PAGE", "    inc d",
+    "AMY_FAST_FILL_PAGE:", "    out ($BE),a", "    djnz AMY_FAST_FILL_PAGE", "    dec d", "    jr nz,AMY_FAST_FILL_PAGE", "    in a,($BF)", "    ret"] }],
+  // AMY_PUT_AT: HL = source, D = row, E = column, B = count (0: nothing).
+  [{ name: "AMY_FAST_PUT_AT", lines: ["    ld a,b", "    or a", "    ret z", "    push hl", "    call AMY_TEXT_CALC_NAME_ADDRESS",
+    ...seekWriteHL, "    pop hl", "    ld c,$BE", "    otir", "    ret"] }],
+  // AMY_DEFINE_MODE2_THIRDS: HL = source, DE = address in the first third, BC = true byte count.
+  [{ name: "AMY_FAST_DEFINE_THIRDS", lines: ["    ld a,3", "AMY_FAST_DEFINE_THIRDS_LOOP:", "    push af", "    push bc", "    push de", "    push hl", "    call AMY_FAST_COPY",
+    "    pop hl", "    pop de", "    pop bc", "    ld a,d", "    add a,8", "    ld d,a", "    pop af", "    dec a", "    jr nz,AMY_FAST_DEFINE_THIRDS_LOOP", "    ret"] }]
+];
+const DISPLAY_OFF_TWINS = new Map([
+  ["WRITE_VRAM", "AMY_FAST_WRITE"], ["AMY_COPY_BYTES_TO_VRAM", "AMY_FAST_COPY"], ["AMY_PUT_VRAM", "AMY_FAST_COPY"],
+  ["READ_VRAM", "AMY_FAST_READ"], ["AMY_GET_VRAM", "AMY_FAST_GET"], ["FILL_VRAM", "AMY_FAST_FILL"],
+  ["AMY_PUT_AT", "AMY_FAST_PUT_AT"], ["AMY_DEFINE_MODE2_THIRDS", "AMY_FAST_DEFINE_THIRDS"]
+]);
+
 const RAW_RUNTIME_GROUPS = [
+  ...fastGroups,
   thirdsGroup(""), thirdsGroup("_PACED"),
   // Fast while the budget lasts, paced after. HL = source, BC = true byte count (1..65,535),
   // DE = address of the u16 budget (bytes that may still go out fast). The budget is reduced by
@@ -469,17 +501,33 @@ export function createRawFormHelpers(deps) {
     return { offset, count, source: found[4][1] };
   }
 
+  // Known display-off window (the compiler has proved: display blanked, NMI off): the OS7
+  // transfers of an ordinary statement are re-pointed at their exact fast twins.
+  function rewriteDisplayOff(chunk) {
+    let changed = false;
+    const lines = chunk.map((entry) => {
+      const call = /^(\s*)(call|jp)\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(String(entry));
+      const twin = call && DISPLAY_OFF_TWINS.get(call[3]);
+      if (!twin) return entry;
+      used.add(twin);
+      changed = true;
+      return `${call[1]}${call[2]} ${twin}`;
+    });
+    return { lines, changed };
+  }
+
   function noteUse(name) { used.add(name); }
 
   // Append the raw routines that the program names (statements or inline ASM).
   function finish(scanLines, romData) {
     const text = scanLines.map((entry) => String(entry)).join("\n");
-    if (!used.size && !/\bAMY_RAW_/.test(text)) return;
+    if (!used.size && !/\bAMY_(?:RAW|FAST)_/.test(text)) return;
     const wanted = new Set(used);
     for (const name of RAW_RUNTIME_NAMES) if (new RegExp(`\\b${name}\\b`).test(text)) wanted.add(name);
     const emitted = new Set();
     // Dependencies between groups (a routine that calls another one).
-    const dependencies = (part) => part.lines.map((entry) => /^\s*(?:call|jp)\s+(?:n?z\s*,\s*)?(AMY_RAW_\w+)/.exec(entry)?.[1]).filter(Boolean);
+    const dependencies = (part) => part.lines.map((entry) => /^\s*(?:call|jp|jr)\s+(?:n?z\s*,\s*)?(AMY_(?:RAW|FAST)_\w+)/.exec(entry)?.[1])
+      .filter((name) => name && RAW_RUNTIME_NAMES.includes(name));
     for (let changed = true; changed;) {
       changed = false;
       for (const group of RAW_RUNTIME_GROUPS) {
@@ -504,5 +552,5 @@ export function createRawFormHelpers(deps) {
     }
   }
 
-  return { compileSpecial, rewriteChunk, finish, noteUse };
+  return { compileSpecial, rewriteChunk, rewriteDisplayOff, finish, noteUse };
 }

@@ -19,7 +19,9 @@ copy Tiles count 8 to vram.pattern + 1024
 screen on
 `);
 assert.doesNotMatch(startup, /call AMY_VRAM_BEGIN/i);
-assert.match(startup, /call WRITE_VRAM/i);
+// The check is about the wrapper (none in start-up code). The transfer itself is OS7 WRITE_VRAM,
+// or its exact fast twin where the compiler also knows the display is off (known display-off windows).
+assert.match(startup, /call (?:WRITE_VRAM|AMY_FAST_WRITE|AMY_FAST_COPY)\b/i);
 
 // Where NMI may be on, the managed wrapper protects the upload.
 const managed = compile(`
@@ -44,7 +46,7 @@ screen on
 `);
 assert.doesNotMatch(explicit, /call AMY_VRAM_BEGIN/i);
 assert.doesNotMatch(explicit, /call AMY_VRAM_END/i);
-assert.match(explicit, /call WRITE_VRAM/i);
+assert.match(explicit, /call (?:WRITE_VRAM|AMY_FAST_WRITE|AMY_FAST_COPY)\b/i);   // fast twin when the display is known off as well
 
 const restored = compile(`
 memory "colecovision_legacy_sdcc"

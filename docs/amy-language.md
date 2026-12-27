@@ -2345,6 +2345,58 @@ with `--guard-report` (see the compiler CLI reference).
 Tests: `tools/test-raw-vram-forms.mjs`, `tools/test-raw-guard-region.mjs`,
 `tools/test-raw-decompress-codecs.mjs`. Example: `studio/examples-src/pro-raw-vblank-upload.alexis`.
 
+### Known display-off windows
+
+The loading idiom "display off, load everything, display on" needs no `raw`:
+where the compiler can prove that the display is blanked **and** the VBlank NMI
+is off, ordinary `copy`, `fill`, `print`, `put ... count`, `define chars`,
+`define colors`, `cls` and `copy vram ... to` statements use fast twins of
+the OS7 transfers (`AMY_FAST_WRITE`, `AMY_FAST_FILL`, `AMY_FAST_READ`,
+`AMY_FAST_PUT_AT`, ...): `OTIR`, `INIR` and `OUT` + `DJNZ` instead of the OS7
+loops (23 and 26 cycles a byte instead of 39 and 47).
+
+```basic
+screen off                      ' display blanked, NMI off: the window opens
+cls
+define chars TitleTiles at 128 count 64
+copy TitleNames count 768 to vram.name
+print at 12,20, "PRESS FIRE"
+screen on                       ' the window closes
+```
+
+Nothing but the spacing of the bytes changes. The twins send the same control
+bytes and the same data bytes in the same order, keep the OS7 count
+conventions, and `AMY_FAST_FILL` ends with the status read that OS7
+`FILL_VRAM` ends with. `tools/test-display-off-window.mjs` compares the full
+list of VDP port accesses of a window (2,965 of them: control writes, data
+writes, data reads, status reads) with the list of the same program compiled
+with the OS7 calls: identical, as are VRAM, the VDP registers and the bytes
+read back. That window takes 76,351 cycles instead of 132,889.
+
+The proof is deliberately narrow:
+
+- *Display off* is known after a mode statement (`text screen`, `tile screen`,
+  ... leave the display blanked) until the display is turned on, and from a
+  `screen off` or `display off` written at the top level of a routine (not
+  under `if`, not in a loop) until a line that could turn the display on or
+  move control: `screen on`, `display on`, a mode statement, a label, a call,
+  inline ASM, the end of the routine. A loop keeps the window only if every
+  line of its body is safe.
+- *NMI off* is known by the usual rule (start-up code, `nmi off` / `screen off`
+  batch).
+- `display off` alone, with NMI still running, is not a window: the
+  statements keep their guard and the OS7 loop.
+- A routine called from a window is compiled the ordinary way. Mark it
+  `guard off`, or use `raw`, when it is only ever called with the display off.
+- `put char`, `fill ... at`, `update sprites`, `vpoke`, pictures and
+  decompression are unchanged: their fast forms are not exact twins (address
+  arithmetic for off-screen cells, the sprite colour mask), or they never
+  used the OS7 loops.
+
+Each twin is linked once when used (15 to 25 bytes). Measured on UNDERFOOT
+v0.3b: the blank screen before the title lasts 883,587 cycles instead of
+963,913 (14 frames instead of 16) and the ROM grows by 17 bytes.
+
 ### Scrolling strips and shifted tiles
 
 On ColecoVision, `tile screen shared` maps all three Graphics II screen

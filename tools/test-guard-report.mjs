@@ -15,18 +15,20 @@ const lines = [
   "u8 V = 65",
   "u16 N = 8",
   "text screen",
-  'print at 1,1, "LOADING"',                       // 5: start-up code, NMI known off: OS7 route, no guard
   "screen on",
+  "nmi off",
+  'print at 1,1, "LOADING"',                       // 7: NMI off, display on: OS7 route, no guard
+  "nmi on",
   "L:",
-  "wait",                                          // 8
-  "copy Row32 count 32 to vram.name + 64",         // 9: wrapper
-  "copy Row32 count N to vram.name + 96",          // 10: wrapper + zero-count test
-  "vpoke vram.name + 5, V",                        // 11: marker
-  "put char 65 at 3,7",                            // 12: marker
-  "print at 1,9, V",                               // 13: marker
-  "update sprites",                                // 14: marker
-  "backdrop 4",                                    // 15: guarded register write
-  "raw copy Row32 count 32 to vram.name + 128",    // 16: nothing
+  "wait",                                          // 10
+  "copy Row32 count 32 to vram.name + 64",         // 11: wrapper
+  "copy Row32 count N to vram.name + 96",          // 12: wrapper + zero-count test
+  "vpoke vram.name + 5, V",                        // 13: marker
+  "put char 65 at 3,7",                            // 14: marker
+  "print at 1,9, V",                               // 15: marker
+  "update sprites",                                // 16: marker
+  "backdrop 4",                                    // 17: guarded register write
+  "raw copy Row32 count 32 to vram.name + 128",    // 18: nothing
   "goto L"
 ];
 const source = `${lines.join("\n")}\n`;
@@ -38,34 +40,34 @@ try {
   assert.equal(report.format, "amy-guard-report-v1");
   const byLine = new Map(report.lines.map((entry) => [entry.line, entry]));
   const kinds = (line) => (byLine.get(line)?.guards || []).map((guard) => guard.kind).join(",");
-  assert.equal(kinds(5), "os7-route", "start-up print: no guard, OS7 route listed");
-  assert.equal(byLine.get(5).guards[0].guard, false);
-  assert.equal(kinds(8), "wait");
-  assert.equal(kinds(9), "wrapper");
-  assert.equal(kinds(10), "wrapper,zero-count");
-  assert.equal(kinds(11), "marker");
-  assert.equal(kinds(12), "marker");
+  assert.equal(kinds(7), "os7-route", "print inside nmi off with the display on: no guard, OS7 route listed");
+  assert.equal(byLine.get(7).guards[0].guard, false);
+  assert.equal(kinds(10), "wait");
+  assert.equal(kinds(11), "wrapper");
+  assert.equal(kinds(12), "wrapper,zero-count");
   assert.equal(kinds(13), "marker");
   assert.equal(kinds(14), "marker");
-  assert.equal(kinds(15), "register");
-  assert.equal(byLine.has(16), false, "a raw statement has nothing to report");
-  assert.equal(byLine.get(9).guards[0].siteBytes, 6);
-  assert.equal(byLine.get(9).guards[0].cycles, 503);
-  assert.equal(byLine.get(9).guards[0].raw, "raw copy Row32 count 32 to vram.name + 64");
-  assert.equal(byLine.get(15).guards[0].raw, null, "a register write has no raw form");
+  assert.equal(kinds(15), "marker");
+  assert.equal(kinds(16), "marker");
+  assert.equal(kinds(17), "register");
+  assert.equal(byLine.has(18), false, "a raw statement has nothing to report");
+  assert.equal(byLine.get(11).guards[0].siteBytes, 6);
+  assert.equal(byLine.get(11).guards[0].cycles, 503);
+  assert.equal(byLine.get(11).guards[0].raw, "raw copy Row32 count 32 to vram.name + 64");
+  assert.equal(byLine.get(17).guards[0].raw, null, "a register write has no raw form");
   assert.equal(report.totals.guardedStatements, 8);
   assert.equal(report.totals.siteBytes, 6 + 4 + 5, "one shared wrapper, the zero-count test, the wait");
   const helper = (name) => report.helpers.find((entry) => entry.name === name)?.bytes;
   assert.equal(helper("AMY_RELEASE_VDP_GUARD"), 22, "helper sizes come from the linked symbols");
   assert.equal(helper("AMY_VRAM_SET_WRITE_ADDR"), 16);
   assert.deepEqual(report.nmiMarkerTest, { bytes: 14, cyclesPerFrame: 35, ramBytes: 1 });
-  assert.match(reported.output, /line 9: copy Row32 count 32 to vram\.name \+ 64\n\s+wrapper: managed VRAM wrapper/, "console form");
+  assert.match(reported.output, /line 11: copy Row32 count 32 to vram\.name \+ 64\n\s+wrapper: managed VRAM wrapper/, "console form");
   assert.match(reported.output, /-> raw copy Row32 count 32 to vram\.name \+ 64/);
 
   // Listing comments, right above the protected statement.
-  assert.match(reported.asm, /; amy guard: line 9: managed VRAM wrapper[^\n]*Without it: raw copy Row32 count 32 to vram\.name \+ 64\n\s*call AMY_VRAM_BEGIN/, "comment above the wrapper");
-  assert.match(reported.asm, /; amy guard: line 10: managed VRAM wrapper/, "the second copy keeps its comment although its wrapper calls were merged away");
-  assert.match(reported.asm, /; amy guard: line 11: \$701F marker inside the routine[^\n]*\n[\s\S]{0,120}call AMY_VPOKE/, "comment above the vpoke");
+  assert.match(reported.asm, /; amy guard: line 11: managed VRAM wrapper[^\n]*Without it: raw copy Row32 count 32 to vram\.name \+ 64\n\s*call AMY_VRAM_BEGIN/, "comment above the wrapper");
+  assert.match(reported.asm, /; amy guard: line 12: managed VRAM wrapper/, "the second copy keeps its comment although its wrapper calls were merged away");
+  assert.match(reported.asm, /; amy guard: line 13: \$701F marker inside the routine[^\n]*\n[\s\S]{0,120}call AMY_VPOKE/, "comment above the vpoke");
   const plain = build(temp.dir, "reported", source);   // same file name: the listing header quotes it
   assert.equal(/; amy guard:/.test(plain.asm), false, "no comment without --guard-report");
 
@@ -89,7 +91,7 @@ try {
   const rawJson = join(temp.dir, "raw.json");
   const rawBuilt = build(temp.dir, "all-raw", `${rewritten.join("\n")}\n`, { extraArgs: ["--guard-report-json", rawJson] });
   const rawReport = JSON.parse(readFileSync(rawJson, "utf8"));
-  assert.deepEqual(rawReport.lines.map((entry) => entry.line), [8, 15], "after taking every suggestion only the wait and the register write remain");
+  assert.deepEqual(rawReport.lines.map((entry) => entry.line), [10, 17], "after taking every suggestion only the wait and the register write remain");
   assert.equal(/AMY_VRAM_BEGIN|AMY_VPOKE\b|AMY_PUT_AT_NMI/.test(rawBuilt.asm), false);
   assert.ok(rawBuilt.rom.length < plain.rom.length, `ROM ${plain.rom.length} -> ${rawBuilt.rom.length} bytes`);
 
