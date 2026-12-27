@@ -1,0 +1,259 @@
+From 92a2d15f9832cd0a5f4b0cdd4e6b4545ea23ed0b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:00:06 -0500
+Subject: [PATCH 6/7] VDP: a write to register 7 shows from the pixel the beam
+ has reached
+
+A line used to be drawn whole with the register value at cycle 195, the
+write counted at the start of the OUT instruction. Register 7 writes are
+now placed at the end of the instruction that makes them and the line is
+drawn in stretches (up to 16 changes a line). SetMidLineRegisterEffects()
+turns this off or shifts the position for calibration against hardware.
+---
+ .../vendor/Gearcoleco-main/src/TMS9918A.cpp   | 113 +++++++++++++++++-
+ studio/vendor/Gearcoleco-main/src/TMS9918A.h  |  16 +++
+ studio/vendor/Gearcoleco-main/src/Video.h     |  12 +-
+ 3 files changed, 139 insertions(+), 2 deletions(-)
+
+diff --git a/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp b/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp
+index 20e12bb..4c42c8a 100644
+--- a/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp
++++ b/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp
+@@ -57,6 +57,9 @@ TMS9918A::TMS9918A(Processor* pProcessor)
+     m_bHalfLineFrame = false;
+     m_iLineLength = GC_CYCLES_PER_LINE;
+     m_iLineFraction = 0;
++    m_iRegisterChangeCount = 0;
++    m_bMidLineEffects = true;
++    m_iMidLineOffset = 0;
+     m_Overscan = OverscanDisabled;
+ 
+     for (int i = 0; i < 48; i++)
+@@ -283,6 +286,7 @@ void TMS9918A::Reset(bool bPAL)
+ 
+     m_iCycleCounter = 0;
+     m_iRenderLine = 0;
++    m_iRegisterChangeCount = 0;
+     m_iLineFraction = 0;
+     ApplyTimingProfile();
+     m_iLineLength = NextLineLength();
+@@ -307,6 +311,18 @@ bool TMS9918A::Tick(unsigned int clockCycles)
+     AdvancePendingVramAccess(clockCycles);
+     m_iCycleCounter += clockCycles;
+ 
++    // The core runs an OUT instruction, with its port write, before it is
++    // timed here. The chip latches the byte at the end of the I/O cycle, which
++    // is the end of the instruction: that is the cycle counted now.
++    for (int i = 0; i < m_iRegisterChangeCount; i++)
++    {
++        if (!m_RegisterChanges[i].placed)
++        {
++            m_RegisterChanges[i].cycle = m_iCycleCounter;
++            m_RegisterChanges[i].placed = true;
++        }
++    }
++
+     ///// VINT /////
+     if (m_iRenderLine == GC_RESOLUTION_HEIGHT)
+     {
+@@ -340,12 +356,27 @@ bool TMS9918A::Tick(unsigned int clockCycles)
+     if (!m_LineEvents.render && (m_iCycleCounter >= m_Timing[TIMING_RENDER]))
+     {
+         m_LineEvents.render = true;
+-        ScanLine(m_iRenderLine);
++        if (m_iRegisterChangeCount > 0)
++            ScanLineWithRegisterChanges(m_iRenderLine);
++        else
++            ScanLine(m_iRenderLine);
+     }
+ 
+     ///// END OF LINE /////
+     if (m_iCycleCounter >= m_iLineLength)
+     {
++        // Writes completed after this line was drawn belong to the next one
++        // if they fall inside its picture, counted from its start.
++        int kept = 0;
++        for (int i = 0; i < m_iRegisterChangeCount; i++)
++        {
++            RegisterChange change = m_RegisterChanges[i];
++            change.cycle -= m_iLineLength;
++            if (change.placed && (change.cycle > 0))
++                m_RegisterChanges[kept++] = change;
++        }
++        m_iRegisterChangeCount = kept;
++
+         LatchSpriteAttributes();
+         if (m_iRenderLine == GC_RESOLUTION_HEIGHT)
+             return_vblank = true;
+@@ -439,6 +470,14 @@ void TMS9918A::WriteControl(u8 control)
+                 bool old_nmi = IsSetBit(m_VdpRegister[1], 5);
+                 u8 masks[8] = { 0x03, 0xFB, 0x0F, 0xFF, 0x07, 0x7F, 0x07, 0xFF };
+                 u8 reg = control & 0x07;
++                if ((reg == 7) && m_bMidLineEffects && (m_VdpRegister[7] != data) &&
++                    (m_iRegisterChangeCount < kMaxRegisterChanges))
++                {
++                    RegisterChange& change = m_RegisterChanges[m_iRegisterChangeCount++];
++                    change.cycle = m_iCycleCounter;
++                    change.old_value = m_VdpRegister[7];
++                    change.placed = false;
++                }
+                 m_VdpRegister[reg] = data & masks[reg];
+ 
+                 if (reg < 2)
+@@ -612,6 +651,64 @@ void TMS9918A::ScanLine(int line)
+     }
+ }
+ 
++// Draw a line during which register 7 (text colours and backdrop) was written.
++// Each stretch of the line gets the value the register had when the beam was
++// there. Pixel x of the 256-pixel picture is scanned at cycle (x + 2) * L / 342
++// of this class's line, L being the line length: a line is 342 pixel clocks,
++// and the picture starts 2 pixel clocks after the cycle counter wraps (the
++// same line phase as the VRAM access slot table above: tick = cycle * 6 + 250,
++// picture from tick 258 on, 4 ticks to a pixel).
++void TMS9918A::ScanLineWithRegisterChanges(int line)
++{
++    if (line >= GC_RESOLUTION_HEIGHT)
++    {
++        m_iRegisterChangeCount = 0;
++        return;
++    }
++
++    u16 composed[GC_RESOLUTION_WIDTH];
++    u16* frame_line = m_pFrameBuffer + (line * GC_RESOLUTION_WIDTH);
++    const u8 final_value = m_VdpRegister[7];
++    int from = 0;
++
++    for (int i = 0; i <= m_iRegisterChangeCount; i++)
++    {
++        int to = GC_RESOLUTION_WIDTH;
++        u8 value = final_value;
++
++        if (i < m_iRegisterChangeCount)
++        {
++            const RegisterChange& change = m_RegisterChanges[i];
++            int cycle = change.placed ? change.cycle : m_iCycleCounter;
++            long long x = ((long long)cycle * 342 * 65536) / m_iLineCyclesQ16 - 2 + m_iMidLineOffset;
++            to = (x < 0) ? 0 : ((x > GC_RESOLUTION_WIDTH) ? GC_RESOLUTION_WIDTH : (int)x);
++            value = change.old_value;
++        }
++
++        if (to > from)
++        {
++            m_VdpRegister[7] = value;
++            ScanLine(line);
++            for (int x = from; x < to; x++)
++                composed[x] = frame_line[x];
++            from = to;
++        }
++    }
++
++    m_VdpRegister[7] = final_value;
++    for (int x = 0; x < GC_RESOLUTION_WIDTH; x++)
++        frame_line[x] = composed[x];
++
++    // Writes still to be placed belong to the instruction being timed now.
++    int kept = 0;
++    for (int i = 0; i < m_iRegisterChangeCount; i++)
++    {
++        if (!m_RegisterChanges[i].placed)
++            m_RegisterChanges[kept++] = m_RegisterChanges[i];
++    }
++    m_iRegisterChangeCount = kept;
++}
++
+ void TMS9918A::SetTimingProfile(int profile, int line_cycles_q16)
+ {
+     m_iTimingProfile = ((profile == TimingF18A) || (profile == TimingCustom)) ? profile : TimingStock;
+@@ -636,6 +733,19 @@ int TMS9918A::GetFrameCyclesQ8() const
+     return (int)(((long long)m_iLineCyclesQ16 * half_lines / 2) >> 8);
+ }
+ 
++void TMS9918A::SetMidLineRegisterEffects(bool enabled, int offset_pixels)
++{
++    m_bMidLineEffects = enabled;
++    m_iMidLineOffset = offset_pixels;
++    if (!enabled)
++        m_iRegisterChangeCount = 0;
++}
++
++bool TMS9918A::GetMidLineRegisterEffects() const
++{
++    return m_bMidLineEffects;
++}
++
+ // Stock: 342 pixel clocks of 10.738635 MHz / 2 are exactly 228 cycles of the
+ // 3.579545 MHz CPU clock. F18A V1.9: one line is two VGA lines of 794 clocks
+ // of 25 MHz, 63.52 us or 227.3727 CPU cycles, and a frame is 525 VGA lines,
+@@ -1308,6 +1418,7 @@ void TMS9918A::LoadState(std::istream& stream, u32 version)
+     m_iPendingVramCycles = 0;
+     // The timing profile is a setting too; a state does not hold the length
+     // of the line it was saved in.
++    m_iRegisterChangeCount = 0;
+     if ((m_iLineLength < 224) || (m_iLineLength > 600))
+         m_iLineLength = GC_CYCLES_PER_LINE;
+ }
+diff --git a/studio/vendor/Gearcoleco-main/src/TMS9918A.h b/studio/vendor/Gearcoleco-main/src/TMS9918A.h
+index e617797..943b3f0 100644
+--- a/studio/vendor/Gearcoleco-main/src/TMS9918A.h
++++ b/studio/vendor/Gearcoleco-main/src/TMS9918A.h
+@@ -68,6 +68,8 @@ public:
+     int GetTimingProfile() const;
+     int GetLineCyclesQ16() const;
+     int GetFrameCyclesQ8() const;
++    void SetMidLineRegisterEffects(bool enabled, int offset_pixels = 0);
++    bool GetMidLineRegisterEffects() const;
+     int GetScreenWidth() const;
+     int GetScreenHeight() const;
+ 
+@@ -79,6 +81,7 @@ private:
+     INLINE void TraceMissedVBlank();
+     void LogMissedVBlank();
+     void ScanLine(int line);
++    void ScanLineWithRegisterChanges(int line);
+     void ApplyTimingProfile();
+     int NextLineLength();
+     void LatchSpriteAttributes();
+@@ -146,6 +149,19 @@ private:
+     int m_iLineLength;
+     int m_iLineFraction;
+ 
++    // Register 7 writes whose place on the line is still needed for drawing.
++    enum { kMaxRegisterChanges = 16 };
++    struct RegisterChange
++    {
++        int cycle;      // cycle of the line at which the write is complete
++        u8 old_value;   // register 7 before the write
++        bool placed;    // false until the instruction that wrote it has been timed
++    };
++    RegisterChange m_RegisterChanges[kMaxRegisterChanges];
++    int m_iRegisterChangeCount;
++    bool m_bMidLineEffects;
++    int m_iMidLineOffset;
++
+     u16 m_palette_565_rgb[16];
+     u16 m_palette_555_rgb[16];
+     u16 m_palette_565_bgr[16];
+diff --git a/studio/vendor/Gearcoleco-main/src/Video.h b/studio/vendor/Gearcoleco-main/src/Video.h
+index 9e87013..78d0b9c 100644
+--- a/studio/vendor/Gearcoleco-main/src/Video.h
++++ b/studio/vendor/Gearcoleco-main/src/Video.h
+@@ -111,7 +111,17 @@ public:
+     {
+         return 0;
+     }
+-
++    // A write to register 7 shows from the pixel the beam has reached instead
++    // of on the whole line. offset_pixels moves that point (calibration).
++    virtual void SetMidLineRegisterEffects(bool enabled, int offset_pixels = 0)
++    {
++        UNUSED(enabled);
++        UNUSED(offset_pixels);
++    }
++    virtual bool GetMidLineRegisterEffects() const
++    {
++        return false;
++    }
+     virtual bool IsF18AUnlocked() const
+     {
+         return false;

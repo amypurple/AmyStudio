@@ -1,0 +1,1553 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gc-update <gc-update@localhost>
+Date: Sun, 27 Dec 2026 00:01:43 -0500
+Subject: [PATCH] Amy Studio: SP0256-AL2 voice synthesiser (Lundy and Eve voice
+ module ports)
+
+---
+ platforms/libretro/Makefile.common           |   2 +
+ platforms/shared/makefiles/Makefile.sources  |   2 +
+ platforms/windows/Gearcoleco.vcxproj         |   5 +
+ platforms/windows/Gearcoleco.vcxproj.filters |   5 +
+ src/Audio.cpp                                |   5 +
+ src/Audio.h                                  |  56 ++
+ src/ColecoVisionIOPorts.h                    |  29 +-
+ src/SP0256Voice.cpp                          |  88 ++
+ src/SP0256Voice.h                            |  33 +
+ src/sp0256/SP0256_AL2_ROM_NOTICE.txt         | 103 +++
+ src/sp0256/sp0256.c                          | 795 +++++++++++++++++++
+ src/sp0256/sp0256.h                          |  89 +++
+ src/sp0256/sp0256_al2_rom.h                  | 137 ++++
+ 13 files changed, 1347 insertions(+), 2 deletions(-)
+ create mode 100644 studio/vendor/Gearcoleco-main/src/SP0256Voice.cpp
+ create mode 100644 studio/vendor/Gearcoleco-main/src/SP0256Voice.h
+ create mode 100644 studio/vendor/Gearcoleco-main/src/sp0256/SP0256_AL2_ROM_NOTICE.txt
+ create mode 100644 studio/vendor/Gearcoleco-main/src/sp0256/sp0256.c
+ create mode 100644 studio/vendor/Gearcoleco-main/src/sp0256/sp0256.h
+ create mode 100644 studio/vendor/Gearcoleco-main/src/sp0256/sp0256_al2_rom.h
+
+diff --git a/platforms/libretro/Makefile.common b/platforms/libretro/Makefile.common
+index 243cc63..b40402b 100644
+--- a/platforms/libretro/Makefile.common
++++ b/platforms/libretro/Makefile.common
+@@ -1,4 +1,5 @@
+ SOURCES_C   := $(DEPS_DIR)/miniz/miniz.c \
++               $(SOURCE_DIR)/sp0256/sp0256.c \
+ 
+ SOURCES_CXX := $(CORE_DIR)/libretro.cpp \
+                $(SOURCE_DIR)/Adam.cpp \
+@@ -12,6 +13,7 @@ SOURCES_CXX := $(CORE_DIR)/libretro.cpp \
+                $(SOURCE_DIR)/F18A_enhancements.cpp \
+                $(SOURCE_DIR)/F18AGPU.cpp \
+                $(SOURCE_DIR)/Audio.cpp \
++               $(SOURCE_DIR)/SP0256Voice.cpp \
+                $(SOURCE_DIR)/AY8910.cpp \
+                $(SOURCE_DIR)/Input.cpp \
+                $(SOURCE_DIR)/KeyMap.cpp \
+diff --git a/platforms/shared/makefiles/Makefile.sources b/platforms/shared/makefiles/Makefile.sources
+index c986430..3402752 100644
+--- a/platforms/shared/makefiles/Makefile.sources
++++ b/platforms/shared/makefiles/Makefile.sources
+@@ -4,6 +4,7 @@ DEPS_DIR = ../shared/dependencies
+ 
+ SOURCES_C := \
+     $(DEPS_DIR)/miniz/miniz.c \
++    $(SRC_DIR)/sp0256/sp0256.c \
+ 
+ SOURCES_CXX := \
+     $(DEPS_DIR)/imgui/imgui_impl_sdl3.cpp \
+@@ -65,6 +66,7 @@ SOURCES_CXX := \
+     $(SRC_DIR)/AdamMedia.cpp \
+     $(SRC_DIR)/AdamNet.cpp \
+     $(SRC_DIR)/Audio.cpp \
++    $(SRC_DIR)/SP0256Voice.cpp \
+     $(SRC_DIR)/AY8910.cpp \
+     $(SRC_DIR)/Cartridge.cpp \
+     $(SRC_DIR)/ColecoVisionIOPorts.cpp \
+diff --git a/platforms/windows/Gearcoleco.vcxproj b/platforms/windows/Gearcoleco.vcxproj
+index 31cb988..73c579b 100644
+--- a/platforms/windows/Gearcoleco.vcxproj
++++ b/platforms/windows/Gearcoleco.vcxproj
+@@ -23,6 +23,8 @@
+     <ClCompile Include="..\..\src\AdamMedia.cpp" />
+     <ClCompile Include="..\..\src\AdamNet.cpp" />
+     <ClCompile Include="..\..\src\Audio.cpp" />
++    <ClCompile Include="..\..\src\SP0256Voice.cpp" />
++    <ClCompile Include="..\..\src\sp0256\sp0256.c" />
+     <ClCompile Include="..\..\src\audio\Blip_Buffer.cpp" />
+     <ClCompile Include="..\..\src\audio\Effects_Buffer.cpp" />
+     <ClCompile Include="..\..\src\audio\Multi_Buffer.cpp" />
+@@ -134,6 +136,9 @@
+     <ClInclude Include="..\..\src\log.h" />
+     <ClInclude Include="..\..\src\ActivisionMapper.h" />
+     <ClInclude Include="..\..\src\Audio.h" />
++    <ClInclude Include="..\..\src\SP0256Voice.h" />
++    <ClInclude Include="..\..\src\sp0256\sp0256.h" />
++    <ClInclude Include="..\..\src\sp0256\sp0256_al2_rom.h" />
+     <ClInclude Include="..\..\src\audio\blargg_common.h" />
+     <ClInclude Include="..\..\src\audio\blargg_config.h" />
+     <ClInclude Include="..\..\src\audio\blargg_source.h" />
+diff --git a/platforms/windows/Gearcoleco.vcxproj.filters b/platforms/windows/Gearcoleco.vcxproj.filters
+index 0296f37..f468536 100644
+--- a/platforms/windows/Gearcoleco.vcxproj.filters
++++ b/platforms/windows/Gearcoleco.vcxproj.filters
+@@ -73,6 +73,8 @@
+     <ClCompile Include="..\shared\desktop\mcp\mcp_tool_registry.cpp"><Filter>desktop\mcp</Filter></ClCompile>
+     <ClCompile Include="..\shared\desktop\mcp\mcp_server.cpp"><Filter>desktop\mcp</Filter></ClCompile>
+     <ClCompile Include="..\..\src\Audio.cpp"><Filter>core</Filter></ClCompile>
++    <ClCompile Include="..\..\src\SP0256Voice.cpp"><Filter>core</Filter></ClCompile>
++    <ClCompile Include="..\..\src\sp0256\sp0256.c"><Filter>core</Filter></ClCompile>
+     <ClCompile Include="..\..\src\AY8910.cpp"><Filter>core</Filter></ClCompile>
+     <ClCompile Include="..\..\src\Cartridge.cpp"><Filter>core</Filter></ClCompile>
+     <ClCompile Include="..\..\src\ColecoVisionIOPorts.cpp"><Filter>core</Filter></ClCompile>
+@@ -174,6 +176,9 @@
+     <ClInclude Include="..\shared\desktop\mcp\mcp_transport.h"><Filter>desktop\mcp</Filter></ClInclude>
+     <ClInclude Include="..\..\src\ActivisionMapper.h"><Filter>core</Filter></ClInclude>
+     <ClInclude Include="..\..\src\Audio.h"><Filter>core</Filter></ClInclude>
++    <ClInclude Include="..\..\src\SP0256Voice.h"><Filter>core</Filter></ClInclude>
++    <ClInclude Include="..\..\src\sp0256\sp0256.h"><Filter>core</Filter></ClInclude>
++    <ClInclude Include="..\..\src\sp0256\sp0256_al2_rom.h"><Filter>core</Filter></ClInclude>
+     <ClInclude Include="..\..\src\AY8910.h"><Filter>core</Filter></ClInclude>
+     <ClInclude Include="..\..\src\Cartridge.h"><Filter>core</Filter></ClInclude>
+     <ClInclude Include="..\..\src\ColecoVisionIOPorts.h"><Filter>core</Filter></ClInclude>
+diff --git a/src/Audio.cpp b/src/Audio.cpp
+index a9a9ec8..d32612f 100644
+--- a/src/Audio.cpp
++++ b/src/Audio.cpp
+@@ -33,6 +33,7 @@ Audio::Audio()
+     m_master_volume = 1.0f;
+     m_bVgmRecordingEnabled = false;
+     m_AY8910Register = 0;
++    m_voiceModuleType = 1;
+     for (int i = 0; i < 4; i++)
+     {
+         InitPointer(m_pDebugChannelBuffer[i]);
+@@ -96,6 +97,7 @@ void Audio::Reset(bool bPAL)
+     m_pBuffer->clock_rate(m_bPAL ? GC_MASTER_CLOCK_PAL : GC_MASTER_CLOCK_NTSC);
+ 
+     m_pAY8910->Reset(m_bPAL ? GC_MASTER_CLOCK_PAL : GC_MASTER_CLOCK_NTSC);
++    m_SP0256Voice.Reset();
+ 
+     for (int i = 0; i < 4; i++)
+     {
+@@ -148,6 +150,9 @@ void Audio::EndFrame(s16* pSampleBuffer, int* pSampleCount)
+                 pSampleBuffer[i] = (s16)mix;
+             }
+         }
++
++        if (!m_bMute && (m_master_volume > 0.0f))
++            m_SP0256Voice.Mix(pSampleBuffer, count, m_iSampleRate, m_master_volume);
+     }
+ 
+     m_ElapsedCycles = 0;
+diff --git a/src/Audio.h b/src/Audio.h
+index 813b6b8..e200809 100644
+--- a/src/Audio.h
++++ b/src/Audio.h
+@@ -25,6 +25,7 @@
+ #include "audio/Sms_Apu.h"
+ #include "AY8910.h"
+ #include "VgmRecorder.h"
++#include "SP0256Voice.h"
+ 
+ class Audio
+ {
+@@ -55,6 +56,14 @@ public:
+     int GetAY8910DebugChannelSamples(int channel);
+     Sms_Apu* GetPSG() { return m_pApu; }
+     AY8910* GetAY8910() { return m_pAY8910; }
++    void EnableSP0256(bool enable);
++    void SetVoiceModuleType(int type);
++    void WriteLundyVoice(u8 value);
++    u8 ReadLundyVoiceStatus() const;
++    void ResetLundyVoice();
++    void WriteEveVoice(u8 value);
++    u8 ReadEveVoiceStatus() const;
++    void ResetEveVoice();
+ 
+ private:
+     Sms_Apu* m_pApu;
+@@ -72,8 +81,55 @@ private:
+     u8 m_AY8910Register;
+     blip_sample_t* m_pDebugChannelBuffer[4];
+     long m_iDebugChannelSamples[4];
++    SP0256Voice m_SP0256Voice;
++    int m_voiceModuleType;
+ };
+ 
++inline void Audio::EnableSP0256(bool enable)
++{
++    SetVoiceModuleType(enable ? 1 : 0);
++}
++
++inline void Audio::SetVoiceModuleType(int type)
++{
++    m_voiceModuleType = CLAMP(type, 0, 2);
++    m_SP0256Voice.SetEnabled(m_voiceModuleType != 0);
++}
++
++inline void Audio::WriteLundyVoice(u8 value)
++{
++    if (m_voiceModuleType == 1)
++        m_SP0256Voice.Write(value);
++}
++
++inline u8 Audio::ReadLundyVoiceStatus() const
++{
++    return m_voiceModuleType == 1 ? m_SP0256Voice.ReadStatus() : 0xFF;
++}
++
++inline void Audio::ResetLundyVoice()
++{
++    if (m_voiceModuleType == 1)
++        m_SP0256Voice.Reset();
++}
++
++inline void Audio::WriteEveVoice(u8 value)
++{
++    if (m_voiceModuleType == 2)
++        m_SP0256Voice.Write(value);
++}
++
++inline u8 Audio::ReadEveVoiceStatus() const
++{
++    return m_voiceModuleType == 2 ? (m_SP0256Voice.ReadStatus() ^ 0x01) : 0xFF;
++}
++
++inline void Audio::ResetEveVoice()
++{
++    if (m_voiceModuleType == 2)
++        m_SP0256Voice.Reset();
++}
++
+ inline void Audio::Tick(unsigned int clockCycles)
+ {
+     m_ElapsedCycles += clockCycles;
+diff --git a/src/ColecoVisionIOPorts.h b/src/ColecoVisionIOPorts.h
+index 6e66a19..aa2a409 100644
+--- a/src/ColecoVisionIOPorts.h
++++ b/src/ColecoVisionIOPorts.h
+@@ -130,7 +130,11 @@ inline u8 ColecoVisionIOPorts::In(u8 port)
+         }
+         default:
+         {
+-            if (port == 0x52)
++            if (port == 0x44)
++                ret = m_pAudio->ReadLundyVoiceStatus();
++            else if (port == 0x4A)
++                ret = m_pAudio->ReadEveVoiceStatus();
++            else if (port == 0x52)
+             {
+                 ret = m_pAudio->SGMRead();
+                 TraceAY8910ReadEvent(ret);
+@@ -180,7 +184,28 @@ inline void ColecoVisionIOPorts::Out(u8 port, u8 value)
+         }
+         default:
+         {
+-            if (port == 0x50)
++            if (port == 0x43)
++            {
++                m_pAudio->WriteLundyVoice(value);
++                break;
++            }
++            else if (port == 0x45)
++            {
++                m_pAudio->ResetLundyVoice();
++                break;
++            }
++            else if (port == 0x48)
++            {
++                m_pAudio->WriteEveVoice(value);
++                break;
++            }
++            else if (port == 0x4B)
++            {
++                if (value & 0x80)
++                    m_pAudio->ResetEveVoice();
++                break;
++            }
++            else if (port == 0x50)
+             {
+                 m_pAudio->SGMRegister(value);
+                 TraceAY8910SelectEvent(value);
+diff --git a/src/SP0256Voice.cpp b/src/SP0256Voice.cpp
+new file mode 100644
+index 0000000..c8be93d
+--- /dev/null
++++ b/src/SP0256Voice.cpp
+@@ -0,0 +1,88 @@
++#include "SP0256Voice.h"
++#include "sp0256/sp0256_al2_rom.h"
++
++namespace
++{
++    const double kNativeSampleRate = 10000.0; // Standard 3.12 MHz AL2 clock / 312.
++
++    inline s16 ClampSample(int value)
++    {
++        if (value < -32768) return -32768;
++        if (value > 32767) return 32767;
++        return static_cast<s16>(value);
++    }
++}
++
++SP0256Voice::SP0256Voice()
++    : m_resamplePhase(0.0),
++      m_previousSample(0),
++      m_nextSample(0),
++      m_resamplerPrimed(false),
++      m_enabled(true)
++{
++    sp0256_init(&m_chip, SP0256_AL2_ROM, sizeof(SP0256_AL2_ROM));
++    Reset();
++}
++
++void SP0256Voice::Reset()
++{
++    sp0256_reset(&m_chip);
++    m_resamplePhase = 0.0;
++    m_previousSample = 0;
++    m_nextSample = 0;
++    m_resamplerPrimed = false;
++}
++
++void SP0256Voice::SetEnabled(bool enabled)
++{
++    m_enabled = enabled;
++    Reset();
++}
++
++void SP0256Voice::Write(u8 allophone)
++{
++    if (m_enabled)
++        sp0256_ald(&m_chip, allophone & 0x3F);
++}
++
++u8 SP0256Voice::ReadStatus() const
++{
++    if (!m_enabled)
++        return 0xFF;
++    return sp0256_lrq_pin(&m_chip) ? 0x01 : 0x00;
++}
++
++void SP0256Voice::PrimeResampler()
++{
++    sp0256_render(&m_chip, &m_previousSample, 1);
++    sp0256_render(&m_chip, &m_nextSample, 1);
++    m_resamplerPrimed = true;
++}
++
++void SP0256Voice::Mix(s16* samples, int count, int sample_rate, float volume)
++{
++    if (!samples || count <= 0 || sample_rate <= 0 || !m_enabled)
++        return;
++    if (!m_resamplerPrimed)
++        PrimeResampler();
++
++    const double step = kNativeSampleRate / static_cast<double>(sample_rate);
++    const int frameCount = count / 2;
++    for (int frame = 0; frame < frameCount; ++frame)
++    {
++        const double interpolated = static_cast<double>(m_previousSample)
++            + (static_cast<double>(m_nextSample) - static_cast<double>(m_previousSample)) * m_resamplePhase;
++        const int voice = static_cast<int>(interpolated * volume);
++        const int left = frame * 2;
++        samples[left] = ClampSample(static_cast<int>(samples[left]) + voice);
++        samples[left + 1] = ClampSample(static_cast<int>(samples[left + 1]) + voice);
++
++        m_resamplePhase += step;
++        while (m_resamplePhase >= 1.0)
++        {
++            m_resamplePhase -= 1.0;
++            m_previousSample = m_nextSample;
++            sp0256_render(&m_chip, &m_nextSample, 1);
++        }
++    }
++}
+diff --git a/src/SP0256Voice.h b/src/SP0256Voice.h
+new file mode 100644
+index 0000000..6c496d5
+--- /dev/null
++++ b/src/SP0256Voice.h
+@@ -0,0 +1,33 @@
++/*
++ * SP0256-AL2 voice synthesizer wrapper for Amy Studio's Gearcoleco core.
++ * Adapter-specific ports and status polarity remain outside this class.
++ */
++
++#ifndef SP0256VOICE_H
++#define SP0256VOICE_H
++
++#include "definitions.h"
++#include "sp0256/sp0256.h"
++
++class SP0256Voice
++{
++public:
++    SP0256Voice();
++    void Reset();
++    void SetEnabled(bool enabled);
++    void Write(u8 allophone);
++    u8 ReadStatus() const;
++    void Mix(s16* samples, int count, int sample_rate, float volume);
++
++private:
++    void PrimeResampler();
++
++    sp0256_t m_chip;
++    double m_resamplePhase;
++    s16 m_previousSample;
++    s16 m_nextSample;
++    bool m_resamplerPrimed;
++    bool m_enabled;
++};
++
++#endif
+diff --git a/src/sp0256/SP0256_AL2_ROM_NOTICE.txt b/src/sp0256/SP0256_AL2_ROM_NOTICE.txt
+new file mode 100644
+index 0000000..d1bf8ec
+--- /dev/null
++++ b/src/sp0256/SP0256_AL2_ROM_NOTICE.txt
+@@ -0,0 +1,103 @@
++Source: http://spatula-city.org/~im14u2c/sp0256-al2/  (captured 2026-09-10)
++
++SP0256-AL2 ROM Image
++
++SP0256-AL2 ROM Image
++
++    Microchip, Inc. holds the copyright to the SP0256-AL2 
++    ROM Image.  I have a non-exclusive worldwide right to distribute this
++    ROM as long as I acknowledge this copyright.  Microchip retains the
++    intellectual property rights to the algorithms and data it contains.
++
++    Enjoy!
++
++al2.bin
++al2.bit
++al2.sym
++tagalong2v.zip -- Tagalong Todd 2 w/ Voice
++al2.zip -- assembleable allophone library
++-->
++Archer_SP0256-AL2.pdf
++
++    Below is the official email exchange with Microchip's legal department,
++    if you're curious.
++
++From: Legal.Department(at)microchip.com 
++Date: Aug 9, 2007 12:34 PM
++Subject: RE: General Instrument-related legal questions
++To: intvnut(at)gmail.com
++
++Joe:
++
++Yes, you may distribute the ROM data specified below so long as you acknowledge Microchip's ownership of the algorithms.
++
++Jacqueline
++
++| From: Joe Zbiciak [mailto:intvnut(at)gmail.com]
++| Sent: Wed 8/8/2007 9:56 AM
++| To: Legal Department
++| Subject: Re: General Instrument-related legal questions
++| 
++| Jacqueline,
++| 
++| Thank you for your quick reply.  I will include your email on the same site I post these data book scans.
++| 
++| I do have one remaining question governing the contents of the SP0256-AL2 ROM.  This ROM data can only really be used with SP0256 devices and software emulation of those devices.  May I distribute this ROM data as it has no longer has commercial value?  The purpose here is to generate spoken text with an SP0256-based video game system that doesn't have the SP0256-AL2 data built in.  (I intend to include the AL2 data in the game program and send it to the chip.)
++| 
++| Thank you again, and best regards,
++| 
++| --Joe Zbiciak
++| 1980s Video Game Hobbyist
++| 
++| On 8/8/07, Legal.Department(at)microchip.com  wrote:
++| | 
++| |     Mr. Zbiciak:
++| |      
++| | 
++| |     You are hereby granted a non-exclusive worldwide right to scan and distribute the data books subject to your compliance with the following conditions:
++| | 
++| |        1.  The content of the data books cannot be modified by you in any manner.
++| |        2.  Do not remove any copyright notices or other proprietary notices from the data books.
++| | 
++| |     Jacqueline Eichman
++| |     Legal Coordinator
++| |     Microchip Technology Incorporated
++| |     2355 W. Chandler Blvd.
++| |     Chandler, AZ 85224-6199 - USA
++| |     Direct Phone: 480-792-7894
++| |     Direct Fax: 480-792-4112
++| |     jacqueline.eichman(at)microchip.com
++| | 
++| |     THIS E-MAIL TRANSMISSION, AND ANY DOCUMENTS, FILES OR PREVIOUS E-MAILS ATTACHED TO IT, IS CONFIDENTIAL INFORMATION INTENDED ONLY FOR THE USE OF THE NAMED RECIPIENT(S). ANY DISSEMINATION, DISTRIBUTION OR DUPLICATION OF THIS TRANSMISSION IS STRICTLY PROHIBITED. If you believe you have received this e-mail in error, please notify the Sender and delete the e-mail from your system.
++| | 
++| | 
++| |      
++| | |     From: Joe Zbiciak [mailto:intvnut(at)gmail.com]
++| | |     Sent: Tue 8/7/2007 11:48 AM
++| | |     To: Legal Department
++| | |     Subject: General Instrument-related legal questions
++| | | 
++| | |     Hello,
++| | | 
++| | |     My name is Joe Zbiciak.  I am a hobbyist that works with older hardware from the late 1970s and early 1980s.  Included in this are several General Instrument devices.
++| | | 
++| | |     My understanding is that around 1989, General Instrument spun off its semiconductor division to form the company now known as Microchip. I presume the rights to General Instrument's semiconductor intellectual property (including data books, source code, etc.) transfered to Microchip as part of this spin off.
++| | | 
++| | |     My questions are as follows:
++| | | 
++| | |        1. General Instrument data books and manuals are invaluable for understanding this hardware.  They are also extremely hard to locate.  May I distribute scans of these data book pages?  The parts described have not been produced commercially for several years.  Part numbers of interest include:  CP-1610, AY-3-8900, AY-3-8914, AY-3-8915, RA-3-9600, RO-3-9603, RO-3-9604, RO-3-9605, and other parts related to these.  These devices were sold commercially as part of a larger system branded as "GIMINI."
++| | |        2. General Instrument also produced a flexible voice synthesis unit, the SP-0256 (sometimes written as SPO256), that both GI and Microchip occasionally marketed under the name Orator.  I am also interested in sharing data sheets for this device and related peripherals (SP-0256, SPR-016, SPR-128, SPB-640 and so on).
++| | |        3. There was one particularly popular Orator family member, the SP-0256-AL2.  This chip was sold for many years by Radio Shack.  This version contains a ROM program with a series of allophones.  (Allophones are small speech fragments that can be strung together to form words.)  This ROM code is easily extracted from the SP-0256-AL2 using openly documented test modes, and can be replayed to other SP-0256 family members via the SPB-640 or custom hardware.  I would like to know if I may redistribute the AL2 speech data for this specific purpose.  Please note that this is SP-0256 specific speech data that will be used only with SP-0256 devices. 
++| | | 
++| | |     All of the aforementioned products are not current products, and I believe many or all have been out of production for a decade or longer.  My interest is as a hobbyist making interesting projects from my childhood toys (specifically, writing new video games for old video game machines that use these devices), and enabling others who are similarly inclined to do the same.
++| | | 
++| | |     I look forward to your reply.
++| | | 
++| | |     Regards,
++| | | 
++| | |     --Joe Zbiciak
++| | | 
++| | |     -- 
++| | |     We sell spatulas, and that's all!
++| | |     http://spatula-city.org/~im14u2c/
++| | |     http://sdk-1600.spatula-city.org/
+diff --git a/src/sp0256/sp0256.c b/src/sp0256/sp0256.c
+new file mode 100644
+index 0000000..3e8c9f9
+--- /dev/null
++++ b/src/sp0256/sp0256.c
+@@ -0,0 +1,795 @@
++/*
++ * sp0256.c -- portable SP0256 Narrator Speech Processor emulation core.
++ *
++ * Derived from MAME's src/devices/sound/sp0256.cpp
++ *   license: BSD-3-Clause
++ *   copyright-holders: Joseph Zbiciak, Tim Lindner
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions are
++ * met: (1) redistributions of source code must retain the above copyright
++ * notice, this list of conditions and the following disclaimer; (2)
++ * redistributions in binary form must reproduce the above copyright notice,
++ * this list of conditions and the following disclaimer in the documentation
++ * and/or other materials provided with the distribution; (3) neither the
++ * names of the copyright holders nor the names of contributors may be used
++ * to endorse or promote products derived from this software without
++ * specific prior written permission.  THIS SOFTWARE IS PROVIDED "AS IS"
++ * WITHOUT WARRANTY OF ANY KIND.
++ *
++ * Changes from MAME: removed device/stream/save-state plumbing, removed
++ * the SPB640 FIFO path, linear output buffer instead of a scratch ring,
++ * ROM accessed through a small window at SP0256_ROM_BASE.
++ */
++
++#include <string.h>
++#include "sp0256.h"
++
++#ifdef SP0256_TRACE
++#include <stdio.h>
++#define TRACE(...) fprintf(stderr, __VA_ARGS__)
++#else
++#define TRACE(...) ((void)0)
++#endif
++
++#define PER_PAUSE    64          /* Equiv timing period for pauses.  */
++#define PER_NOISE    64          /* Equiv timing period for noise.   */
++
++/* ------------------------------------------------------------------------ */
++/*  ROM access.  Addresses are byte addresses in the SP0256's 64 KB map;   */
++/*  the AL2 image occupies 0x1000..0x17FF.  Everything else reads as 0.    */
++/* ------------------------------------------------------------------------ */
++static inline uint32_t rom_rd(const sp0256_t *sp, uint32_t addr)
++{
++	addr &= 0xffff;
++	addr -= SP0256_ROM_BASE;
++	return (addr < sp->rom_len) ? sp->rom[addr] : 0;
++}
++
++/* ======================================================================== */
++/*  LIMIT            -- Limiter function for digital sample output.         */
++/* ======================================================================== */
++static inline int16_t limit(int16_t s)
++{
++	if (s >  8191) return  8191;
++	if (s < -8192) return -8192;
++	return s;
++}
++
++/* Period register -> period in samples, with the pitch control applied.
++ * 0 stays 0 (noise).  Higher pitch = shorter period.                     */
++static inline uint32_t scaled_per(uint32_t r1, int pitch_pct)
++{
++	uint32_t p;
++	if (!r1 || pitch_pct == 100) return r1;
++	p = (r1 * 100u + (uint32_t)pitch_pct / 2) / (uint32_t)pitch_pct;
++	return p ? p : 1;
++}
++
++/* ======================================================================== */
++/*  LPC12_UPDATE     -- Update the 12-pole filter, outputting samples.      */
++/*  Returns the number of samples actually written (may be < num_samp if   */
++/*  the repeat counter expires).                                            */
++/* ======================================================================== */
++static int lpc12_update(sp0256_lpc12_t *f, int num_samp, int16_t *out)
++{
++	int i, j;
++
++	for (i = 0; i < num_samp; i++)
++	{
++		int do_int = 0;
++		uint16_t samp = 0;
++
++		/* Periodic impulses, or random noise. */
++		if (f->per)
++		{
++			if (f->cnt <= 0)
++			{
++				f->cnt += f->per;
++				samp = (uint16_t)f->amp;
++				f->rpt--;
++				do_int = f->interp;
++
++				for (j = 0; j < 6; j++)
++					f->z_data[j][1] = f->z_data[j][0] = 0;
++			}
++			else
++			{
++				samp = 0;
++				f->cnt--;
++			}
++		}
++		else
++		{
++			int bit;
++
++			if (--f->cnt <= 0)
++			{
++				do_int = f->interp;
++				f->cnt = PER_NOISE;
++				f->rpt--;
++				for (j = 0; j < 6; j++)
++					f->z_data[j][0] = f->z_data[j][1] = 0;
++			}
++
++			bit = f->rng & 1;
++			f->rng = (f->rng >> 1) ^ (bit ? 0x4001 : 0);
++
++			samp = (uint16_t)(bit ? f->amp : -f->amp);
++		}
++
++		/* Interpolation registers. */
++		if (do_int)
++		{
++			f->r[0] += f->r[14];
++			f->r[1] += f->r[15];
++
++			f->amp = (f->r[0] & 0x1F) << (((f->r[0] & 0xE0) >> 5) + 0);
++			f->per = scaled_per(f->r[1], f->pitch_pct);
++		}
++
++		/* Stop if the repeat counter expired. */
++		if (f->rpt <= 0)
++			break;
++
++		/* Six cascaded second-order stages (App. Manual form). */
++		for (j = 0; j < 6; j++)
++		{
++			samp += (uint16_t)(((int)f->b_coef[j] * (int)f->z_data[j][1]) >> 9);
++			samp += (uint16_t)(((int)f->f_coef[j] * (int)f->z_data[j][0]) >> 8);
++
++			f->z_data[j][1] = f->z_data[j][0];
++			f->z_data[j][0] = (int16_t)samp;
++		}
++
++		out[i] = (int16_t)(limit((int16_t)samp) << 2);
++	}
++
++	return i;
++}
++
++/* ======================================================================== */
++/*  LPC12_REGDEC -- Decode the register set in the filter bank.             */
++/* ======================================================================== */
++static const int16_t qtbl[128] =
++{
++	0,      9,      17,     25,     33,     41,     49,     57,
++	65,     73,     81,     89,     97,     105,    113,    121,
++	129,    137,    145,    153,    161,    169,    177,    185,
++	193,    201,    209,    217,    225,    233,    241,    249,
++	257,    265,    273,    281,    289,    297,    301,    305,
++	309,    313,    317,    321,    325,    329,    333,    337,
++	341,    345,    349,    353,    357,    361,    365,    369,
++	373,    377,    381,    385,    389,    393,    397,    401,
++	405,    409,    413,    417,    421,    425,    427,    429,
++	431,    433,    435,    437,    439,    441,    443,    445,
++	447,    449,    451,    453,    455,    457,    459,    461,
++	463,    465,    467,    469,    471,    473,    475,    477,
++	479,    481,    482,    483,    484,    485,    486,    487,
++	488,    489,    490,    491,    492,    493,    494,    495,
++	496,    497,    498,    499,    500,    501,    502,    503,
++	504,    505,    506,    507,    508,    509,    510,    511
++};
++
++static inline int16_t iq(uint8_t x)
++{
++	return (x & 0x80) ? qtbl[0x7F & (uint8_t)(-x)] : (int16_t)(-qtbl[x]);
++}
++
++static void lpc12_regdec(sp0256_lpc12_t *f, int pitch_pct)
++{
++	int i;
++
++	/* Amplitude and period.  cnt forced to 0 for an initial impulse;     */
++	/* compensated by the "repeat + 1" in the sequencer.                    */
++	f->amp = (f->r[0] & 0x1F) << (((f->r[0] & 0xE0) >> 5) + 0);
++	f->cnt = 0;
++	f->per = scaled_per(f->r[1], pitch_pct);
++
++	for (i = 0; i < 6; i++)
++	{
++		f->b_coef[i] = iq(f->r[2 + 2*i]);
++		f->f_coef[i] = iq(f->r[3 + 2*i]);
++	}
++
++	f->interp = f->r[14] || f->r[15];
++}
++
++/* ======================================================================== */
++/*  SP0256_DATAFMT   -- Data format table for the SP0256's microsequencer   */
++/*                                                                          */
++/*  len     4 bits      Length of field to extract                          */
++/*  lshift  4 bits      Left-shift amount on field                          */
++/*  param   4 bits      Parameter number being updated                      */
++/*  delta   1 bit       This is a delta-update.  (Implies sign-extend)      */
++/*  field   1 bit       This is a field replace.                            */
++/*  clr5    1 bit       Clear F5, B5.                                       */
++/*  clrall  1 bit       Clear all before doing this update                  */
++/* ======================================================================== */
++#define CR(l,s,p,d,f,c5,ca)         \
++		(                           \
++			(((l)  & 15) <<  0) |   \
++			(((s)  & 15) <<  4) |   \
++			(((p)  & 15) <<  8) |   \
++			(((d)  &  1) << 12) |   \
++			(((f)  &  1) << 13) |   \
++			(((c5) &  1) << 14) |   \
++			(((ca) &  1) << 15)     \
++		)
++
++#define CR_DELTA  CR(0,0,0,1,0,0,0)
++#define CR_FIELD  CR(0,0,0,0,1,0,0)
++#define CR_CLR5   CR(0,0,0,0,0,1,0)
++#define CR_CLRA   CR(0,0,0,0,0,0,1)
++#define CR_LEN(x) ((x) & 15)
++#define CR_SHF(x) (((x) >> 4) & 15)
++#define CR_PRM(x) (((x) >> 8) & 15)
++
++enum { AM = 0, PR, B0, F0, B1, F1, B2, F2, B3, F3, B4, F4, B5, F5, IA, IP };
++
++static const uint16_t sp0256_datafmt[] =
++{
++	/* OPCODE 1111: PAUSE */
++	/*    0 */  CR( 0,  0,  0,  0,  0,  0,  1),     /*  Clear all   */
++
++	/* Opcode 0001: LOADALL -- all modes */
++	/*    1 */  CR( 8,  0,  AM, 0,  0,  0,  1),
++	/*    2 */  CR( 8,  0,  PR, 0,  0,  0,  0),
++	/*    3 */  CR( 8,  0,  B0, 0,  0,  0,  0),
++	/*    4 */  CR( 8,  0,  F0, 0,  0,  0,  0),
++	/*    5 */  CR( 8,  0,  B1, 0,  0,  0,  0),
++	/*    6 */  CR( 8,  0,  F1, 0,  0,  0,  0),
++	/*    7 */  CR( 8,  0,  B2, 0,  0,  0,  0),
++	/*    8 */  CR( 8,  0,  F2, 0,  0,  0,  0),
++	/*    9 */  CR( 8,  0,  B3, 0,  0,  0,  0),
++	/*   10 */  CR( 8,  0,  F3, 0,  0,  0,  0),
++	/*   11 */  CR( 8,  0,  B4, 0,  0,  0,  0),
++	/*   12 */  CR( 8,  0,  F4, 0,  0,  0,  0),
++	/*   13 */  CR( 8,  0,  B5, 0,  0,  0,  0),
++	/*   14 */  CR( 8,  0,  F5, 0,  0,  0,  0),
++	/* Mode 01 and 11 only */
++	/*   15 */  CR( 8,  0,  IA, 0,  0,  0,  0),
++	/*   16 */  CR( 8,  0,  IP, 0,  0,  0,  0),
++
++	/* Opcode 0100: LOAD_4 -- Mode 00 and 01 */
++	/*   17 */  CR( 6,  2,  AM, 0,  0,  0,  1),
++	/*   18 */  CR( 8,  0,  PR, 0,  0,  0,  0),
++	/*   19 */  CR( 4,  3,  B3, 0,  0,  0,  0),
++	/*   20 */  CR( 6,  2,  F3, 0,  0,  0,  0),
++	/*   21 */  CR( 7,  1,  B4, 0,  0,  0,  0),
++	/*   22 */  CR( 6,  2,  F4, 0,  0,  0,  0),
++	/* Mode 01 only */
++	/*   23 */  CR( 8,  0,  B5, 0,  0,  0,  0),
++	/*   24 */  CR( 8,  0,  F5, 0,  0,  0,  0),
++	/* Mode 10 and 11 */
++	/*   25 */  CR( 6,  2,  AM, 0,  0,  0,  1),
++	/*   26 */  CR( 8,  0,  PR, 0,  0,  0,  0),
++	/*   27 */  CR( 6,  1,  B3, 0,  0,  0,  0),
++	/*   28 */  CR( 7,  1,  F3, 0,  0,  0,  0),
++	/*   29 */  CR( 8,  0,  B4, 0,  0,  0,  0),
++	/*   30 */  CR( 8,  0,  F4, 0,  0,  0,  0),
++	/* Mode 11 only */
++	/*   31 */  CR( 8,  0,  B5, 0,  0,  0,  0),
++	/*   32 */  CR( 8,  0,  F5, 0,  0,  0,  0),
++
++	/* Opcode 0110: SETMSB_6 -- Mode 00 only */
++	/*   33 */  CR( 0,  0,  0,  0,  0,  1,  0),
++	/* Mode 00 and 01 */
++	/*   34 */  CR( 6,  2,  AM, 0,  0,  0,  0),
++	/*   35 */  CR( 6,  2,  F3, 0,  1,  0,  0),
++	/*   36 */  CR( 6,  2,  F4, 0,  1,  0,  0),
++	/* Mode 01 only */
++	/*   37 */  CR( 8,  0,  F5, 0,  1,  0,  0),
++	/* Mode 10 only */
++	/*   38 */  CR( 0,  0,  0,  0,  0,  1,  0),
++	/* Mode 10 and 11 */
++	/*   39 */  CR( 6,  2,  AM, 0,  0,  0,  0),
++	/*   40 */  CR( 7,  1,  F3, 0,  1,  0,  0),
++	/*   41 */  CR( 8,  0,  F4, 0,  1,  0,  0),
++	/* Mode 11 only */
++	/*   42 */  CR( 8,  0,  F5, 0,  1,  0,  0),
++
++	/*   43 */  0,  /* unused */
++	/*   44 */  0,  /* unused */
++
++	/* Opcode 1001: DELTA_9 -- Mode 00 and 01 */
++	/*   45 */  CR( 4,  2,  AM, 1,  0,  0,  0),
++	/*   46 */  CR( 5,  0,  PR, 1,  0,  0,  0),
++	/*   47 */  CR( 3,  4,  B0, 1,  0,  0,  0),
++	/*   48 */  CR( 3,  3,  F0, 1,  0,  0,  0),
++	/*   49 */  CR( 3,  4,  B1, 1,  0,  0,  0),
++	/*   50 */  CR( 3,  3,  F1, 1,  0,  0,  0),
++	/*   51 */  CR( 3,  4,  B2, 1,  0,  0,  0),
++	/*   52 */  CR( 3,  3,  F2, 1,  0,  0,  0),
++	/*   53 */  CR( 3,  3,  B3, 1,  0,  0,  0),
++	/*   54 */  CR( 4,  2,  F3, 1,  0,  0,  0),
++	/*   55 */  CR( 4,  1,  B4, 1,  0,  0,  0),
++	/*   56 */  CR( 4,  2,  F4, 1,  0,  0,  0),
++	/* Mode 01 only */
++	/*   57 */  CR( 5,  0,  B5, 1,  0,  0,  0),
++	/*   58 */  CR( 5,  0,  F5, 1,  0,  0,  0),
++	/* Mode 10 and 11 */
++	/*   59 */  CR( 4,  2,  AM, 1,  0,  0,  0),
++	/*   60 */  CR( 5,  0,  PR, 1,  0,  0,  0),
++	/*   61 */  CR( 4,  1,  B0, 1,  0,  0,  0),
++	/*   62 */  CR( 4,  2,  F0, 1,  0,  0,  0),
++	/*   63 */  CR( 4,  1,  B1, 1,  0,  0,  0),
++	/*   64 */  CR( 4,  2,  F1, 1,  0,  0,  0),
++	/*   65 */  CR( 4,  1,  B2, 1,  0,  0,  0),
++	/*   66 */  CR( 4,  2,  F2, 1,  0,  0,  0),
++	/*   67 */  CR( 4,  1,  B3, 1,  0,  0,  0),
++	/*   68 */  CR( 5,  1,  F3, 1,  0,  0,  0),
++	/*   69 */  CR( 5,  0,  B4, 1,  0,  0,  0),
++	/*   70 */  CR( 5,  0,  F4, 1,  0,  0,  0),
++	/* Mode 11 only */
++	/*   71 */  CR( 5,  0,  B5, 1,  0,  0,  0),
++	/*   72 */  CR( 5,  0,  F5, 1,  0,  0,  0),
++
++	/* Opcode 1010: SETMSB_A -- Mode 00 only */
++	/*   73 */  CR( 0,  0,  0,  0,  0,  1,  0),
++	/* Mode 00 and 01 */
++	/*   74 */  CR( 6,  2,  AM, 0,  0,  0,  0),
++	/*   75 */  CR( 5,  3,  F0, 0,  1,  0,  0),
++	/*   76 */  CR( 5,  3,  F1, 0,  1,  0,  0),
++	/*   77 */  CR( 5,  3,  F2, 0,  1,  0,  0),
++	/* Mode 10 only */
++	/*   78 */  CR( 0,  0,  0,  0,  0,  1,  0),
++	/* Mode 10 and 11 */
++	/*   79 */  CR( 6,  2,  AM, 0,  0,  0,  0),
++	/*   80 */  CR( 6,  2,  F0, 0,  1,  0,  0),
++	/*   81 */  CR( 6,  2,  F1, 0,  1,  0,  0),
++	/*   82 */  CR( 6,  2,  F2, 0,  1,  0,  0),
++
++	/* Opcode 0010: LOAD_2 / 1100: LOAD_C -- Mode 00 */
++	/*   83 */  CR( 6,  2,  AM, 0,  0,  0,  1),
++	/*   84 */  CR( 8,  0,  PR, 0,  0,  0,  0),
++	/*   85 */  CR( 3,  4,  B0, 0,  0,  0,  0),
++	/*   86 */  CR( 5,  3,  F0, 0,  0,  0,  0),
++	/*   87 */  CR( 3,  4,  B1, 0,  0,  0,  0),
++	/*   88 */  CR( 5,  3,  F1, 0,  0,  0,  0),
++	/*   89 */  CR( 3,  4,  B2, 0,  0,  0,  0),
++	/*   90 */  CR( 5,  3,  F2, 0,  0,  0,  0),
++	/*   91 */  CR( 4,  3,  B3, 0,  0,  0,  0),
++	/*   92 */  CR( 6,  2,  F3, 0,  0,  0,  0),
++	/*   93 */  CR( 7,  1,  B4, 0,  0,  0,  0),
++	/*   94 */  CR( 6,  2,  F4, 0,  0,  0,  0),
++	/* LOAD_2 only */
++	/*   95 */  CR( 5,  0,  IA, 0,  0,  0,  0),
++	/*   96 */  CR( 5,  0,  IP, 0,  0,  0,  0),
++	/* LOAD_2, LOAD_C -- Mode 10 */
++	/*   97 */  CR( 6,  2,  AM, 0,  0,  0,  1),
++	/*   98 */  CR( 8,  0,  PR, 0,  0,  0,  0),
++	/*   99 */  CR( 6,  1,  B0, 0,  0,  0,  0),
++	/*  100 */  CR( 6,  2,  F0, 0,  0,  0,  0),
++	/*  101 */  CR( 6,  1,  B1, 0,  0,  0,  0),
++	/*  102 */  CR( 6,  2,  F1, 0,  0,  0,  0),
++	/*  103 */  CR( 6,  1,  B2, 0,  0,  0,  0),
++	/*  104 */  CR( 6,  2,  F2, 0,  0,  0,  0),
++	/*  105 */  CR( 6,  1,  B3, 0,  0,  0,  0),
++	/*  106 */  CR( 7,  1,  F3, 0,  0,  0,  0),
++	/*  107 */  CR( 8,  0,  B4, 0,  0,  0,  0),
++	/*  108 */  CR( 8,  0,  F4, 0,  0,  0,  0),
++	/* LOAD_2 only */
++	/*  109 */  CR( 5,  0,  IA, 0,  0,  0,  0),
++	/*  110 */  CR( 5,  0,  IP, 0,  0,  0,  0),
++
++	/* OPCODE 1101: DELTA_D -- Mode 00 and 01 */
++	/*  111 */  CR( 4,  2,  AM, 1,  0,  0,  0),
++	/*  112 */  CR( 5,  0,  PR, 1,  0,  0,  0),
++	/*  113 */  CR( 3,  3,  B3, 1,  0,  0,  0),
++	/*  114 */  CR( 4,  2,  F3, 1,  0,  0,  0),
++	/*  115 */  CR( 4,  1,  B4, 1,  0,  0,  0),
++	/*  116 */  CR( 4,  2,  F4, 1,  0,  0,  0),
++	/* Mode 01 only */
++	/*  117 */  CR( 5,  0,  B5, 1,  0,  0,  0),
++	/*  118 */  CR( 5,  0,  F5, 1,  0,  0,  0),
++	/* Mode 10 and 11 */
++	/*  119 */  CR( 4,  2,  AM, 1,  0,  0,  0),
++	/*  120 */  CR( 5,  0,  PR, 1,  0,  0,  0),
++	/*  121 */  CR( 4,  1,  B3, 1,  0,  0,  0),
++	/*  122 */  CR( 5,  1,  F3, 1,  0,  0,  0),
++	/*  123 */  CR( 5,  0,  B4, 1,  0,  0,  0),
++	/*  124 */  CR( 5,  0,  F4, 1,  0,  0,  0),
++	/* Mode 11 only */
++	/*  125 */  CR( 5,  0,  B5, 1,  0,  0,  0),
++	/*  126 */  CR( 5,  0,  F5, 1,  0,  0,  0),
++
++	/* OPCODE 1110: LOAD_E */
++	/*  127 */  CR( 6,  2,  AM, 0,  0,  0,  0),
++	/*  128 */  CR( 8,  0,  PR, 0,  0,  0,  0),
++
++	/* Opcode 0010: LOAD_2 / 1100: LOAD_C -- Mode 01 */
++	/*  129 */  CR( 6,  2,  AM, 0,  0,  0,  1),
++	/*  130 */  CR( 8,  0,  PR, 0,  0,  0,  0),
++	/*  131 */  CR( 3,  4,  B0, 0,  0,  0,  0),
++	/*  132 */  CR( 5,  3,  F0, 0,  0,  0,  0),
++	/*  133 */  CR( 3,  4,  B1, 0,  0,  0,  0),
++	/*  134 */  CR( 5,  3,  F1, 0,  0,  0,  0),
++	/*  135 */  CR( 3,  4,  B2, 0,  0,  0,  0),
++	/*  136 */  CR( 5,  3,  F2, 0,  0,  0,  0),
++	/*  137 */  CR( 4,  3,  B3, 0,  0,  0,  0),
++	/*  138 */  CR( 6,  2,  F3, 0,  0,  0,  0),
++	/*  139 */  CR( 7,  1,  B4, 0,  0,  0,  0),
++	/*  140 */  CR( 6,  2,  F4, 0,  0,  0,  0),
++	/*  141 */  CR( 8,  0,  B5, 0,  0,  0,  0),
++	/*  142 */  CR( 8,  0,  F5, 0,  0,  0,  0),
++	/* LOAD_2 only */
++	/*  143 */  CR( 5,  0,  IA, 0,  0,  0,  0),
++	/*  144 */  CR( 5,  0,  IP, 0,  0,  0,  0),
++	/* LOAD_2, LOAD_C -- Mode 11 */
++	/*  145 */  CR( 6,  2,  AM, 0,  0,  0,  1),
++	/*  146 */  CR( 8,  0,  PR, 0,  0,  0,  0),
++	/*  147 */  CR( 6,  1,  B0, 0,  0,  0,  0),
++	/*  148 */  CR( 6,  2,  F0, 0,  0,  0,  0),
++	/*  149 */  CR( 6,  1,  B1, 0,  0,  0,  0),
++	/*  150 */  CR( 6,  2,  F1, 0,  0,  0,  0),
++	/*  151 */  CR( 6,  1,  B2, 0,  0,  0,  0),
++	/*  152 */  CR( 6,  2,  F2, 0,  0,  0,  0),
++	/*  153 */  CR( 6,  1,  B3, 0,  0,  0,  0),
++	/*  154 */  CR( 7,  1,  F3, 0,  0,  0,  0),
++	/*  155 */  CR( 8,  0,  B4, 0,  0,  0,  0),
++	/*  156 */  CR( 8,  0,  F4, 0,  0,  0,  0),
++	/*  157 */  CR( 8,  0,  B5, 0,  0,  0,  0),
++	/*  158 */  CR( 8,  0,  F5, 0,  0,  0,  0),
++	/* LOAD_2 only */
++	/*  159 */  CR( 5,  0,  IA, 0,  0,  0,  0),
++	/*  160 */  CR( 5,  0,  IP, 0,  0,  0,  0),
++
++	/* Opcode 0011: SETMSB_3 / 0101: SETMSB_5 -- Mode 00 only */
++	/*  161 */  CR( 0,  0,  0,  0,  0,  1,  0),
++	/* Mode 00 and 01 */
++	/*  162 */  CR( 6,  2,  AM, 0,  0,  0,  0),
++	/*  163 */  CR( 8,  0,  PR, 0,  0,  0,  0),
++	/*  164 */  CR( 5,  3,  F0, 0,  1,  0,  0),
++	/*  165 */  CR( 5,  3,  F1, 0,  1,  0,  0),
++	/*  166 */  CR( 5,  3,  F2, 0,  1,  0,  0),
++	/* SETMSB_3 only */
++	/*  167 */  CR( 5,  0,  IA, 0,  0,  0,  0),
++	/*  168 */  CR( 5,  0,  IP, 0,  0,  0,  0),
++	/* Mode 10 only */
++	/*  169 */  CR( 0,  0,  0,  0,  0,  1,  0),
++	/* Mode 10 and 11 */
++	/*  170 */  CR( 6,  2,  AM, 0,  0,  0,  0),
++	/*  171 */  CR( 8,  0,  PR, 0,  0,  0,  0),
++	/*  172 */  CR( 6,  2,  F0, 0,  1,  0,  0),
++	/*  173 */  CR( 6,  2,  F1, 0,  1,  0,  0),
++	/*  174 */  CR( 6,  2,  F2, 0,  1,  0,  0),
++	/* SETMSB_3 only */
++	/*  175 */  CR( 5,  0,  IA, 0,  0,  0,  0),
++	/*  176 */  CR( 5,  0,  IP, 0,  0,  0,  0),
++};
++
++static const int16_t sp0256_df_idx[16 * 8] =
++{
++	/*  OPCODE 0000 */      -1, -1,     -1, -1,     -1, -1,     -1, -1,
++	/*  OPCODE 1000 */      -1, -1,     -1, -1,     -1, -1,     -1, -1,
++	/*  OPCODE 0100 */      17, 22,     17, 24,     25, 30,     25, 32,
++	/*  OPCODE 1100 */      83, 94,     129,142,    97, 108,    145,158,
++	/*  OPCODE 0010 */      83, 96,     129,144,    97, 110,    145,160,
++	/*  OPCODE 1010 */      73, 77,     74, 77,     78, 82,     79, 82,
++	/*  OPCODE 0110 */      33, 36,     34, 37,     38, 41,     39, 42,
++	/*  OPCODE 1110 */      127,128,    127,128,    127,128,    127,128,
++	/*  OPCODE 0001 */      1,  14,     1,  16,     1,  14,     1,  16,
++	/*  OPCODE 1001 */      45, 56,     45, 58,     59, 70,     59, 72,
++	/*  OPCODE 0101 */      161,166,    162,166,    169,174,    170,174,
++	/*  OPCODE 1101 */      111,116,    111,118,    119,124,    119,126,
++	/*  OPCODE 0011 */      161,168,    162,168,    169,176,    170,176,
++	/*  OPCODE 1011 */      -1, -1,     -1, -1,     -1, -1,     -1, -1,
++	/*  OPCODE 0111 */      -1, -1,     -1, -1,     -1, -1,     -1, -1,
++	/*  OPCODE 1111 */      0,  0,      0,  0,      0,  0,      0,  0
++};
++
++/* ======================================================================== */
++/*  BITREV32       -- Bit-reverse a 32-bit number.                          */
++/* ======================================================================== */
++static inline uint32_t bitrev32(uint32_t val)
++{
++	val = ((val & 0xFFFF0000u) >> 16) | ((val & 0x0000FFFFu) << 16);
++	val = ((val & 0xFF00FF00u) >>  8) | ((val & 0x00FF00FFu) <<  8);
++	val = ((val & 0xF0F0F0F0u) >>  4) | ((val & 0x0F0F0F0Fu) <<  4);
++	val = ((val & 0xCCCCCCCCu) >>  2) | ((val & 0x33333333u) <<  2);
++	val = ((val & 0xAAAAAAAAu) >>  1) | ((val & 0x55555555u) <<  1);
++	return val;
++}
++
++/* ======================================================================== */
++/*  GETB  -- Get up to 8 bits at the current PC.                            */
++/* ======================================================================== */
++static uint32_t getb(sp0256_t *sp, int len)
++{
++	uint32_t d0 = rom_rd(sp, (uint32_t)(sp->pc    ) >> 3);
++	uint32_t d1 = rom_rd(sp, (uint32_t)(sp->pc + 8) >> 3);
++	uint32_t data = ((d1 << 8) | d0) >> (sp->pc & 7);
++
++	sp->pc += len;
++	return data & ((1u << len) - 1);
++}
++
++/* ======================================================================== */
++/*  MICRO -- Emulate the microsequencer.  Executes instructions until the   */
++/*           repeat count != 0 or the sequencer halts.                      */
++/* ======================================================================== */
++static void micro(sp0256_t *sp)
++{
++	uint8_t immed4, opcode;
++	uint16_t cr;
++	int ctrl_xfer, repeat, i, idx0, idx1;
++
++	while (sp->filt.rpt <= 0)
++	{
++		/* Halted: pick up a pending ALD, if any. */
++		if (sp->halted && !sp->lrq)
++		{
++			sp->pc     = sp->ald | (SP0256_ROM_BASE << 3);
++			sp->halted = 0;
++			sp->lrq    = 1;
++			sp->ald    = 0;
++			sp->started++;
++			for (i = 0; i < 16; i++)
++				sp->filt.r[i] = 0;
++		}
++
++		/* Still halted: nothing to do. */
++		if (sp->halted)
++		{
++			sp->filt.rpt = 1;
++			sp->lrq      = 1;
++			sp->ald      = 0;
++			for (i = 0; i < 16; i++)
++				sp->filt.r[i] = 0;
++			sp->sby = 1;
++			return;
++		}
++
++		immed4    = (uint8_t)getb(sp, 4);
++		opcode    = (uint8_t)getb(sp, 4);
++		repeat    = 0;
++		ctrl_xfer = 0;
++
++		switch (opcode)
++		{
++			/* OPCODE 0000: RTS / SETPAGE */
++			case 0x0:
++			{
++				if (immed4)
++				{
++					sp->page = bitrev32(immed4) >> 13;
++				}
++				else
++				{
++					uint32_t btrg = (uint32_t)sp->stack;
++					sp->stack = 0;
++					if (!btrg)
++					{
++						sp->halted = 1;
++						sp->pc     = 0;
++					}
++					else
++					{
++						sp->pc = (int)btrg;
++					}
++					ctrl_xfer = 1;
++				}
++				break;
++			}
++
++			/* OPCODE 0111: JMP, OPCODE 1011: JSR */
++			case 0xE:
++			case 0xD:
++			{
++				uint32_t btrg = sp->page
++				              | (bitrev32(immed4) >> 17)
++				              | (bitrev32(getb(sp, 8)) >> 21);
++				ctrl_xfer = 1;
++				if (opcode == 0xD)
++					sp->stack = (sp->pc + 7) & ~7;
++				sp->pc = (int)btrg;
++				break;
++			}
++
++			/* OPCODE 1000: SETMODE */
++			case 0x1:
++			{
++				sp->mode = ((immed4 & 8) >> 2) | (immed4 & 4) | ((immed4 & 3) << 4);
++				break;
++			}
++
++			/* All data-loading opcodes and PAUSE. */
++			default:
++			{
++				repeat = immed4 | (sp->mode & 0x30);
++				break;
++			}
++		}
++		if (opcode != 1) sp->mode &= 0xF;
++
++		if (ctrl_xfer)
++			continue;
++
++		if (!repeat) continue;
++
++		sp->filt.rpt = repeat + 1;
++
++		i    = (opcode << 3) | (sp->mode & 6);
++		idx0 = sp0256_df_idx[i++];
++		idx1 = sp0256_df_idx[i  ];
++
++		if (idx0 < 0 || idx1 < 0)
++			continue;   /* undefined opcode/mode combination */
++
++		for (i = idx0; i <= idx1; i++)
++		{
++			int len, shf, delta, field, prm, clra, clr5, j;
++			int8_t value;
++
++			cr = sp0256_datafmt[i];
++
++			len   = CR_LEN(cr);
++			shf   = CR_SHF(cr);
++			prm   = CR_PRM(cr);
++			clra  = cr & CR_CLRA;
++			clr5  = cr & CR_CLR5;
++			delta = cr & CR_DELTA;
++			field = cr & CR_FIELD;
++			value = 0;
++
++			if (clra)
++			{
++				for (j = 0; j < 16; j++)
++					sp->filt.r[j] = 0;
++				sp->silent = 1;
++			}
++
++			if (clr5)
++				sp->filt.r[B5] = sp->filt.r[F5] = 0;
++
++			if (len)
++				value = (int8_t)getb(sp, len);
++			else
++				continue;
++
++			if (delta)
++			{
++				if (value & (1 << (len - 1)))
++					value = (int8_t)(value | (int8_t)(0xFFu << len));
++			}
++
++			if (shf)
++				value = (int8_t)(value << shf);
++
++			sp->silent = 0;
++
++			if (field)
++			{
++				sp->filt.r[prm] &= (uint8_t)~(~0u << shf);   /* keep low bits  */
++				sp->filt.r[prm] |= (uint8_t)value;           /* merge new MSBs */
++				continue;
++			}
++
++			if (delta)
++			{
++				sp->filt.r[prm] = (uint8_t)(sp->filt.r[prm] + value);
++				continue;
++			}
++
++			sp->filt.r[prm] = (uint8_t)value;
++		}
++
++		/* PAUSE: silent, with an equivalent period. */
++		if (opcode == 0xF)
++		{
++			sp->silent = 1;
++			sp->filt.r[1] = PER_PAUSE;
++		}
++
++		lpc12_regdec(&sp->filt, sp->pitch_pct);
++
++		/* Apply the speed control, and for voiced frames also the pitch     */
++		/* control so that a pitch change leaves the duration unchanged.     */
++		if (sp->speed_pct != 100 || (sp->pitch_pct != 100 && sp->filt.per))
++		{
++			int num = repeat * 100 * (sp->filt.per ? sp->pitch_pct : 100);
++			int den = sp->speed_pct * 100;
++			int r = (num + den / 2) / den;
++			sp->filt.rpt = (r < 1 ? 1 : r) + 1;
++		}
++		TRACE("op=%X mode=%lu rpt=%d amp=%d per=%lu IA=%u IP=%u r0=%02X r1=%02X\n",
++		      opcode, (unsigned long)sp->mode, sp->filt.rpt, sp->filt.amp,
++		      (unsigned long)sp->filt.per, sp->filt.r[14], sp->filt.r[15],
++		      sp->filt.r[0], sp->filt.r[1]);
++		break;
++	}
++}
++
++/* ======================================================================== */
++/*  Public interface                                                        */
++/* ======================================================================== */
++void sp0256_init(sp0256_t *sp, const uint8_t *rom, uint32_t rom_len)
++{
++	memset(sp, 0, sizeof(*sp));
++	sp->rom     = rom;
++	sp->rom_len = rom_len;
++	sp0256_reset(sp);
++}
++
++static int clamp_pct(int v)
++{
++	return v < SP0256_PCT_MIN ? SP0256_PCT_MIN : v > SP0256_PCT_MAX ? SP0256_PCT_MAX : v;
++}
++
++void sp0256_set_speed(sp0256_t *sp, int percent) { sp->speed_pct = clamp_pct(percent); }
++void sp0256_set_pitch(sp0256_t *sp, int percent) { sp->pitch_pct = clamp_pct(percent); sp->filt.pitch_pct = sp->pitch_pct; }
++
++void sp0256_reset(sp0256_t *sp)
++{
++	int speed = sp->speed_pct ? sp->speed_pct : 100;
++	int pitch = sp->pitch_pct ? sp->pitch_pct : 100;
++	memset(&sp->filt, 0, sizeof(sp->filt));
++	sp->speed_pct = speed;
++	sp->pitch_pct = pitch;
++	sp->filt.pitch_pct = pitch;
++	sp->halted   = 1;
++	sp->filt.rpt = -1;
++	sp->filt.rng = 1;
++	sp->lrq      = 1;
++	sp->ald      = 0;
++	sp->pc       = 0;
++	sp->stack    = 0;
++	sp->mode     = 0;
++	sp->page     = SP0256_ROM_BASE << 3;
++	sp->silent   = 1;
++	sp->sby      = 1;
++}
++
++int sp0256_ald(sp0256_t *sp, uint8_t addr)
++{
++	if (!sp->lrq)
++		return 0;                     /* buffer full: write dropped */
++
++	sp->lrq = 0;
++	sp->ald = addr << 4;              /* 2-byte entries, PC in bits */
++	sp->sby = 0;
++	return 1;
++}
++
++int sp0256_lrq_pin(const sp0256_t *sp) { return sp->lrq ? 0 : 1; }
++int sp0256_sby_pin(const sp0256_t *sp) { return sp->sby; }
++int sp0256_halted (const sp0256_t *sp) { return sp->halted; }
++
++int sp0256_render(sp0256_t *sp, int16_t *out, int n)
++{
++	int done = 0;
++	int stall = 0;
++
++	while (done < n)
++	{
++		int got;
++
++		if (sp->filt.rpt <= 0)
++			micro(sp);
++
++		if (sp->silent && sp->filt.rpt <= 0)
++		{
++			out[done++] = 0;
++			continue;
++		}
++
++		got = lpc12_update(&sp->filt, n - done, out + done);
++		done += got;
++
++		/* The filter can legitimately return 0 when its repeat count     */
++		/* expires on the first sample; the sequencer then advances.  Guard */
++		/* against any pathological state by emitting silence.             */
++		if (got == 0)
++		{
++			if (++stall > 8)
++			{
++				out[done++] = 0;
++				stall = 0;
++			}
++		}
++		else
++			stall = 0;
++	}
++	return done;
++}
+diff --git a/src/sp0256/sp0256.h b/src/sp0256/sp0256.h
+new file mode 100644
+index 0000000..50cd9b1
+--- /dev/null
++++ b/src/sp0256/sp0256.h
+@@ -0,0 +1,89 @@
++/*
++ * sp0256.h -- portable SP0256 Narrator Speech Processor emulation core.
++ *
++ * Derived from MAME's src/devices/sound/sp0256.cpp
++ *   license: BSD-3-Clause
++ *   copyright-holders: Joseph Zbiciak, Tim Lindner
++ * Stripped of the MAME device framework and the SPB640 FIFO so that it
++ * runs unchanged on a desktop test harness and on an RP2040 (no malloc,
++ * no floating point, no dependencies beyond <stdint.h>).
++ *
++ * Usage:
++ *   sp0256_t sp;
++ *   sp0256_init(&sp, rom, rom_len);          // 2 KB SP0256-AL2 image
++ *   sp0256_ald(&sp, 27);                     // load allophone HH1
++ *   sp0256_render(&sp, buf, n);              // n samples at clock/312 Hz
++ *
++ * Pin model:
++ *   sp0256_lrq_pin()  1 = input buffer full (do not load), 0 = may load.
++ *                     Matches the physical /LRQ pin polarity.
++ *   sp0256_sby_pin()  1 = sequencer idle (standby), 0 = talking.
++ */
++#ifndef SP0256_H
++#define SP0256_H
++
++#include <stdint.h>
++
++#define SP0256_CLOCK_DIVIDER 312          /* sample rate = clock / 312     */
++#define SP0256_ROM_BASE      0x1000       /* AL2 image lives at 0x1000     */
++
++typedef struct {
++	int       rpt, cnt;       /* repeat counter, period down-counter    */
++	uint32_t  per, rng;       /* period, random number generator        */
++	int       amp;            /* amplitude                              */
++	int16_t   f_coef[6];      /* F0..F5                                 */
++	int16_t   b_coef[6];      /* B0..B5                                 */
++	int16_t   z_data[6][2];   /* filter delay line                      */
++	uint8_t   r[16];          /* encoded register set                   */
++	int       interp;         /* interpolation active                   */
++	int       pitch_pct;      /* copy of the pitch control for interp   */
++} sp0256_lpc12_t;
++
++typedef struct {
++	const uint8_t *rom;       /* ROM image, mapped at SP0256_ROM_BASE   */
++	uint32_t       rom_len;
++
++	sp0256_lpc12_t filt;
++
++	int       silent;         /* 1 while the chip is silent             */
++	int       lrq;            /* 1 = input buffer empty (may load)      */
++	int       ald;            /* pending address (PC units)             */
++	int       pc;             /* microsequencer PC, in bits             */
++	int       stack;          /* one-deep return stack                  */
++	int       halted;         /* 1 when the sequencer is halted         */
++	int       sby;            /* standby pin level                      */
++	uint32_t  mode;           /* mode register                          */
++	uint32_t  page;           /* page set by SETPAGE                    */
++	uint32_t  started;        /* count of commands the sequencer began  */
++
++	int       speed_pct;      /* speaking speed, 50..200 (100)          */
++	int       pitch_pct;      /* voiced pitch scale, 50..200 (100)      */
++} sp0256_t;
++
++void sp0256_init(sp0256_t *sp, const uint8_t *rom, uint32_t rom_len);
++void sp0256_reset(sp0256_t *sp);
++
++/* Load an address (allophone number).  Returns 1 if accepted, 0 if the
++ * input buffer was full and the write was dropped, as on the real chip. */
++int  sp0256_ald(sp0256_t *sp, uint8_t addr);
++
++int  sp0256_lrq_pin(const sp0256_t *sp);
++int  sp0256_sby_pin(const sp0256_t *sp);
++int  sp0256_halted(const sp0256_t *sp);
++
++/* Generate exactly n samples (signed 16-bit) into out.  Always returns n. */
++int  sp0256_render(sp0256_t *sp, int16_t *out, int n);
++
++/* Playback controls, in percent, clamped to SP0256_PCT_MIN..SP0256_PCT_MAX.
++ * Speed scales how fast frames go by without changing pitch (200 = twice
++ * as fast); pitch scales the voiced pitch without changing duration.
++ * 100 = as the chip.
++ * A third control, the clock, is not in the core: change the rate at which
++ * the caller consumes samples (clock/312), which moves pitch and speed
++ * together exactly as a different crystal would on the real part.      */
++#define SP0256_PCT_MIN 50
++#define SP0256_PCT_MAX 200
++void sp0256_set_speed(sp0256_t *sp, int percent);
++void sp0256_set_pitch(sp0256_t *sp, int percent);
++
++#endif /* SP0256_H */
+diff --git a/src/sp0256/sp0256_al2_rom.h b/src/sp0256/sp0256_al2_rom.h
+new file mode 100644
+index 0000000..69d574c
+--- /dev/null
++++ b/src/sp0256/sp0256_al2_rom.h
+@@ -0,0 +1,137 @@
++/* SP0256-AL2 ROM image copyright Microchip Technology Inc.
++ * Distributed with permission; see SP0256_AL2_ROM_NOTICE.txt.
++ */
++#ifndef SP0256_AL2_ROM_H
++#define SP0256_AL2_ROM_H
++#include <stdint.h>
++static const uint8_t SP0256_AL2_ROM[2048] = {
++    0xe0, 0x7b, 0xe0, 0x07, 0xe0, 0x47, 0xe0, 0x27, 0xe0, 0x67, 0xe0, 0x97, 0xe8, 0x28, 0xe8, 0xfc,
++    0xe8, 0x32, 0xe8, 0xfa, 0xe8, 0x4e, 0xe8, 0x89, 0xe8, 0xb5, 0xe8, 0x5d, 0xe8, 0x4b, 0xe8, 0xf7,
++    0xe8, 0x3f, 0xe4, 0x08, 0xe4, 0xc4, 0xe4, 0xdc, 0xe4, 0xee, 0xe4, 0x59, 0xe4, 0xd5, 0xe4, 0xfd,
++    0xe4, 0x33, 0xe4, 0xfb, 0xec, 0xa8, 0xec, 0x44, 0xec, 0xdc, 0xec, 0xca, 0xec, 0xba, 0xec, 0x56,
++    0xec, 0x91, 0xec, 0xc5, 0xec, 0x9d, 0xec, 0xf3, 0xec, 0x8f, 0xe2, 0xe0, 0xe2, 0xe4, 0xe2, 0xdc,
++    0xe2, 0x5a, 0xe2, 0x26, 0xe2, 0xae, 0xe2, 0xf1, 0xe2, 0x75, 0xe2, 0x63, 0xe2, 0x5b, 0xe2, 0x3f,
++    0xea, 0x8c, 0xea, 0x1a, 0xea, 0x3e, 0xea, 0xf1, 0xea, 0x7b, 0xe6, 0xac, 0xe6, 0x0a, 0xe6, 0x16,
++    0xe6, 0x4e, 0xe6, 0x15, 0xe6, 0xbd, 0xe6, 0xa7, 0xee, 0xdc, 0xee, 0x06, 0xee, 0x6e, 0xee, 0x19,
++    0xe1, 0x00, 0xe1, 0x40, 0xe1, 0x20, 0xe1, 0x60, 0xe1, 0x10, 0xe1, 0x50, 0xe1, 0x30, 0xe1, 0x70,
++    0xe1, 0x08, 0xe1, 0x48, 0xe1, 0x28, 0xe1, 0x68, 0xe1, 0x18, 0xe1, 0x58, 0xe1, 0x38, 0xe1, 0x78,
++    0xe1, 0x04, 0xe1, 0x44, 0xe1, 0x24, 0xe1, 0x64, 0xe1, 0x14, 0xe1, 0x54, 0xe1, 0x34, 0xe1, 0x74,
++    0xe1, 0x0c, 0xe1, 0x4c, 0xe1, 0x2c, 0xe1, 0x6c, 0xe1, 0x1c, 0xe1, 0x5c, 0xe1, 0x3c, 0xe1, 0x7c,
++    0x08, 0x00, 0x04, 0x00, 0x0c, 0x00, 0x02, 0x00, 0x0a, 0x00, 0x06, 0x00, 0x0e, 0x00, 0x01, 0x00,
++    0x09, 0x00, 0x05, 0x00, 0x0d, 0x00, 0x03, 0x00, 0x0b, 0x00, 0x07, 0x00, 0x0f, 0x00, 0xf1, 0x00,
++    0xf4, 0x00, 0xf7, 0x00, 0xff, 0x00, 0x1d, 0xff, 0x00, 0x10, 0x33, 0xe5, 0x96, 0xa9, 0xaf, 0x3f,
++    0x43, 0xb0, 0x64, 0xca, 0xa3, 0xf6, 0x47, 0x55, 0xb4, 0xfe, 0x29, 0x8e, 0xda, 0x1f, 0x77, 0x6d,
++    0x51, 0x75, 0xf4, 0x7e, 0xa9, 0xb3, 0xe2, 0x4f, 0xd5, 0x56, 0xfd, 0xa5, 0xda, 0xca, 0x7f, 0x16,
++    0x49, 0xfb, 0x07, 0x00, 0x10, 0x31, 0xee, 0xd6, 0xed, 0xb3, 0xbf, 0x1a, 0xa2, 0x27, 0xaa, 0xcd,
++    0xf6, 0xcb, 0xb9, 0x5b, 0x52, 0xad, 0xcd, 0x5f, 0x8a, 0xcd, 0xff, 0x4a, 0xb5, 0x56, 0xff, 0xa9,
++    0xd7, 0x7e, 0x1e, 0xe5, 0x56, 0xfe, 0xa7, 0x5a, 0xda, 0x81, 0x14, 0x49, 0x3d, 0x00, 0x00, 0x18,
++    0x36, 0xfb, 0x56, 0x41, 0x4b, 0x91, 0xf8, 0x2c, 0x9d, 0x4c, 0x15, 0x00, 0xf4, 0x18, 0x23, 0x0d,
++    0x00, 0x3a, 0x82, 0x1f, 0x6d, 0xb9, 0x84, 0x01, 0x18, 0x04, 0x84, 0x88, 0x15, 0x03, 0x00, 0xfd,
++    0x18, 0x24, 0x05, 0x00, 0x2a, 0x96, 0x7e, 0xe7, 0xd7, 0x84, 0x01, 0x50, 0x45, 0xe4, 0xeb, 0x3c,
++    0x03, 0x00, 0x18, 0x24, 0x15, 0x00, 0x29, 0x21, 0x03, 0x46, 0x9f, 0xe6, 0xdc, 0xf2, 0xa8, 0xd1,
++    0x11, 0x00, 0x06, 0xe0, 0x98, 0xd3, 0x94, 0x5b, 0x1d, 0x2c, 0x43, 0xfd, 0xa7, 0x74, 0x8b, 0x6e,
++    0x00, 0x18, 0x37, 0xcf, 0xd6, 0x80, 0x06, 0x0f, 0xff, 0x15, 0x9c, 0x2a, 0x74, 0xd2, 0x00, 0x92,
++    0xb4, 0x81, 0x14, 0x1e, 0x32, 0x03, 0x00, 0x01, 0x00, 0x20, 0x5f, 0x19, 0x00, 0x18, 0x35, 0xfb,
++    0x56, 0x81, 0x44, 0x0d, 0xeb, 0x8f, 0xc6, 0x0d, 0x14, 0x00, 0xf5, 0x18, 0x23, 0x1d, 0x40, 0x35,
++    0xa7, 0x23, 0x84, 0x9e, 0xa4, 0x02, 0x20, 0x46, 0x74, 0x4c, 0xa9, 0xcf, 0x2e, 0x78, 0x07, 0x9c,
++    0x0e, 0x00, 0x18, 0x35, 0xc7, 0x96, 0xa7, 0x71, 0x39, 0x0e, 0x1e, 0x64, 0x45, 0x66, 0xaa, 0x9a,
++    0xb8, 0xc7, 0x79, 0x5b, 0x52, 0x2d, 0xc5, 0x3e, 0xea, 0xa4, 0xd7, 0xcb, 0xb1, 0x5b, 0x00, 0x18,
++    0x36, 0xfb, 0x56, 0xbd, 0x86, 0x0b, 0xd3, 0x0c, 0x25, 0x0c, 0x15, 0x00, 0x10, 0x36, 0xdd, 0x56,
++    0xfd, 0xb0, 0xb8, 0x00, 0x22, 0xa4, 0xce, 0xdb, 0xaa, 0xfa, 0x3c, 0xcf, 0x74, 0xe5, 0x16, 0x00,
++    0xf6, 0x18, 0x21, 0x14, 0x40, 0x42, 0x20, 0xe2, 0xe7, 0xbb, 0xa4, 0x01, 0x98, 0x04, 0xa4, 0xfc,
++    0xa0, 0x03, 0x00, 0x18, 0x3c, 0xdd, 0xd6, 0xc2, 0x06, 0x8f, 0xed, 0x97, 0x1a, 0x64, 0x79, 0xa6,
++    0xdd, 0x32, 0xe8, 0xe8, 0x89, 0xfe, 0x75, 0x73, 0x85, 0x02, 0x00, 0x18, 0x33, 0xfb, 0x16, 0x02,
++    0x0b, 0x0f, 0x07, 0x33, 0x5e, 0x2b, 0x74, 0x66, 0xdf, 0x62, 0xe1, 0x41, 0xd0, 0x20, 0xd6, 0x5f,
++    0x91, 0xca, 0xec, 0x5b, 0x09, 0x2d, 0x3c, 0x19, 0xc8, 0x7a, 0x31, 0xcd, 0xc9, 0x05, 0x01, 0x00,
++    0x18, 0x3c, 0x08, 0xa7, 0x74, 0x10, 0x00, 0x41, 0x3d, 0x00, 0x71, 0x9a, 0x72, 0x8b, 0x81, 0x85,
++    0x87, 0x7d, 0x43, 0x1f, 0x07, 0x09, 0x00, 0x10, 0x33, 0xee, 0xd6, 0xa9, 0xbb, 0x80, 0x05, 0x29,
++    0x25, 0xca, 0xa5, 0x1e, 0xcc, 0xb5, 0x5b, 0x51, 0xe7, 0xfc, 0xbf, 0xea, 0x9c, 0x1f, 0xc4, 0x9d,
++    0x5b, 0x56, 0x9d, 0xfc, 0x40, 0xea, 0x92, 0xff, 0x03, 0x00, 0x18, 0x33, 0xed, 0xd6, 0xe5, 0xb9,
++    0x81, 0x10, 0xab, 0x23, 0x49, 0x47, 0x8a, 0x9d, 0x1c, 0x00, 0x00, 0x18, 0x33, 0xf5, 0x96, 0xa7,
++    0xbd, 0xf7, 0x1e, 0xa7, 0x84, 0x25, 0x47, 0xaa, 0xd6, 0x9e, 0x4a, 0xd1, 0x3e, 0x53, 0x00, 0x18,
++    0x38, 0xf4, 0x56, 0x89, 0xc6, 0x10, 0xfb, 0x30, 0x58, 0x4b, 0x16, 0x00, 0x18, 0x33, 0xf5, 0x96,
++    0xb3, 0xaf, 0x7f, 0x15, 0x9b, 0x23, 0x88, 0x48, 0xae, 0xde, 0x92, 0xaa, 0x6f, 0xfe, 0x00, 0x18,
++    0x33, 0xe7, 0x56, 0x05, 0xcb, 0x8c, 0x09, 0x32, 0x1e, 0xce, 0x51, 0xf2, 0x01, 0x10, 0x20, 0xff,
++    0x0e, 0xe3, 0x29, 0x0f, 0xf8, 0xc7, 0xbf, 0x78, 0xd0, 0x24, 0xf2, 0x00, 0x92, 0x2b, 0xf7, 0xff,
++    0x5c, 0x66, 0xee, 0x2d, 0x12, 0x96, 0x8c, 0x04, 0x60, 0x7c, 0x1a, 0x66, 0x24, 0x81, 0x1f, 0x40,
++    0x00, 0x0f, 0x9f, 0x00, 0x00, 0x18, 0x39, 0xee, 0x16, 0x7f, 0x49, 0x0d, 0xf1, 0xa6, 0xdb, 0xcc,
++    0x15, 0x00, 0x18, 0x26, 0x07, 0x40, 0x25, 0x27, 0x81, 0x61, 0xdd, 0x84, 0x02, 0xb8, 0xe6, 0x33,
++    0x68, 0xc4, 0x8b, 0x14, 0x00, 0x86, 0xe4, 0xf5, 0x9f, 0x01, 0x00, 0x18, 0x33, 0xc1, 0xd6, 0x3e,
++    0xc7, 0x10, 0xe5, 0x02, 0xc3, 0x0e, 0x31, 0xc6, 0xdd, 0x2a, 0xc9, 0xa0, 0x79, 0x5f, 0x87, 0xb3,
++    0x61, 0x02, 0x00, 0x19, 0x24, 0x0d, 0x80, 0x31, 0x12, 0x62, 0xa7, 0x1c, 0x00, 0x18, 0x38, 0xed,
++    0xd6, 0x7f, 0x49, 0x4b, 0xc3, 0x03, 0xc3, 0x8b, 0x14, 0x00, 0x18, 0x38, 0xed, 0x96, 0xbd, 0x07,
++    0x09, 0xdb, 0x06, 0x24, 0xac, 0x93, 0xc6, 0xdd, 0xea, 0x28, 0xd9, 0x61, 0x7e, 0x46, 0x4f, 0x99,
++    0x5e, 0x3a, 0x08, 0x90, 0x04, 0xe0, 0xee, 0x2e, 0x00, 0x10, 0x38, 0xe7, 0x96, 0xaf, 0x75, 0x3f,
++    0x0d, 0x22, 0xa4, 0x8a, 0xb4, 0xf9, 0x53, 0x75, 0x16, 0x7f, 0x2a, 0xae, 0x62, 0x70, 0xd5, 0xd0,
++    0x0b, 0x00, 0x00, 0xf4, 0x18, 0x23, 0x0f, 0x00, 0x29, 0x99, 0x62, 0xe4, 0x7c, 0xc6, 0xde, 0xea,
++    0x28, 0x19, 0x62, 0x3f, 0x97, 0x77, 0x75, 0x02, 0x00, 0xf8, 0x18, 0x25, 0x0f, 0x40, 0x32, 0xa1,
++    0x5e, 0x45, 0x7d, 0xa6, 0xdc, 0x1a, 0xa9, 0xc9, 0x68, 0x9f, 0xa5, 0xa3, 0x71, 0x02, 0x00, 0x18,
++    0x36, 0xcc, 0xd6, 0x42, 0x0b, 0x55, 0xf2, 0x34, 0xf9, 0x08, 0xd5, 0xe6, 0xdb, 0xa2, 0x60, 0xa9,
++    0x42, 0xbe, 0x41, 0xeb, 0x78, 0xcb, 0x94, 0x5b, 0xf6, 0x1c, 0x24, 0x4d, 0x33, 0x96, 0x92, 0x63,
++    0x00, 0xf4, 0x18, 0x23, 0x0c, 0x80, 0x15, 0xf8, 0x3f, 0x68, 0x7f, 0xe6, 0xdd, 0xa2, 0x30, 0xd9,
++    0x31, 0xff, 0xd5, 0x73, 0x85, 0x02, 0x00, 0x18, 0x26, 0x04, 0x80, 0x1e, 0x87, 0x81, 0x6b, 0x7f,
++    0xc4, 0x02, 0x98, 0x24, 0x64, 0x58, 0xe9, 0x67, 0xc8, 0x16, 0xc0, 0x13, 0x14, 0x41, 0x52, 0x01,
++    0x4c, 0x72, 0x21, 0x98, 0xf0, 0x01, 0x00, 0x10, 0x37, 0xe5, 0xd6, 0x30, 0xb9, 0xff, 0x16, 0xa4,
++    0x04, 0x63, 0x85, 0x03, 0x00, 0x20, 0x84, 0xfc, 0xf8, 0x03, 0x00, 0x18, 0x32, 0xcf, 0x16, 0xc3,
++    0xc8, 0x4e, 0xde, 0xac, 0x97, 0x8a, 0x74, 0xc6, 0xda, 0xb2, 0xbe, 0x18, 0xe1, 0x97, 0x70, 0x74,
++    0x85, 0x52, 0x1e, 0x38, 0x0e, 0x1d, 0x30, 0xf1, 0x05, 0x00, 0x19, 0x21, 0x0f, 0xc0, 0x29, 0x94,
++    0xe0, 0x64, 0x1c, 0x00, 0x1d, 0xf2, 0x18, 0x21, 0x0f, 0x80, 0x35, 0x89, 0xc0, 0xca, 0x5b, 0xb6,
++    0xc0, 0xdd, 0x78, 0x7a, 0x00, 0xf7, 0x18, 0x21, 0x1d, 0xc0, 0x31, 0xb1, 0xe1, 0x46, 0x3c, 0xe4,
++    0x00, 0xa0, 0x65, 0x43, 0x10, 0xe5, 0xa7, 0x54, 0x00, 0xb5, 0x88, 0x86, 0x8d, 0x73, 0x00, 0x18,
++    0x36, 0xf4, 0x56, 0x89, 0x51, 0xd7, 0x02, 0xaa, 0xbb, 0xe9, 0x34, 0xc5, 0x02, 0xd8, 0x08, 0xb0,
++    0xc3, 0x84, 0xd0, 0xd4, 0x5b, 0x25, 0x45, 0x4c, 0x08, 0xc0, 0xee, 0x9b, 0x5c, 0x00, 0x18, 0x35,
++    0xef, 0x16, 0x37, 0x2f, 0xff, 0x06, 0x9e, 0x45, 0xab, 0x6a, 0x8a, 0xf5, 0x76, 0x5b, 0x9d, 0xd6,
++    0x6f, 0xac, 0xd2, 0x5b, 0x0d, 0x00, 0x18, 0x33, 0xde, 0x96, 0xa7, 0x33, 0x83, 0x19, 0x22, 0xa5,
++    0xc4, 0x65, 0xaa, 0xa5, 0x39, 0x4c, 0xb1, 0x14, 0x03, 0x00, 0x18, 0x35, 0xcd, 0x96, 0x3e, 0xc7,
++    0xca, 0xc1, 0x7c, 0x42, 0x0b, 0xb4, 0xe6, 0xd9, 0x5a, 0x30, 0xe1, 0x89, 0x1f, 0xc5, 0x7e, 0x79,
++    0xda, 0x54, 0x5b, 0x05, 0x1e, 0x25, 0xae, 0x06, 0x0a, 0xb9, 0x49, 0x00, 0x18, 0x33, 0xed, 0x96,
++    0xa9, 0xbb, 0xbf, 0x00, 0xa9, 0x23, 0x4b, 0x48, 0xae, 0xdd, 0x92, 0x3a, 0x69, 0xf7, 0x52, 0x2d,
++    0xe5, 0x5e, 0xca, 0xad, 0xdc, 0x4b, 0xb5, 0x75, 0xf7, 0x39, 0x76, 0x2b, 0xee, 0xdc, 0x9a, 0xfa,
++    0xaa, 0xe6, 0x51, 0x1c, 0xd5, 0x5c, 0xca, 0xab, 0xba, 0xc7, 0x5d, 0x5b, 0x53, 0x55, 0xdd, 0x1d,
++    0x00, 0x18, 0x26, 0x03, 0x00, 0x21, 0x8e, 0x1f, 0x45, 0x7a, 0x65, 0x00, 0xb8, 0x84, 0x11, 0x54,
++    0xd1, 0xca, 0x78, 0x5b, 0xfc, 0x37, 0x22, 0x17, 0xfb, 0x89, 0xae, 0x51, 0x99, 0x72, 0xcb, 0xbf,
++    0xa5, 0xa5, 0xd9, 0xc1, 0x81, 0x35, 0x0a, 0x00, 0x18, 0x33, 0xe7, 0x56, 0x05, 0xcb, 0x8c, 0x09,
++    0x32, 0x1e, 0xce, 0x51, 0xf2, 0x01, 0x10, 0x20, 0xff, 0x0e, 0xe3, 0x29, 0x0f, 0xf8, 0xc7, 0xbf,
++    0x78, 0xd0, 0x24, 0xf2, 0x00, 0x92, 0x2b, 0xf7, 0xff, 0x5c, 0x00, 0x00, 0xf5, 0x18, 0x25, 0x05,
++    0x00, 0x2a, 0x27, 0x21, 0x83, 0xbc, 0xa5, 0x02, 0xd0, 0x66, 0x46, 0x24, 0xd9, 0x03, 0x00, 0x18,
++    0x31, 0xed, 0x16, 0x07, 0x89, 0x0c, 0xe7, 0xb4, 0xf9, 0xab, 0x54, 0x12, 0x00, 0x00, 0xfc, 0x07,
++    0x0e, 0x00, 0x62, 0xda, 0x2d, 0x73, 0x0e, 0x12, 0xa6, 0x13, 0xc9, 0x16, 0x6a, 0xe4, 0x03, 0x20,
++    0x40, 0x00, 0xfc, 0x68, 0x47, 0x2e, 0x00, 0x02, 0x20, 0x00, 0xe0, 0x85, 0x64, 0x01, 0xe0, 0x00,
++    0x0e, 0x14, 0xa8, 0x47, 0x26, 0x00, 0x02, 0x20, 0xc1, 0x5e, 0xbc, 0xcc, 0xb7, 0xe5, 0x21, 0x12,
++    0xc2, 0x38, 0xad, 0x76, 0x03, 0x8d, 0x2c, 0x00, 0xe0, 0x11, 0x22, 0xa0, 0x0e, 0x00, 0x18, 0x32,
++    0xed, 0x16, 0x07, 0x89, 0x0c, 0xe7, 0xb4, 0xf9, 0xab, 0x54, 0x12, 0x00, 0x00, 0xfc, 0x07, 0x0e,
++    0x00, 0x64, 0xd8, 0x2d, 0x73, 0x0e, 0x16, 0xa6, 0x11, 0x49, 0x56, 0xaa, 0x24, 0x00, 0x00, 0xc0,
++    0x01, 0x01, 0xe2, 0x4b, 0x2e, 0x00, 0x02, 0x04, 0xc0, 0x8f, 0xb6, 0x24, 0x00, 0x20, 0x00, 0x02,
++    0x00, 0x5e, 0x48, 0x02, 0x00, 0x0e, 0xe0, 0x40, 0x81, 0xfa, 0xa4, 0x03, 0x20, 0x00, 0x12, 0xec,
++    0xc5, 0xcf, 0x78, 0x5b, 0x1e, 0x22, 0x21, 0x8c, 0xd3, 0x6a, 0x37, 0xd0, 0xc9, 0x00, 0x00, 0x1e,
++    0x21, 0x02, 0xea, 0x00, 0x00, 0x10, 0x33, 0xed, 0x96, 0xab, 0xb1, 0x3f, 0x43, 0xb0, 0x64, 0x8a,
++    0xad, 0x18, 0xc4, 0x9d, 0x5b, 0x55, 0x1e, 0xbd, 0x20, 0xce, 0xdb, 0xb2, 0xbb, 0xb6, 0x00, 0x00,
++    0x19, 0x31, 0xdd, 0xd6, 0xc2, 0x06, 0x8f, 0xed, 0x97, 0x1a, 0x64, 0x79, 0xa6, 0xdd, 0x32, 0xe8,
++    0xe8, 0x89, 0xfe, 0x75, 0x73, 0x85, 0x02, 0x00, 0x18, 0x2a, 0x17, 0x00, 0x4a, 0x1c, 0x24, 0x65,
++    0x1c, 0x00, 0x18, 0x34, 0xdd, 0xd6, 0x80, 0x06, 0x0f, 0xff, 0x15, 0x9c, 0x2a, 0x54, 0x32, 0x00,
++    0x92, 0xb4, 0x81, 0x14, 0x1e, 0x24, 0x0b, 0x00, 0x01, 0x00, 0x20, 0x5f, 0x79, 0x66, 0xdf, 0xa2,
++    0xe0, 0x98, 0x69, 0x3f, 0x76, 0x43, 0xa1, 0x46, 0x02, 0x30, 0x80, 0x00, 0x60, 0x5e, 0xc8, 0x24,
++    0x80, 0xa9, 0x00, 0x02, 0xfe, 0x03, 0x00, 0x00, 0x18, 0x2e, 0x03, 0x80, 0x21, 0x0f, 0x00, 0x29,
++    0x98, 0xc6, 0xdb, 0x22, 0x30, 0xe9, 0x19, 0xbd, 0x80, 0x27, 0x09, 0x03, 0x00, 0x18, 0x32, 0xd6,
++    0x96, 0xa9, 0xab, 0x3f, 0x11, 0x30, 0xe4, 0xea, 0x26, 0x8a, 0xa2, 0xd5, 0xcf, 0x55, 0x5b, 0x53,
++    0x1f, 0xb5, 0xbe, 0xaa, 0xa4, 0xb8, 0x53, 0x9d, 0x35, 0x73, 0xaa, 0xb3, 0x6a, 0x1e, 0xf5, 0x51,
++    0xcd, 0xe7, 0xac, 0x2d, 0x00, 0x18, 0x32, 0xe4, 0x96, 0x07, 0x0b, 0x44, 0xf2, 0xb2, 0x37, 0x8b,
++    0x55, 0x32, 0x00, 0x8e, 0x27, 0x80, 0x87, 0x3e, 0x24, 0x03, 0x1c, 0x07, 0x82, 0xf7, 0x00, 0x41,
++    0xa6, 0xdc, 0xaa, 0xb7, 0x28, 0x61, 0x38, 0x40, 0x44, 0xd9, 0x4a, 0x02, 0xc8, 0x11, 0x04, 0xf1,
++    0x9d, 0xc5, 0x4c, 0xb9, 0xe5, 0x01, 0x31, 0xb2, 0x7a, 0x4c, 0xa6, 0xaa, 0x9d, 0xf9, 0xb6, 0x00,
++    0x3c, 0x6a, 0x38, 0x67, 0xcd, 0x56, 0xb5, 0x93, 0x0f, 0x00, 0xe0, 0x07, 0x48, 0x8c, 0x3e, 0xc3,
++    0x6d, 0xb9, 0x5b, 0x88, 0xf0, 0xec, 0x0f, 0xaa, 0x64, 0x01, 0x00, 0x18, 0x33, 0xef, 0xd6, 0x65,
++    0xfd, 0xc0, 0x04, 0x27, 0x25, 0x28, 0x47, 0x8a, 0x96, 0x1f, 0xcc, 0xd5, 0x5b, 0x52, 0xad, 0xf4,
++    0x60, 0xaa, 0x9d, 0xfd, 0x53, 0x99, 0x94, 0xfb, 0x2a, 0x93, 0x6e, 0x5f, 0x57, 0x6e, 0x01, 0x00,
++    0xf4, 0x18, 0x24, 0x07, 0xc0, 0x21, 0x20, 0x9c, 0xc3, 0x5c, 0xc6, 0xdc, 0xe2, 0xf7, 0xe8, 0x19,
++    0xdf, 0x65, 0xc3, 0x85, 0x02, 0x00, 0x18, 0x35, 0xee, 0x16, 0x47, 0x8b, 0x48, 0xff, 0xb0, 0x98,
++    0x6c, 0x74, 0xc6, 0xdc, 0x8a, 0x70, 0xe1, 0xe1, 0x3f, 0x06, 0x83, 0x8d, 0xde, 0x90, 0x5b, 0x2e,
++    0x19, 0x33, 0x0c, 0xc0, 0x60, 0x34, 0x50, 0x00, 0xf4, 0x18, 0x21, 0x06, 0x80, 0x21, 0x92, 0x7f,
++    0xc8, 0x5b, 0xa6, 0xde, 0x2a, 0xa1, 0xc9, 0x68, 0xff, 0x86, 0xb3, 0x65, 0x02, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
++};
++#endif

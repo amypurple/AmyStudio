@@ -1,0 +1,922 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gc-update <gc-update@localhost>
+Date: Sun, 27 Dec 2026 00:01:44 -0500
+Subject: [PATCH] Amy Studio: ADAM 64K expansion RAM, serial interfaces, sound
+ expansions, cartridge reset, startup video compatibility
+
+Ported from the 1.7.0-based tree. Changes made during the port to 1.8.3:
+- Save state version: upstream took 109 for its own audio layout, which
+  collides with the 109-112 used by the 1.7.0-based Amy Studio core. The Amy
+  Studio layout now starts at 113 (GC_SAVESTATE_AMY_VERSION); states up to 109
+  are read with the upstream layout (no expansion RAM, no serial block) and
+  110-112 are rejected on load.
+- Adam::HandlesPort, GetBootMode, GetOS7ROM, GetEOSROM and GetSmartWriterROM
+  were removed upstream as dead code and stay removed; nothing in the core or
+  in wasm_api.cpp called them.
+- Loading an upstream-layout state (version <= 109) keeps the live expansion
+  RAM, serial configuration and serial queues, and maps the upstream cartridge
+  type numbers (the FujiNet entry shifts CartridgeNotSupported by one here).
+---
+ platforms/shared/desktop/gui_debug_memory.cpp |   1 +
+ .../shared/desktop/mcp/mcp_debug_adapter.cpp  |   1 +
+ src/Adam.cpp                                  | 408 +++++++++++++++++-
+ src/Adam.h                                    |  46 +-
+ src/GearcolecoCore.cpp                        |  58 ++-
+ src/GearcolecoCore.h                          |   3 +
+ src/definitions.h                             |  35 +-
+ 7 files changed, 542 insertions(+), 10 deletions(-)
+
+diff --git a/platforms/shared/desktop/gui_debug_memory.cpp b/platforms/shared/desktop/gui_debug_memory.cpp
+index c5c54c6..d3c6b40 100644
+--- a/platforms/shared/desktop/gui_debug_memory.cpp
++++ b/platforms/shared/desktop/gui_debug_memory.cpp
+@@ -665,6 +665,7 @@ static const char* adam_memory_source_name(Adam::MemorySource source)
+     switch (source)
+     {
+         case Adam::MemorySourceRAM: return "RAM";
++        case Adam::MemorySourceExpansionRAM: return "Expansion RAM";
+         case Adam::MemorySourceOS7: return "OS-7";
+         case Adam::MemorySourceEOS: return "EOS";
+         case Adam::MemorySourceSmartWriter: return "SMARTWRITER";
+diff --git a/platforms/shared/desktop/mcp/mcp_debug_adapter.cpp b/platforms/shared/desktop/mcp/mcp_debug_adapter.cpp
+index b7725fc..1e8bd94 100644
+--- a/platforms/shared/desktop/mcp/mcp_debug_adapter.cpp
++++ b/platforms/shared/desktop/mcp/mcp_debug_adapter.cpp
+@@ -68,6 +68,7 @@ static const char* AdamMemorySourceName(int source)
+     switch ((Adam::MemorySource)source)
+     {
+         case Adam::MemorySourceRAM: return "ram";
++        case Adam::MemorySourceExpansionRAM: return "expansion_ram";
+         case Adam::MemorySourceOS7: return "os7";
+         case Adam::MemorySourceEOS: return "eos";
+         case Adam::MemorySourceSmartWriter: return "smartwriter";
+diff --git a/src/Adam.cpp b/src/Adam.cpp
+index 007ba5e..d63ba2a 100644
+--- a/src/Adam.cpp
++++ b/src/Adam.cpp
+@@ -49,7 +49,9 @@ Adam::Adam()
+     InitPointer(m_pEOSROM);
+     InitPointer(m_pSmartWriterROM);
+     InitPointer(m_pMainRAM);
++    InitPointer(m_pExpansionRAM);
+     InitPointer(m_pStateRAM);
++    InitPointer(m_pStateExpansionRAM);
+     memset(m_FirmwareCRC, 0, sizeof(m_FirmwareCRC));
+     memset(m_FirmwareLoaded, 0, sizeof(m_FirmwareLoaded));
+     m_Enabled = false;
+@@ -57,6 +59,15 @@ Adam::Adam()
+     m_Control = 0;
+     m_BootMode = GC_ADAM_BOOT_COMPUTER;
+     m_MemoryMapGeneration = 0;
++    m_SerialProfile = GC_ADAM_SERIAL_NONE;
++    m_SoundExpansion = GC_ADAM_SOUND_NONE;
++    m_SerialLoopback = false;
++    m_SerialCarrier = false;
++    m_SerialHayes = false;
++    m_SerialBaud = 0;
++    m_SerialFrameBits = 10;
++    m_SerialTXCycles = 0;
++    ResetSerial();
+ 
+     for (int i = 0; i < kPageCount; i++)
+         MapOpenBus(i);
+@@ -66,7 +77,9 @@ Adam::~Adam()
+ {
+     SafeDelete(m_pAdamNet);
+     SafeDeleteArray(m_pMainRAM);
++    SafeDeleteArray(m_pExpansionRAM);
+     SafeDeleteArray(m_pStateRAM);
++    SafeDeleteArray(m_pStateExpansionRAM);
+     SafeDeleteArray(m_pSmartWriterROM);
+     SafeDeleteArray(m_pEOSROM);
+     SafeDeleteArray(m_pOS7ROM);
+@@ -105,6 +118,13 @@ void Adam::AllocateStorage()
+         m_pMainRAM = new u8[kMainRAMSize];
+         InitializeRAM();
+     }
++
++    if (!IsValidPointer(m_pExpansionRAM))
++    {
++        m_pExpansionRAM = new u8[kExpansionRAMSize];
++        for (int i = 0; i < kExpansionRAMSize; i++)
++            m_pExpansionRAM[i] = (i & 1) ? 0xFF : 0x00;
++    }
+ }
+ 
+ void Adam::SetMapper(Mapper* mapper)
+@@ -252,6 +272,18 @@ void Adam::InitializeRAM()
+ 
+     for (int i = 0; i < kMainRAMSize; i++)
+         m_pMainRAM[i] = (i & 1) ? 0xFF : 0x00;
++
++    // Native ADAM boot software switches this vector from firmware to RAM
++    // while continuing to use the EOS VDP interrupt service at $FC14.
++    m_pMainRAM[0x0066] = 0xC3;
++    m_pMainRAM[0x0067] = 0x14;
++    m_pMainRAM[0x0068] = 0xFC;
++
++    if (IsValidPointer(m_pExpansionRAM))
++    {
++        for (int i = 0; i < kExpansionRAMSize; i++)
++            m_pExpansionRAM[i] = (i & 1) ? 0xFF : 0x00;
++    }
+ }
+ 
+ void Adam::Reset(bool cold, GC_AdamBootMode boot_mode)
+@@ -266,6 +298,7 @@ void Adam::Reset(bool cold, GC_AdamBootMode boot_mode)
+     m_MIOC = (m_BootMode == GC_ADAM_BOOT_CARTRIDGE) ? 0x0F : 0x00;
+     SetMemoryMap();
+     m_pAdamNet->Reset(cold);
++    ResetSerial();
+ }
+ 
+ void Adam::Reset()
+@@ -277,6 +310,8 @@ void Adam::Clock(unsigned int cycles)
+ {
+     if (IsValidPointer(m_pAdamNet))
+         m_pAdamNet->Clock(cycles);
++    if (m_SerialTXCycles > 0)
++        m_SerialTXCycles = cycles >= static_cast<unsigned int>(m_SerialTXCycles) ? 0 : m_SerialTXCycles - cycles;
+ }
+ 
+ void Adam::KeyPressed(GC_AdamKey key)
+@@ -325,10 +360,33 @@ void Adam::SaveState(std::ostream& stream) const
+     stream.write(reinterpret_cast<const char*>(&m_Control), sizeof(m_Control));
+     stream.write(reinterpret_cast<const char*>(m_FirmwareCRC), sizeof(m_FirmwareCRC));
+     stream.write(reinterpret_cast<const char*>(m_pMainRAM), kMainRAMSize);
++    stream.write(reinterpret_cast<const char*>(m_pExpansionRAM), kExpansionRAMSize);
++    u8 serial_profile = static_cast<u8>(m_SerialProfile);
++    u8 sound_expansion = static_cast<u8>(m_SoundExpansion);
++    u8 serial_loopback = m_SerialLoopback ? 1 : 0;
++    u8 serial_carrier = m_SerialCarrier ? 1 : 0;
++    u8 serial_hayes = m_SerialHayes ? 1 : 0;
++    stream.write(reinterpret_cast<const char*>(&serial_profile), sizeof(serial_profile));
++    stream.write(reinterpret_cast<const char*>(&sound_expansion), sizeof(sound_expansion));
++    stream.write(reinterpret_cast<const char*>(&serial_loopback), sizeof(serial_loopback));
++    stream.write(reinterpret_cast<const char*>(&serial_carrier), sizeof(serial_carrier));
++    stream.write(reinterpret_cast<const char*>(&m_SerialRXHead), sizeof(m_SerialRXHead));
++    stream.write(reinterpret_cast<const char*>(&m_SerialRXSize), sizeof(m_SerialRXSize));
++    stream.write(reinterpret_cast<const char*>(&m_SerialTXHead), sizeof(m_SerialTXHead));
++    stream.write(reinterpret_cast<const char*>(&m_SerialTXSize), sizeof(m_SerialTXSize));
++    stream.write(reinterpret_cast<const char*>(m_SerialRegisters), sizeof(m_SerialRegisters));
++    stream.write(reinterpret_cast<const char*>(m_SerialRX), sizeof(m_SerialRX));
++    stream.write(reinterpret_cast<const char*>(m_SerialTX), sizeof(m_SerialTX));
++    stream.write(reinterpret_cast<const char*>(&serial_hayes), sizeof(serial_hayes));
++    stream.write(reinterpret_cast<const char*>(&m_HayesCommandLength), sizeof(m_HayesCommandLength));
++    stream.write(reinterpret_cast<const char*>(m_HayesCommand), sizeof(m_HayesCommand));
++    stream.write(reinterpret_cast<const char*>(&m_SerialBaud), sizeof(m_SerialBaud));
++    stream.write(reinterpret_cast<const char*>(&m_SerialFrameBits), sizeof(m_SerialFrameBits));
++    stream.write(reinterpret_cast<const char*>(&m_SerialTXCycles), sizeof(m_SerialTXCycles));
+     m_pAdamNet->SaveState(stream);
+ }
+ 
+-bool Adam::LoadState(std::istream& stream, int expected_boot_mode)
++bool Adam::LoadState(std::istream& stream, int expected_boot_mode, u32 state_version)
+ {
+     u8 enabled = 0;
+     u8 boot_mode = 0;
+@@ -337,6 +395,8 @@ bool Adam::LoadState(std::istream& stream, int expected_boot_mode)
+     u32 firmware_crc[GC_ADAM_FIRMWARE_COUNT];
+     if (!IsValidPointer(m_pStateRAM))
+         m_pStateRAM = new u8[kMainRAMSize];
++    if (!IsValidPointer(m_pStateExpansionRAM))
++        m_pStateExpansionRAM = new u8[kExpansionRAMSize];
+ 
+     stream.read(reinterpret_cast<char*>(&enabled), sizeof(enabled));
+     stream.read(reinterpret_cast<char*>(&boot_mode), sizeof(boot_mode));
+@@ -344,9 +404,65 @@ bool Adam::LoadState(std::istream& stream, int expected_boot_mode)
+     stream.read(reinterpret_cast<char*>(&control), sizeof(control));
+     stream.read(reinterpret_cast<char*>(firmware_crc), sizeof(firmware_crc));
+     stream.read(reinterpret_cast<char*>(m_pStateRAM), kMainRAMSize);
++    // Amy Studio state layout starts at GC_SAVESTATE_AMY_VERSION. Older
++    // versions follow upstream GearColeco exactly: no expansion RAM and no
++    // serial block, so the live expansion RAM, serial configuration and serial
++    // queues are left as they are.
++    const bool amy_layout = state_version >= GC_SAVESTATE_AMY_VERSION;
++    if (amy_layout)
++        stream.read(reinterpret_cast<char*>(m_pStateExpansionRAM), kExpansionRAMSize);
++    else
++        memcpy(m_pStateExpansionRAM, m_pExpansionRAM, kExpansionRAMSize);
++
++    u8 serial_profile = GC_ADAM_SERIAL_NONE;
++    u8 sound_expansion = GC_ADAM_SOUND_NONE;
++    u8 serial_loopback = 0;
++    u8 serial_carrier = 0;
++    int serial_rx_head = 0;
++    int serial_rx_size = 0;
++    int serial_tx_head = 0;
++    int serial_tx_size = 0;
++    u8 serial_registers[sizeof(m_SerialRegisters)] = {};
++    u8 serial_rx[sizeof(m_SerialRX)] = {};
++    u8 serial_tx[sizeof(m_SerialTX)] = {};
++    u8 serial_hayes = 0;
++    int hayes_command_length = 0;
++    u8 hayes_command[sizeof(m_HayesCommand)] = {};
++    int serial_baud = 0;
++    int serial_frame_bits = 10;
++    int serial_tx_cycles = 0;
++    if (amy_layout)
++    {
++        stream.read(reinterpret_cast<char*>(&serial_profile), sizeof(serial_profile));
++        stream.read(reinterpret_cast<char*>(&sound_expansion), sizeof(sound_expansion));
++        stream.read(reinterpret_cast<char*>(&serial_loopback), sizeof(serial_loopback));
++        stream.read(reinterpret_cast<char*>(&serial_carrier), sizeof(serial_carrier));
++        stream.read(reinterpret_cast<char*>(&serial_rx_head), sizeof(serial_rx_head));
++        stream.read(reinterpret_cast<char*>(&serial_rx_size), sizeof(serial_rx_size));
++        stream.read(reinterpret_cast<char*>(&serial_tx_head), sizeof(serial_tx_head));
++        stream.read(reinterpret_cast<char*>(&serial_tx_size), sizeof(serial_tx_size));
++        stream.read(reinterpret_cast<char*>(serial_registers), sizeof(serial_registers));
++        stream.read(reinterpret_cast<char*>(serial_rx), sizeof(serial_rx));
++        stream.read(reinterpret_cast<char*>(serial_tx), sizeof(serial_tx));
++        stream.read(reinterpret_cast<char*>(&serial_hayes), sizeof(serial_hayes));
++        stream.read(reinterpret_cast<char*>(&hayes_command_length), sizeof(hayes_command_length));
++        stream.read(reinterpret_cast<char*>(hayes_command), sizeof(hayes_command));
++        stream.read(reinterpret_cast<char*>(&serial_baud), sizeof(serial_baud));
++        stream.read(reinterpret_cast<char*>(&serial_frame_bits), sizeof(serial_frame_bits));
++        stream.read(reinterpret_cast<char*>(&serial_tx_cycles), sizeof(serial_tx_cycles));
++    }
+ 
+     if (!stream.good() || (enabled != 1) || (boot_mode > GC_ADAM_BOOT_CARTRIDGE) ||
+-        ((expected_boot_mode >= 0) && (boot_mode != expected_boot_mode)))
++        ((expected_boot_mode >= 0) && (boot_mode != expected_boot_mode)) ||
++        (serial_profile >= GC_ADAM_SERIAL_PROFILE_COUNT) ||
++        (sound_expansion >= GC_ADAM_SOUND_EXPANSION_COUNT) ||
++        (serial_loopback > 1) || (serial_carrier > 1) || (serial_hayes > 1) ||
++        (hayes_command_length < 0) || (hayes_command_length >= kHayesCommandSize) ||
++        (serial_baud < 0) || (serial_frame_bits < 5) || (serial_frame_bits > 16) || (serial_tx_cycles < 0) ||
++        (serial_rx_head < 0) || (serial_rx_head >= kSerialQueueSize) ||
++        (serial_rx_size < 0) || (serial_rx_size > kSerialQueueSize) ||
++        (serial_tx_head < 0) || (serial_tx_head >= kSerialQueueSize) ||
++        (serial_tx_size < 0) || (serial_tx_size > kSerialQueueSize))
+     {
+         return false;
+     }
+@@ -365,16 +481,43 @@ bool Adam::LoadState(std::istream& stream, int expected_boot_mode)
+     }
+ 
+     memcpy(m_pMainRAM, m_pStateRAM, kMainRAMSize);
++    memcpy(m_pExpansionRAM, m_pStateExpansionRAM, kExpansionRAMSize);
+     m_Enabled = true;
+     m_BootMode = (GC_AdamBootMode)boot_mode;
+     m_MIOC = mioc;
+     m_Control = control;
++    if (amy_layout)
++    {
++        m_SerialProfile = static_cast<GC_AdamSerialProfile>(serial_profile);
++        m_SoundExpansion = static_cast<GC_AdamSoundExpansion>(sound_expansion);
++        m_SerialLoopback = serial_loopback != 0;
++        m_SerialCarrier = serial_carrier != 0;
++        m_SerialRXHead = serial_rx_head;
++        m_SerialRXSize = serial_rx_size;
++        m_SerialTXHead = serial_tx_head;
++        m_SerialTXSize = serial_tx_size;
++        memcpy(m_SerialRegisters, serial_registers, sizeof(m_SerialRegisters));
++        memcpy(m_SerialRX, serial_rx, sizeof(m_SerialRX));
++        memcpy(m_SerialTX, serial_tx, sizeof(m_SerialTX));
++        m_SerialHayes = serial_hayes != 0;
++        m_HayesCommandLength = hayes_command_length;
++        memcpy(m_HayesCommand, hayes_command, sizeof(m_HayesCommand));
++        m_SerialBaud = serial_baud;
++        m_SerialFrameBits = serial_frame_bits;
++        m_SerialTXCycles = serial_tx_cycles;
++    }
+     SetMemoryMap();
+     return true;
+ }
+ 
+ u8 Adam::In(u8 port)
+ {
++    if (HandlesSerialPort(port))
++        return ReadSerialPort(port);
++
++    if ((m_SoundExpansion != GC_ADAM_SOUND_NONE) && (port == 0x52))
++        return IsValidPointer(m_pSharedPorts) ? m_pSharedPorts->In(port) : 0xFF;
++
+     switch (port & 0xE0)
+     {
+         case 0x20:
+@@ -391,6 +534,21 @@ u8 Adam::In(u8 port)
+ 
+ void Adam::Out(u8 port, u8 value)
+ {
++    if (HandlesSerialPort(port))
++    {
++        WriteSerialPort(port, value);
++        return;
++    }
++
++    // Both known ADAM sound expansions expose the SGM-compatible AY ports.
++    // SGM RAM control remains disabled because ADAM owns the full MIOC map.
++    if ((m_SoundExpansion != GC_ADAM_SOUND_NONE) && ((port == 0x50) || (port == 0x51)))
++    {
++        if (IsValidPointer(m_pSharedPorts))
++            m_pSharedPorts->Out(port, value);
++        return;
++    }
++
+     switch (port & 0xE0)
+     {
+         case 0x20:
+@@ -411,6 +569,223 @@ void Adam::Out(u8 port, u8 value)
+     }
+ }
+ 
++void Adam::SetSerialProfile(GC_AdamSerialProfile profile)
++{
++    if ((profile < GC_ADAM_SERIAL_NONE) || (profile >= GC_ADAM_SERIAL_PROFILE_COUNT))
++        profile = GC_ADAM_SERIAL_NONE;
++    m_SerialProfile = profile;
++    ResetSerial();
++}
++
++GC_AdamSerialProfile Adam::GetSerialProfile() const
++{
++    return m_SerialProfile;
++}
++
++void Adam::SetSoundExpansion(GC_AdamSoundExpansion expansion)
++{
++    if ((expansion < GC_ADAM_SOUND_NONE) || (expansion >= GC_ADAM_SOUND_EXPANSION_COUNT))
++        expansion = GC_ADAM_SOUND_NONE;
++    m_SoundExpansion = expansion;
++}
++
++GC_AdamSoundExpansion Adam::GetSoundExpansion() const
++{
++    return m_SoundExpansion;
++}
++
++void Adam::SetSerialLoopback(bool enabled)
++{
++    m_SerialLoopback = enabled;
++}
++
++void Adam::SetSerialCarrier(bool present)
++{
++    m_SerialCarrier = present;
++}
++
++void Adam::SetSerialHayes(bool enabled)
++{
++    m_SerialHayes = enabled;
++    m_HayesCommandLength = 0;
++    memset(m_HayesCommand, 0, sizeof(m_HayesCommand));
++}
++
++void Adam::SetSerialTiming(int baud, int frame_bits)
++{
++    m_SerialBaud = baud > 0 ? baud : 0;
++    m_SerialFrameBits = (frame_bits >= 5 && frame_bits <= 16) ? frame_bits : 10;
++    m_SerialTXCycles = 0;
++}
++
++bool Adam::PushSerialByte(u8* queue, int& head, int& size, u8 value)
++{
++    if (size >= kSerialQueueSize)
++        return false;
++    queue[(head + size) % kSerialQueueSize] = value;
++    size++;
++    return true;
++}
++
++bool Adam::PopSerialByte(u8* queue, int& head, int& size, u8& value)
++{
++    if (size <= 0)
++        return false;
++    value = queue[head];
++    head = (head + 1) % kSerialQueueSize;
++    size--;
++    return true;
++}
++
++bool Adam::InjectSerialReceive(const u8* data, int size)
++{
++    if (!IsValidPointer(data) || size < 0 || size > (kSerialQueueSize - m_SerialRXSize))
++        return false;
++    for (int i = 0; i < size; i++)
++        PushSerialByte(m_SerialRX, m_SerialRXHead, m_SerialRXSize, data[i]);
++    return true;
++}
++
++int Adam::ReadSerialTransmit(u8* data, int capacity, bool consume)
++{
++    if (!IsValidPointer(data) || capacity <= 0)
++        return m_SerialTXSize;
++    int count = (capacity < m_SerialTXSize) ? capacity : m_SerialTXSize;
++    for (int i = 0; i < count; i++)
++        data[i] = m_SerialTX[(m_SerialTXHead + i) % kSerialQueueSize];
++    if (consume)
++    {
++        m_SerialTXHead = (m_SerialTXHead + count) % kSerialQueueSize;
++        m_SerialTXSize -= count;
++    }
++    return count;
++}
++
++void Adam::ResetSerial()
++{
++    m_SerialRXHead = 0;
++    m_SerialRXSize = 0;
++    m_SerialTXHead = 0;
++    m_SerialTXSize = 0;
++    memset(m_SerialRegisters, 0, sizeof(m_SerialRegisters));
++    m_HayesCommandLength = 0;
++    m_SerialTXCycles = 0;
++    memset(m_HayesCommand, 0, sizeof(m_HayesCommand));
++}
++
++void Adam::QueueHayesResponse(const char* response)
++{
++    if (!response)
++        return;
++    while (*response)
++        PushSerialByte(m_SerialRX, m_SerialRXHead, m_SerialRXSize, static_cast<u8>(*response++));
++}
++
++void Adam::HandleHayesTransmit(u8 value)
++{
++    if (value == '\n')
++        return;
++    if (value != '\r')
++    {
++        if (m_HayesCommandLength < kHayesCommandSize - 1)
++        {
++            if (value >= 'a' && value <= 'z')
++                value = static_cast<u8>(value - ('a' - 'A'));
++            m_HayesCommand[m_HayesCommandLength++] = value;
++        }
++        return;
++    }
++
++    m_HayesCommand[m_HayesCommandLength] = 0;
++    const char* command = reinterpret_cast<const char*>(m_HayesCommand);
++    if (strcmp(command, "AT") == 0)
++        QueueHayesResponse("\r\nOK\r\n");
++    else if (strncmp(command, "ATD", 3) == 0 && m_HayesCommandLength > 3)
++    {
++        m_SerialCarrier = true;
++        QueueHayesResponse("\r\nCONNECT 1200\r\n");
++    }
++    else if (strcmp(command, "ATH") == 0 || strcmp(command, "ATH0") == 0)
++    {
++        m_SerialCarrier = false;
++        QueueHayesResponse("\r\nNO CARRIER\r\n");
++    }
++    else
++        QueueHayesResponse("\r\nERROR\r\n");
++    m_HayesCommandLength = 0;
++    memset(m_HayesCommand, 0, sizeof(m_HayesCommand));
++}
++
++bool Adam::HandlesSerialPort(u8 port) const
++{
++    switch (m_SerialProfile)
++    {
++        case GC_ADAM_SERIAL_ADAMLINK:
++            return port == 0x5E || port == 0x5F;
++        case GC_ADAM_SERIAL_EVE:
++            return port >= 0x44 && port <= 0x47;
++        case GC_ADAM_SERIAL_MICRO_INNOVATIONS:
++            return port == 0x18 || port == 0x19 || port == 0x1A ||
++                   port == 0x1B || port == 0x1D || port == 0x1E;
++        default:
++            return false;
++    }
++}
++
++u8 Adam::ReadSerialPort(u8 port)
++{
++    u8 value = 0xFF;
++    const bool adam_link = m_SerialProfile == GC_ADAM_SERIAL_ADAMLINK;
++    const bool eve = m_SerialProfile == GC_ADAM_SERIAL_EVE;
++    const bool micro = m_SerialProfile == GC_ADAM_SERIAL_MICRO_INNOVATIONS;
++    if ((adam_link && port == 0x5E) || (eve && port == 0x44) || (micro && port == 0x1B))
++    {
++        if (!PopSerialByte(m_SerialRX, m_SerialRXHead, m_SerialRXSize, value))
++            value = 0x00;
++        return value;
++    }
++    if ((adam_link && port == 0x5F) || (eve && port == 0x45))
++    {
++        // DSR remains asserted while the configured SCN2651 interface is
++        // available. With the unbuffered host bridge both TxRDY and TxEMT are
++        // asserted; real AdamLink software waits on TxEMT before every byte.
++        // DCD is active-low and alone follows the carrier state.
++        return (m_SerialTXCycles > 0 ? 0x80 : 0x85) | (m_SerialRXSize ? 0x02 : 0x00) |
++               (m_SerialCarrier ? 0x00 : 0x40);
++    }
++    if (micro && port == 0x19)
++        return (m_SerialRXSize ? 0x01 : 0x00) | 0x08;
++    if (eve && (port == 0x46 || port == 0x47))
++        return m_SerialRegisters[port - 0x44];
++    if (micro && port == 0x1D)
++        return (m_SerialRegisters[5] & ~0x20) | (m_SerialCarrier ? 0x20 : 0x00);
++    return value;
++}
++
++void Adam::WriteSerialPort(u8 port, u8 value)
++{
++    const bool adam_link = m_SerialProfile == GC_ADAM_SERIAL_ADAMLINK;
++    const bool eve = m_SerialProfile == GC_ADAM_SERIAL_EVE;
++    const bool micro = m_SerialProfile == GC_ADAM_SERIAL_MICRO_INNOVATIONS;
++    if ((adam_link && port == 0x5E) || (eve && port == 0x44) || (micro && port == 0x1B))
++    {
++        PushSerialByte(m_SerialTX, m_SerialTXHead, m_SerialTXSize, value);
++        if (m_SerialBaud > 0)
++            m_SerialTXCycles = (3579545 * m_SerialFrameBits + m_SerialBaud - 1) / m_SerialBaud;
++        if (m_SerialLoopback)
++            PushSerialByte(m_SerialRX, m_SerialRXHead, m_SerialRXSize, value);
++        else if (m_SerialHayes)
++            HandleHayesTransmit(value);
++        return;
++    }
++    if (adam_link && port == 0x5F)
++        m_SerialRegisters[1] = value;
++    else if (eve && port >= 0x45 && port <= 0x47)
++        m_SerialRegisters[port - 0x44] = value;
++    else if (micro)
++        m_SerialRegisters[port & 0x07] = value;
++}
++
+ void Adam::WriteMIOC(u8 value)
+ {
+     u8 old_value = m_MIOC;
+@@ -527,7 +902,10 @@ void Adam::SetMemoryMap()
+             break;
+         case 2:
+             for (int i = 0; i < 4; i++)
+-                MapOpenBus(i);
++            {
++                MapReadWrite(i, m_pExpansionRAM + (i * kPageSize), i * kPageSize);
++                m_Pages[i].source = MemorySourceExpansionRAM;
++            }
+             break;
+         case 3:
+             MapReadOnly(0, m_pOS7ROM, MemorySourceOS7, 0x0000);
+@@ -543,10 +921,16 @@ void Adam::SetMemoryMap()
+                 MapReadWrite(i, m_pMainRAM + (i * kPageSize), i * kPageSize);
+             break;
+         case 1:
+-        case 2:
+             for (int i = 4; i < 8; i++)
+                 MapOpenBus(i);
+             break;
++        case 2:
++            for (int i = 4; i < 8; i++)
++            {
++                MapReadWrite(i, m_pExpansionRAM + (i * kPageSize), i * kPageSize);
++                m_Pages[i].source = MemorySourceExpansionRAM;
++            }
++            break;
+         case 3:
+             for (int i = 4; i < 8; i++)
+                 MapCartridge(i);
+@@ -626,6 +1010,11 @@ u8* Adam::GetMainRAM()
+     return m_pMainRAM;
+ }
+ 
++u8* Adam::GetExpansionRAM()
++{
++    return m_pExpansionRAM;
++}
++
+ u32 Adam::GetFirmwareCRC(GC_AdamFirmware firmware) const
+ {
+     if ((firmware < GC_ADAM_FIRMWARE_OS7) || (firmware >= GC_ADAM_FIRMWARE_COUNT))
+@@ -675,6 +1064,15 @@ void Adam::GetDebugState(GC_AdamDebugState* state) const
+     state->adamnet_reset = (m_Control & 0x01) == 0;
+     state->eos_enabled = (m_Control & 0x02) != 0;
+     state->mapping_generation = m_MemoryMapGeneration;
++    state->serial_profile = m_SerialProfile;
++    state->sound_expansion = m_SoundExpansion;
++    state->serial_loopback = m_SerialLoopback;
++    state->serial_carrier = m_SerialCarrier;
++    state->serial_hayes = m_SerialHayes;
++    state->serial_rx_size = m_SerialRXSize;
++    state->serial_tx_size = m_SerialTXSize;
++    state->hayes_command_length = m_HayesCommandLength;
++    memcpy(state->serial_registers, m_SerialRegisters, sizeof(state->serial_registers));
+ 
+     for (int firmware = 0; firmware < GC_ADAM_FIRMWARE_COUNT; firmware++)
+     {
+@@ -693,7 +1091,7 @@ void Adam::GetDebugState(GC_AdamDebugState* state) const
+         debug_page->end = (u16)(debug_page->start + kPageSize - 1);
+         debug_page->read_source = mapped_page->source;
+         debug_page->read_offset = mapped_page->source_offset;
+-        debug_page->write_source = IsValidPointer(mapped_page->write) ? MemorySourceRAM : (mapped_page->type == PageCartridge ? MemorySourceCartridge : MemorySourceOpenBus);
++        debug_page->write_source = IsValidPointer(mapped_page->write) ? mapped_page->source : (mapped_page->type == PageCartridge ? MemorySourceCartridge : MemorySourceOpenBus);
+         debug_page->write_offset = IsValidPointer(mapped_page->write) ? mapped_page->source_offset : 0;
+         debug_page->cartridge_bank = -1;
+         debug_page->writable = IsValidPointer(mapped_page->write);
+diff --git a/src/Adam.h b/src/Adam.h
+index 6efdfc3..67c33ce 100644
+--- a/src/Adam.h
++++ b/src/Adam.h
+@@ -38,7 +38,8 @@ public:
+         MemorySourceOS7,
+         MemorySourceEOS,
+         MemorySourceSmartWriter,
+-        MemorySourceCartridge
++        MemorySourceCartridge,
++        MemorySourceExpansionRAM
+     };
+ 
+     struct FirmwareMetadata
+@@ -53,6 +54,7 @@ public:
+     static const int kEOSROMSize = 0x2000;
+     static const int kSmartWriterROMSize = 0x8000;
+     static const int kMainRAMSize = 0x10000;
++    static const int kExpansionRAMSize = 0x10000;
+     static const int kPageSize = 0x2000;
+     static const int kPageCount = 8;
+ 
+@@ -77,7 +79,7 @@ public:
+     AdamMedia* GetMedia(GC_AdamMediaSlot slot);
+     AdamNet* GetAdamNet();
+     void SaveState(std::ostream& stream) const;
+-    bool LoadState(std::istream& stream, int expected_boot_mode = -1);
++    bool LoadState(std::istream& stream, int expected_boot_mode = -1, u32 state_version = GC_SAVESTATE_VERSION);
+     virtual u8 In(u8 port);
+     virtual void Out(u8 port, u8 value);
+     virtual void Reset();
+@@ -89,9 +91,20 @@ public:
+     u8 ReadPhysicalRAM(u16 address) const;
+     void WritePhysicalRAM(u16 address, u8 value);
+     u8* GetMainRAM();
++    u8* GetExpansionRAM();
+     u32 GetFirmwareCRC(GC_AdamFirmware firmware) const;
+     u8 GetMIOC() const;
+     u8 GetControl() const;
++    void SetSerialProfile(GC_AdamSerialProfile profile);
++    GC_AdamSerialProfile GetSerialProfile() const;
++    void SetSoundExpansion(GC_AdamSoundExpansion expansion);
++    GC_AdamSoundExpansion GetSoundExpansion() const;
++    void SetSerialLoopback(bool enabled);
++    void SetSerialCarrier(bool present);
++    void SetSerialHayes(bool enabled);
++    void SetSerialTiming(int baud, int frame_bits);
++    bool InjectSerialReceive(const u8* data, int size);
++    int ReadSerialTransmit(u8* data, int capacity, bool consume);
+     MemorySource GetMemorySource(u16 address) const;
+     u32 GetMemoryMapGeneration() const;
+     void GetDebugState(GC_AdamDebugState* state) const;
+@@ -125,6 +138,14 @@ private:
+     void WriteMIOC(u8 value);
+     void WriteControl(u8 value);
+     void TraceMapChange(u8 target, u8 old_value, u8 new_value, bool reset) const;
++    bool HandlesSerialPort(u8 port) const;
++    u8 ReadSerialPort(u8 port);
++    void WriteSerialPort(u8 port, u8 value);
++    void ResetSerial();
++    void HandleHayesTransmit(u8 value);
++    void QueueHayesResponse(const char* response);
++    bool PushSerialByte(u8* queue, int& head, int& size, u8 value);
++    bool PopSerialByte(u8* queue, int& head, int& size, u8& value);
+ 
+ private:
+     IOPorts* m_pSharedPorts;
+@@ -135,7 +156,9 @@ private:
+     u8* m_pEOSROM;
+     u8* m_pSmartWriterROM;
+     u8* m_pMainRAM;
++    u8* m_pExpansionRAM;
+     u8* m_pStateRAM;
++    u8* m_pStateExpansionRAM;
+     MemoryPage m_Pages[kPageCount];
+     u32 m_FirmwareCRC[GC_ADAM_FIRMWARE_COUNT];
+     bool m_FirmwareLoaded[GC_ADAM_FIRMWARE_COUNT];
+@@ -144,6 +167,25 @@ private:
+     u8 m_Control;
+     GC_AdamBootMode m_BootMode;
+     u32 m_MemoryMapGeneration;
++    static const int kSerialQueueSize = 4096;
++    GC_AdamSerialProfile m_SerialProfile;
++    GC_AdamSoundExpansion m_SoundExpansion;
++    bool m_SerialLoopback;
++    bool m_SerialCarrier;
++    bool m_SerialHayes;
++    static const int kHayesCommandSize = 128;
++    u8 m_HayesCommand[kHayesCommandSize];
++    int m_HayesCommandLength;
++    int m_SerialBaud;
++    int m_SerialFrameBits;
++    int m_SerialTXCycles;
++    u8 m_SerialRX[kSerialQueueSize];
++    u8 m_SerialTX[kSerialQueueSize];
++    int m_SerialRXHead;
++    int m_SerialRXSize;
++    int m_SerialTXHead;
++    int m_SerialTXSize;
++    u8 m_SerialRegisters[8];
+ };
+ 
+ #endif /* ADAM_H */
+diff --git a/src/GearcolecoCore.cpp b/src/GearcolecoCore.cpp
+index e29a561..22a6e7e 100644
+--- a/src/GearcolecoCore.cpp
++++ b/src/GearcolecoCore.cpp
+@@ -73,6 +73,7 @@ GearcolecoCore::GearcolecoCore()
+     m_content_type = GC_CONTENT_NONE;
+     m_adam_boot_mode = GC_ADAM_BOOT_COMPUTER;
+     m_adam_region = Cartridge::CartridgeUnknownRegion;
++    m_adam_video_compatibility_frames = 0;
+ }
+ 
+ GearcolecoCore::~GearcolecoCore()
+@@ -263,6 +264,7 @@ bool GearcolecoCore::RunToVBlank(u8* pFrameBuffer, s16* pSampleBuffer, int* pSam
+         while (!vblank);
+ 
+         m_pAudio->EndFrame(pSampleBuffer, pSampleCount);
++        ApplyAdamStartupVideoCompatibility();
+ 
+         if (render)
+             RenderFrameBuffer(pFrameBuffer);
+@@ -294,6 +296,7 @@ bool GearcolecoCore::RunToVBlank(u8* pFrameBuffer, s16* pSampleBuffer, int* pSam
+         while (!vblank);
+ 
+         m_pAudio->EndFrame(pSampleBuffer, pSampleCount);
++        ApplyAdamStartupVideoCompatibility();
+ 
+         if (render)
+             RenderFrameBuffer(pFrameBuffer);
+@@ -891,6 +894,16 @@ void GearcolecoCore::ResetAdamComputer()
+     ResetROM();
+ }
+ 
++void GearcolecoCore::ResetAdamCartridge()
++{
++    if (m_machine != GC_MACHINE_ADAM || !m_pCartridge->IsReady())
++        return;
++
++    m_adam_boot_mode = GC_ADAM_BOOT_CARTRIDGE;
++    m_content_type = GC_CONTENT_CARTRIDGE;
++    ResetROM();
++}
++
+ void GearcolecoCore::ResetROM(Cartridge::ForceConfiguration* config)
+ {
+     if (m_machine == GC_MACHINE_ADAM)
+@@ -1498,7 +1511,8 @@ bool GearcolecoCore::LoadStateInternal(std::istream& stream)
+         Debug("Load state header magic: 0x%08x", header.magic);
+         Debug("Load state header version: %d", header.version);
+ 
+-        if (header.magic == GC_SAVESTATE_MAGIC && header.version >= GC_SAVESTATE_MIN_VERSION && header.version <= GC_SAVESTATE_VERSION)
++        if (header.magic == GC_SAVESTATE_MAGIC && header.version >= GC_SAVESTATE_MIN_VERSION && header.version <= GC_SAVESTATE_VERSION &&
++            ((header.version <= GC_SAVESTATE_UPSTREAM_VERSION) || (header.version >= GC_SAVESTATE_AMY_VERSION)))
+         {
+ #if !defined(__LIBRETRO__)
+             if (is_desktop_savestate)
+@@ -1570,6 +1584,10 @@ bool GearcolecoCore::LoadStateInternal(std::istream& stream)
+                 stream.read(reinterpret_cast<char*>(&cartridge_crc), sizeof(cartridge_crc));
+                 stream.read(reinterpret_cast<char*>(&cartridge_size), sizeof(cartridge_size));
+                 stream.read(reinterpret_cast<char*>(&cartridge_type), sizeof(cartridge_type));
++                // Upstream states number the cartridge types without the Amy Studio
++                // FujiNet entry, which sits before CartridgeNotSupported here.
++                if ((header.version < GC_SAVESTATE_AMY_VERSION) && (cartridge_type >= (u32)Cartridge::CartridgeFujiNet))
++                    cartridge_type++;
+                 if (!stream.good() || (cartridge_crc != m_pCartridge->GetCRC()) ||
+                     (cartridge_size != (u32)m_pCartridge->GetROMSize()) ||
+                     (cartridge_type != (u32)m_pCartridge->GetType()) ||
+@@ -1600,7 +1618,7 @@ bool GearcolecoCore::LoadStateInternal(std::istream& stream)
+ 
+             if (m_machine == GC_MACHINE_ADAM)
+             {
+-                if (!m_pAdam->LoadState(stream, state_adam_boot_mode))
++                if (!m_pAdam->LoadState(stream, state_adam_boot_mode, header.version))
+                 {
+                     Error("Invalid or incompatible ADAM state");
+                     return false;
+@@ -1880,9 +1898,45 @@ void GearcolecoCore::Reset(bool cold, bool video_changed)
+     }
+ 
+     m_pColecoVisionIOPorts->Reset();
++    m_adam_video_compatibility_frames = (m_machine == GC_MACHINE_ADAM) ? 180 : 0;
+     m_bPaused = false;
+ }
+ 
++void GearcolecoCore::ApplyAdamStartupVideoCompatibility()
++{
++    if ((m_adam_video_compatibility_frames <= 0) || (m_video_chip != GC_VIDEO_CHIP_TMS9918A))
++        return;
++
++    m_adam_video_compatibility_frames--;
++
++    u8* registers = m_pTMS9918A->GetRegisters();
++    if (!IsSetBit(registers[1], 6))
++        return;
++
++    const u16 sprite_attribute_addr = (registers[5] & 0x7F) << 7;
++    const u16 pattern_table_addr = (registers[4] & 0x07) << 11;
++    if (sprite_attribute_addr != pattern_table_addr)
++    {
++        m_adam_video_compatibility_frames = 0;
++        return;
++    }
++
++    u8* vram = m_pTMS9918A->GetVRAM();
++    for (int sprite = 0; sprite < 32; sprite++)
++    {
++        if (vram[sprite_attribute_addr + (sprite * 4)] == 0xD0)
++        {
++            m_adam_video_compatibility_frames = 0;
++            return;
++        }
++    }
++
++    // Some commercial ADAM loaders expose pattern bytes as sprite attributes.
++    // Match real-world emulator compatibility by terminating that invalid list.
++    vram[sprite_attribute_addr] = 0xD0;
++    m_adam_video_compatibility_frames = 0;
++}
++
+ void GearcolecoCore::RenderFrameBuffer(u8* finalFrameBuffer)
+ {
+     GC_RuntimeInfo runtime_info;
+diff --git a/src/GearcolecoCore.h b/src/GearcolecoCore.h
+index fca9f96..502711b 100644
+--- a/src/GearcolecoCore.h
++++ b/src/GearcolecoCore.h
+@@ -92,6 +92,7 @@ public:
+     void Pause(bool paused);
+     bool IsPaused();
+     void ResetAdamComputer();
++    void ResetAdamCartridge();
+     void ResetROM(Cartridge::ForceConfiguration* config = NULL);
+     void ResetROMPreservingRAM(Cartridge::ForceConfiguration* config = NULL);
+     void SaveRam();
+@@ -129,6 +130,7 @@ private:
+     void Reset(bool cold = true, bool video_changed = false);
+     void SelectVideoChip(GC_VideoChip video_chip);
+     void SelectVideoChipForCartridge();
++    void ApplyAdamStartupVideoCompatibility();
+     bool SaveState(std::ostream& stream, size_t& size, bool screenshot);
+     bool LoadStateTransactional(std::istream& stream);
+     bool LoadStateInternal(std::istream& stream);
+@@ -164,6 +166,7 @@ private:
+     GC_ContentType m_content_type;
+     GC_AdamBootMode m_adam_boot_mode;
+     Cartridge::CartridgeRegions m_adam_region;
++    int m_adam_video_compatibility_frames;
+ };
+ 
+ #endif	/* CORE_H */
+diff --git a/src/definitions.h b/src/definitions.h
+index b5d6e6b..28518aa 100644
+--- a/src/definitions.h
++++ b/src/definitions.h
+@@ -142,7 +142,14 @@ typedef int64_t s64;
+ #define GC_AUDIO_QUEUE_SIZE 1792
+ 
+ #define GC_SAVESTATE_MAGIC 0x09200902
+-#define GC_SAVESTATE_VERSION 109
++// Upstream GearColeco is at 109. The Amy Studio 1.7.0-based core used 109-112
++// for its own ADAM layout on top of the upstream 108 audio layout; those
++// numbers now collide with upstream, so they are rejected on load and the Amy
++// Studio layout restarts at 113 (upstream 109 layout + ADAM expansion RAM,
++// serial, sound expansion, Hayes and serial timing blocks).
++#define GC_SAVESTATE_VERSION 113
++#define GC_SAVESTATE_AMY_VERSION 113
++#define GC_SAVESTATE_UPSTREAM_VERSION 109
+ #define GC_SAVESTATE_MIN_VERSION 100
+ #define GC_SAVESTATE_VERSION_V1 1
+ #define GC_LIBRETRO_SAVESTATE_SIZE_COLECOVISION 0x3A000
+@@ -221,6 +228,23 @@ enum GC_AdamBootMode
+     GC_ADAM_BOOT_CARTRIDGE
+ };
+ 
++enum GC_AdamSerialProfile
++{
++    GC_ADAM_SERIAL_NONE = 0,
++    GC_ADAM_SERIAL_ADAMLINK,
++    GC_ADAM_SERIAL_EVE,
++    GC_ADAM_SERIAL_MICRO_INNOVATIONS,
++    GC_ADAM_SERIAL_PROFILE_COUNT
++};
++
++enum GC_AdamSoundExpansion
++{
++    GC_ADAM_SOUND_NONE = 0,
++    GC_ADAM_SOUND_ENHANCER,
++    GC_ADAM_SOUND_OPCODE_SGM,
++    GC_ADAM_SOUND_EXPANSION_COUNT
++};
++
+ enum GC_AdamFirmware
+ {
+     GC_ADAM_FIRMWARE_OS7 = 0,
+@@ -441,6 +465,15 @@ struct GC_AdamDebugState
+     GC_AdamDebugMediaState media[GC_ADAM_MEDIA_SLOT_COUNT];
+     int printer_size;
+     u8 printer_data[GC_ADAM_DEBUG_PRINTER_SIZE];
++    int serial_profile;
++    int sound_expansion;
++    bool serial_loopback;
++    bool serial_carrier;
++    bool serial_hayes;
++    int serial_rx_size;
++    int serial_tx_size;
++    int hayes_command_length;
++    u8 serial_registers[8];
+ };
+ 
+ enum GC_Keys

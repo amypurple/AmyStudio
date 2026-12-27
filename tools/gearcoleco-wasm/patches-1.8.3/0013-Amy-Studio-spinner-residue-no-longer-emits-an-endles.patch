@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gc-update <gc-update@localhost>
+Date: Sun, 27 Dec 2026 00:01:44 -0500
+Subject: [PATCH] Amy Studio: spinner residue no longer emits an endless final
+ direction
+
+---
+ src/Input.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/Input.cpp b/src/Input.cpp
+index c448136..b450bb1 100644
+--- a/src/Input.cpp
++++ b/src/Input.cpp
+@@ -53,6 +53,10 @@ u8 Input::ReadInput(u8 port)
+     u8 ret = 0xFF;
+ 
+     int rel = m_iSpinnerRel[c] / 4;
++    // Integer division otherwise leaves a permanent -3..3 residue that emits
++    // an endless final spinner direction when software keeps polling the port.
++    if ((rel == 0) && (m_iSpinnerRel[c] != 0))
++        rel = (m_iSpinnerRel[c] > 0) ? 1 : -1;
+     m_iSpinnerRel[c] -= rel;
+     bool int_asserted = false;
+ 

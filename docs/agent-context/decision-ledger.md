@@ -1,5 +1,19 @@
 # Decision Ledger
 
+## GearColeco 1.8.3 WASM
+
+Rebuilt Claude's timing-enabled GearColeco 1.8.3 port with Emscripten 4.0.10.
+The build retains timed register 7 changes, raw and CRT overscan, fractional
+raster rewind, and both PSG models. The header timestamp in new WASM snapshots
+is deterministic. The browser versions its JS loader and WASM together.
+
+The version 115 reader handles the legacy Amy audio buffers and ADAM state
+blocks. The migration test exercised published versions 109 and 111–114
+with ColecoVision replay and synthetic-firmware ADAM serial and sound-state
+checks. The raster cartridge, MUTE POINT and UNDERFOOT matched the previous
+WASM on stock NTSC, stock PAL, and the TMS9918A F18A timing profile. Both
+TV audio output and the emulated EVE and Lundy speech tests passed.
+
 ## Fast VRAM transfers in proved display-off windows
 
 Patch 0014 replaces eligible OS7 transfers with shared fast routines when

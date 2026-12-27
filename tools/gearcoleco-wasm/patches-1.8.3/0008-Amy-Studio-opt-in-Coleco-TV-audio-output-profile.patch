@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gc-update <gc-update@localhost>
+Date: Sun, 27 Dec 2026 00:02:02 -0500
+Subject: [PATCH] Amy Studio: opt-in Coleco TV audio output profile
+
+---
+ src/Audio.cpp | 58 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ src/Audio.h   | 13 ++++++++++++
+ 2 files changed, 71 insertions(+)
+
+diff --git a/src/Audio.cpp b/src/Audio.cpp
+index d32612f..afec8a5 100644
+--- a/src/Audio.cpp
++++ b/src/Audio.cpp
+@@ -31,6 +31,8 @@ Audio::Audio()
+     InitPointer(m_pSGMBuffer);
+     m_bMute = false;
+     m_master_volume = 1.0f;
++    m_outputProfile = OutputProfile_Accurate;
++    ResetOutputFilter();
+     m_bVgmRecordingEnabled = false;
+     m_AY8910Register = 0;
+     m_voiceModuleType = 1;
+@@ -107,6 +109,58 @@ void Audio::Reset(bool bPAL)
+ 
+     memset(m_pSampleBuffer, 0, GC_AUDIO_BUFFER_SIZE * sizeof(blip_sample_t));
+     memset(m_pSGMBuffer, 0, GC_AUDIO_BUFFER_SIZE * sizeof(s16));
++    ResetOutputFilter();
++}
++
++void Audio::SetOutputProfile(int profile)
++{
++    int selected = CLAMP(profile, static_cast<int>(OutputProfile_Accurate),
++        static_cast<int>(OutputProfile_ColecoTV));
++    if (selected != m_outputProfile)
++    {
++        m_outputProfile = selected;
++        ResetOutputFilter();
++    }
++}
++
++int Audio::GetOutputProfile() const
++{
++    return m_outputProfile;
++}
++
++void Audio::ResetOutputFilter()
++{
++    memset(m_tvFilterState, 0, sizeof(m_tvFilterState));
++}
++
++void Audio::ApplyOutputProfile(s16* pSampleBuffer, int sampleCount)
++{
++    if (m_outputProfile != OutputProfile_ColecoTV || !IsValidPointer(pSampleBuffer))
++        return;
++
++    // Listening-test profile D: 110 Hz high-pass then 6.8 kHz low-pass.
++    // Both are two-pole biquads (Q=0.707), normalized at 44.1 kHz.
++    static_assert(GC_AUDIO_SAMPLE_RATE == 44100, "Recalculate Coleco TV coefficients");
++    static constexpr double coefficients[2][5] = {
++        {0.98897751950021884, -1.9779550390004377, 0.98897751950021884, -1.9778335765240902, 0.97807650147678493},
++        {0.13700780049820915, 0.27401560099641831, 0.13700780049820915, -0.71546885290281803, 0.26350005489565459},
++    };
++
++    for (int index = 0; index < sampleCount; ++index)
++    {
++        double sample = pSampleBuffer[index];
++        for (int stage = 0; stage < 2; ++stage)
++        {
++            const double* c = coefficients[stage];
++            double* z = m_tvFilterState[index & 1][stage];
++            const double out = c[0] * sample + z[0];
++            z[0] = c[1] * sample - c[3] * out + z[1];
++            z[1] = c[2] * sample - c[4] * out;
++            sample = out;
++        }
++        const double rounded = sample >= 0.0 ? sample + 0.5 : sample - 0.5;
++        pSampleBuffer[index] = static_cast<s16>(CLAMP(rounded, -32768.0, 32767.0));
++    }
+ }
+ 
+ void Audio::Mute(bool mute)
+@@ -153,6 +207,8 @@ void Audio::EndFrame(s16* pSampleBuffer, int* pSampleCount)
+ 
+         if (!m_bMute && (m_master_volume > 0.0f))
+             m_SP0256Voice.Mix(pSampleBuffer, count, m_iSampleRate, m_master_volume);
++
++        ApplyOutputProfile(pSampleBuffer, count);
+     }
+ 
+     m_ElapsedCycles = 0;
+@@ -193,6 +249,7 @@ void Audio::LoadState(std::istream& stream, int version)
+     }
+ 
+     m_pApu->volume(0.6);
++    ResetOutputFilter();
+ }
+ 
+ void Audio::LoadStateV1(std::istream& stream)
+@@ -209,6 +266,7 @@ void Audio::LoadStateV1(std::istream& stream)
+     m_pApu->reset();
+     m_pApu->volume(0.6);
+     m_pBuffer->clear();
++    ResetOutputFilter();
+ }
+ 
+ bool Audio::StartVgmRecording(const char* file_path, int clock_rate, bool is_pal, const VgmMetadata& metadata)
+diff --git a/src/Audio.h b/src/Audio.h
+index e200809..3ffdbf7 100644
+--- a/src/Audio.h
++++ b/src/Audio.h
+@@ -30,12 +30,20 @@
+ class Audio
+ {
+ public:
++    enum OutputProfile
++    {
++        OutputProfile_Accurate = 0,
++        OutputProfile_ColecoTV = 1
++    };
++
+     Audio();
+     ~Audio();
+     void Init();
+     void Reset(bool bPAL);
+     void Mute(bool mute);
+     void SetMasterVolume(float volume);
++    void SetOutputProfile(int profile);
++    int GetOutputProfile() const;
+     void WriteAudioRegister(u8 value);
+     void SGMWrite(u8 value);
+     u8 SGMRead();
+@@ -66,6 +74,9 @@ public:
+     void ResetEveVoice();
+ 
+ private:
++    void ResetOutputFilter();
++    void ApplyOutputProfile(s16* pSampleBuffer, int sampleCount);
++
+     Sms_Apu* m_pApu;
+     Stereo_Buffer* m_pBuffer;
+     AY8910* m_pAY8910;
+@@ -76,6 +87,8 @@ private:
+     s16* m_pSGMBuffer;
+     bool m_bMute;
+     float m_master_volume;
++    int m_outputProfile;
++    double m_tvFilterState[2][2][2]; // Channel, filter stage, delay tap.
+     VgmRecorder m_VgmRecorder;
+     bool m_bVgmRecordingEnabled;
+     u8 m_AY8910Register;

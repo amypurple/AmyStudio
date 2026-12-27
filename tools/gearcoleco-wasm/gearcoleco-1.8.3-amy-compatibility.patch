@@ -1,0 +1,399 @@
+--- a/src/Video.h
++++ b/src/Video.h
+@@ -53,6 +53,8 @@
+     virtual u8* GetVRAM() = 0;
+     virtual u8* GetRegisters() = 0;
+     virtual u16* GetFrameBuffer() = 0;
++    virtual int GetVerticalOverscanHeight() const { return 0; }
++    virtual void RenderVerticalOverscan(u16*) const {}
+     virtual int GetMode() = 0;
+     virtual void Render32bit(u16* source, u8* destination, GC_Color_Format pixel_format,
+         int size, bool overscan = false) = 0;
+--- a/src/TMS9918A.h
++++ b/src/TMS9918A.h
+@@ -82,6 +82,12 @@
+     void LogMissedVBlank();
+     void ScanLine(int line);
+     void ScanLineWithRegisterChanges(int line);
++    void ScanVerticalBorder(int line);
++    int RegisterChangePixel(int index) const;
++    int GetVerticalOverscanHeight() const override;
++    void RenderVerticalOverscan(u16* output) const override;
++    u8 m_VerticalBorder[2 * GC_RESOLUTION_OVERSCAN_V_PAL * GC_RESOLUTION_WIDTH];
++    u8 m_VerticalOverscan[GC_RESOLUTION_HEIGHT_WITH_OVERSCAN * GC_RESOLUTION_WIDTH];
+     void ApplyTimingProfile();
+     int NextLineLength();
+     void LatchSpriteAttributes();
+--- a/src/TMS9918A.cpp
++++ b/src/TMS9918A.cpp
+@@ -41,6 +41,8 @@
+     m_LineEvents.render = false;
+     m_LineEvents.display = false;
+     m_iRenderLine = 0;
++    memset(m_VerticalBorder, 1, sizeof(m_VerticalBorder));
++    memset(m_VerticalOverscan, 1, sizeof(m_VerticalOverscan));
+     m_iMode = 0;
+     m_bDisplayEnabled = false;
+     m_bSpriteOvrRequest = false;
+@@ -266,6 +268,8 @@
+ 
+     for (int i = 0; i < (GC_RESOLUTION_WIDTH_WITH_OVERSCAN * GC_RESOLUTION_HEIGHT_WITH_OVERSCAN); i++)
+         m_pFrameBuffer[i] = 1;
++    memset(m_VerticalBorder, 1, sizeof(m_VerticalBorder));
++    memset(m_VerticalOverscan, 1, sizeof(m_VerticalOverscan));
+     for (int i = 0; i < (GC_RESOLUTION_WIDTH * GC_LINES_PER_FRAME_PAL); i++)
+         m_pInfoBuffer[i] = 0;
+     for (int i = 0; i < 0x4000; i++)
+@@ -356,6 +360,8 @@
+     if (!m_LineEvents.render && (m_iCycleCounter >= m_Timing[TIMING_RENDER]))
+     {
+         m_LineEvents.render = true;
++        if (m_iRenderLine >= GC_RESOLUTION_HEIGHT)
++            ScanVerticalBorder(m_iRenderLine);
+         if (m_iRegisterChangeCount > 0)
+             ScanLineWithRegisterChanges(m_iRenderLine);
+         else
+@@ -658,6 +664,66 @@
+ // and the picture starts 2 pixel clocks after the cycle counter wraps (the
+ // same line phase as the VRAM access slot table above: tick = cycle * 6 + 250,
+ // picture from tick 258 on, 4 ticks to a pixel).
++int TMS9918A::RegisterChangePixel(int index) const
++{
++    const RegisterChange& change = m_RegisterChanges[index];
++    const int cycle = change.placed ? change.cycle : m_iCycleCounter;
++    const long long x = ((long long)cycle * 342 * 65536) / m_iLineCyclesQ16 - 2 + m_iMidLineOffset;
++    return (x < 0) ? 0 : ((x > GC_RESOLUTION_WIDTH) ? GC_RESOLUTION_WIDTH : (int)x);
++}
++
++int TMS9918A::GetVerticalOverscanHeight() const
++{
++    return GC_RESOLUTION_HEIGHT + 2 * (m_bPAL ? GC_RESOLUTION_OVERSCAN_V_PAL : GC_RESOLUTION_OVERSCAN_V);
++}
++
++void TMS9918A::RenderVerticalOverscan(u16* output) const
++{
++    const int size = GetVerticalOverscanHeight() * GC_RESOLUTION_WIDTH;
++    for (int pixel = 0; pixel < size; ++pixel)
++        output[pixel] = m_palette_565_rgb[m_VerticalOverscan[pixel] & 15];
++}
++
++void TMS9918A::ScanVerticalBorder(int line)
++{
++    const int width = GC_RESOLUTION_WIDTH;
++    const int height = GC_RESOLUTION_HEIGHT;
++    const int border = (GetVerticalOverscanHeight() - height) / 2;
++    int row;
++    if (line < height + border)
++        row = border + line - height;
++    else if (line >= m_iLinesPerFrame - border)
++        row = line - (m_iLinesPerFrame - border);
++    else
++        return;
++
++    u8* output = m_VerticalBorder + row * width;
++    const u8 final_value = m_VdpRegister[7];
++    int from = 0;
++    for (int i = 0; i <= m_iRegisterChangeCount; ++i)
++    {
++        const bool final = i == m_iRegisterChangeCount;
++        const int to = final ? width : RegisterChangePixel(i);
++        if (to > from)
++        {
++            m_VdpRegister[7] = final ? final_value : m_RegisterChanges[i].old_value;
++            memset(output + from, ResolveBackdropColor(), to - from);
++            from = to;
++        }
++    }
++    m_VdpRegister[7] = final_value;
++
++    // Publish a coherent frame only once its lower border has been scanned.
++    if (line == height + border - 1)
++    {
++        memcpy(m_VerticalOverscan, m_VerticalBorder, border * width);
++        for (int pixel = 0; pixel < height * width; ++pixel)
++            m_VerticalOverscan[border * width + pixel] = (u8)m_pFrameBuffer[pixel];
++        memcpy(m_VerticalOverscan + (border + height) * width,
++            m_VerticalBorder + border * width, border * width);
++    }
++}
++
+ void TMS9918A::ScanLineWithRegisterChanges(int line)
+ {
+     if (line >= GC_RESOLUTION_HEIGHT)
+@@ -679,9 +745,7 @@
+         if (i < m_iRegisterChangeCount)
+         {
+             const RegisterChange& change = m_RegisterChanges[i];
+-            int cycle = change.placed ? change.cycle : m_iCycleCounter;
+-            long long x = ((long long)cycle * 342 * 65536) / m_iLineCyclesQ16 - 2 + m_iMidLineOffset;
+-            to = (x < 0) ? 0 : ((x > GC_RESOLUTION_WIDTH) ? GC_RESOLUTION_WIDTH : (int)x);
++            to = RegisterChangePixel(i);
+             value = change.old_value;
+         }
+ 
+@@ -1379,11 +1443,34 @@
+     stream.write(reinterpret_cast<const char*> (&m_Timing), sizeof(m_Timing));
+     stream.write(reinterpret_cast<const char*> (&m_bDisplayEnabled), sizeof(m_bDisplayEnabled));
+     stream.write(reinterpret_cast<const char*> (&m_bSpriteOvrRequest), sizeof(m_bSpriteOvrRequest));
++    stream.write(reinterpret_cast<const char*> (&m_iLineCyclesQ16), sizeof(m_iLineCyclesQ16));
++    stream.write(reinterpret_cast<const char*> (&m_bHalfLineFrame), sizeof(m_bHalfLineFrame));
++    stream.write(reinterpret_cast<const char*> (&m_iLineLength), sizeof(m_iLineLength));
++    stream.write(reinterpret_cast<const char*> (&m_iLineFraction), sizeof(m_iLineFraction));
++    stream.write(reinterpret_cast<const char*> (&m_bMidLineEffects), sizeof(m_bMidLineEffects));
++    stream.write(reinterpret_cast<const char*> (&m_iMidLineOffset), sizeof(m_iMidLineOffset));
++    stream.write(reinterpret_cast<const char*> (&m_iRegisterChangeCount), sizeof(m_iRegisterChangeCount));
++    for (int i = 0; i < kMaxRegisterChanges; i++)
++    {
++        const RegisterChange change = (i < m_iRegisterChangeCount) ? m_RegisterChanges[i] : RegisterChange{};
++        stream.write(reinterpret_cast<const char*> (&change.cycle), sizeof(change.cycle));
++        stream.write(reinterpret_cast<const char*> (&change.old_value), sizeof(change.old_value));
++        stream.write(reinterpret_cast<const char*> (&change.placed), sizeof(change.placed));
++    }
++    stream.write(reinterpret_cast<const char*>(m_VerticalBorder), sizeof(m_VerticalBorder));
++    stream.write(reinterpret_cast<const char*>(m_VerticalOverscan), sizeof(m_VerticalOverscan));
++    u8 active[GC_RESOLUTION_WIDTH];
++    for (int row = 0; row < GC_RESOLUTION_HEIGHT; ++row)
++    {
++        const u16* source = m_pFrameBuffer + row * GC_RESOLUTION_WIDTH;
++        for (int x = 0; x < GC_RESOLUTION_WIDTH; ++x)
++            active[x] = (u8)source[x];
++        stream.write(reinterpret_cast<const char*>(active), sizeof(active));
++    }
+ }
+ 
+ void TMS9918A::LoadState(std::istream& stream, u32 version)
+ {
+-    UNUSED(version);
+     stream.read(reinterpret_cast<char*> (m_pInfoBuffer), GC_RESOLUTION_WIDTH * GC_LINES_PER_FRAME_PAL);
+     stream.read(reinterpret_cast<char*> (m_pVdpVRAM), 0x4000);
+     stream.read(reinterpret_cast<char*> (&m_bFirstByteInSequence), sizeof(m_bFirstByteInSequence));
+@@ -1416,11 +1503,55 @@
+     // flight; discard one rather than replaying a request from the old state.
+     m_bPendingVramAccess = false;
+     m_iPendingVramCycles = 0;
+-    // The timing profile is a setting too; a state does not hold the length
+-    // of the line it was saved in.
++    // Keep the selected profile. Reuse saved raster phase only when its geometry matches.
++    ApplyTimingProfile();
++    m_iLineFraction = 0;
++    m_iLineLength = NextLineLength();
+     m_iRegisterChangeCount = 0;
+-    if ((m_iLineLength < 224) || (m_iLineLength > 600))
+-        m_iLineLength = GC_CYCLES_PER_LINE;
++    if (version >= 113)
++    {
++        int line_cycles_q16 = 0, line_length = 0, line_fraction = 0, offset = 0, count = 0;
++        bool half_line = false, mid_line = false;
++        stream.read(reinterpret_cast<char*> (&line_cycles_q16), sizeof(line_cycles_q16));
++        stream.read(reinterpret_cast<char*> (&half_line), sizeof(half_line));
++        stream.read(reinterpret_cast<char*> (&line_length), sizeof(line_length));
++        stream.read(reinterpret_cast<char*> (&line_fraction), sizeof(line_fraction));
++        stream.read(reinterpret_cast<char*> (&mid_line), sizeof(mid_line));
++        stream.read(reinterpret_cast<char*> (&offset), sizeof(offset));
++        stream.read(reinterpret_cast<char*> (&count), sizeof(count));
++        for (RegisterChange& change : m_RegisterChanges)
++        {
++            stream.read(reinterpret_cast<char*> (&change.cycle), sizeof(change.cycle));
++            stream.read(reinterpret_cast<char*> (&change.old_value), sizeof(change.old_value));
++            stream.read(reinterpret_cast<char*> (&change.placed), sizeof(change.placed));
++        }
++        if (stream && line_cycles_q16 == m_iLineCyclesQ16 && half_line == m_bHalfLineFrame
++            && line_length >= 224 && line_length <= 600 && line_fraction >= 0 && line_fraction <= 0xFFFF)
++        {
++            m_iLineLength = line_length;
++            m_iLineFraction = line_fraction;
++            if (mid_line && m_bMidLineEffects && offset == m_iMidLineOffset && count >= 0 && count <= kMaxRegisterChanges)
++                m_iRegisterChangeCount = count;
++        }
++    }
++    if (version >= 114)
++    {
++        stream.read(reinterpret_cast<char*>(m_VerticalBorder), sizeof(m_VerticalBorder));
++        stream.read(reinterpret_cast<char*>(m_VerticalOverscan), sizeof(m_VerticalOverscan));
++        for (int row = 0; row < GC_RESOLUTION_HEIGHT; ++row)
++        {
++            u8 active[GC_RESOLUTION_WIDTH] = {};
++            stream.read(reinterpret_cast<char*>(active), sizeof(active));
++            u16* target = m_pFrameBuffer + row * GC_RESOLUTION_WIDTH;
++            for (int x = 0; x < GC_RESOLUTION_WIDTH; ++x)
++                target[x] = active[x] & 15;
++        }
++    }
++    else
++    {
++        memset(m_VerticalBorder, 1, sizeof(m_VerticalBorder));
++        memset(m_VerticalOverscan, 1, sizeof(m_VerticalOverscan));
++    }
+ }
+ 
+ bool TMS9918A::IsF18AHardware() const
+--- a/src/definitions.h
++++ b/src/definitions.h
+@@ -142,13 +142,11 @@
+ #define GC_AUDIO_QUEUE_SIZE 1792
+ 
+ #define GC_SAVESTATE_MAGIC 0x09200902
+-// Upstream GearColeco is at 109. The Amy Studio 1.7.0-based core used 109-112
+-// for its own ADAM layout on top of the upstream 108 audio layout; those
+-// numbers now collide with upstream, so they are rejected on load and the Amy
+-// Studio layout restarts at 113 (upstream 109 layout + ADAM expansion RAM,
+-// serial, sound expansion, Hayes and serial timing blocks).
+-#define GC_SAVESTATE_VERSION 113
+-#define GC_SAVESTATE_AMY_VERSION 113
++// Amy Studio versions 109–114 include the legacy audio sample buffers.
++// The desktop build tag distinguishes Amy's version 109 from upstream's.
++// Version 115 omits the two buffers.
++#define GC_SAVESTATE_VERSION 115
++#define GC_SAVESTATE_AMY_VERSION 110
+ #define GC_SAVESTATE_UPSTREAM_VERSION 109
+ #define GC_SAVESTATE_MIN_VERSION 100
+ #define GC_SAVESTATE_VERSION_V1 1
+--- a/src/GearcolecoCore.cpp
++++ b/src/GearcolecoCore.cpp
+@@ -1327,7 +1327,11 @@
+         memset(&header, 0, sizeof(header));
+         header.magic = GC_SAVESTATE_MAGIC;
+         header.version = GC_SAVESTATE_VERSION;
++#if defined(GEARCOLECO_DETERMINISTIC_STATE)
++        header.timestamp = 0;
++#else
+         header.timestamp = time(NULL);
++#endif
+         if (m_machine == GC_MACHINE_ADAM)
+         {
+             strncpy_fit(header.rom_name, "ADAM", sizeof(header.rom_name));
+@@ -1548,6 +1552,14 @@
+ #endif
+ 
+             Log("Loading state (v%d)...", header.version);
++            bool legacy_amy_layout = header.version >= GC_SAVESTATE_AMY_VERSION && header.version <= 114;
++#if !defined(__LIBRETRO__)
++            // The original Amy WASM build left EMULATOR_BUILD unset.
++            if (header.version == 109 && is_desktop_savestate &&
++                ((strncmp(desktop_header.emu_build, "1.7.", 4) == 0) ||
++                 (strncmp(desktop_header.emu_build, "undefined", 10) == 0)))
++                legacy_amy_layout = true;
++#endif
+ 
+             GC_ContentType state_content_type = m_content_type;
+             GC_AdamBootMode state_adam_boot_mode = m_adam_boot_mode;
+@@ -1592,7 +1604,8 @@
+                 stream.read(reinterpret_cast<char*>(&cartridge_type), sizeof(cartridge_type));
+                 // Upstream states number the cartridge types without the Amy Studio
+                 // FujiNet entry, which sits before CartridgeNotSupported here.
+-                if ((header.version < GC_SAVESTATE_AMY_VERSION) && (cartridge_type >= (u32)Cartridge::CartridgeFujiNet))
++                if (!legacy_amy_layout && (header.version < GC_SAVESTATE_AMY_VERSION) &&
++                    (cartridge_type >= (u32)Cartridge::CartridgeFujiNet))
+                     cartridge_type++;
+                 if (!stream.good() || (cartridge_crc != m_pCartridge->GetCRC()) ||
+                     (cartridge_size != (u32)m_pCartridge->GetROMSize()) ||
+@@ -1624,14 +1637,14 @@
+ 
+             if (m_machine == GC_MACHINE_ADAM)
+             {
+-                if (!m_pAdam->LoadState(stream, state_adam_boot_mode, header.version))
++                if (!m_pAdam->LoadState(stream, state_adam_boot_mode, header.version, legacy_amy_layout))
+                 {
+                     Error("Invalid or incompatible ADAM state");
+                     return false;
+                 }
+ 
+ #if !defined(__LIBRETRO__)
+-                if (is_desktop_savestate)
++                if (is_desktop_savestate && !legacy_amy_layout)
+                 {
+                     counting_stream remaining;
+                     m_pMemory->SaveState(remaining);
+@@ -1667,11 +1680,24 @@
+             if (header.version <= 102)
+                 m_pAudio->LoadStateV1(stream);
+             else
+-                m_pAudio->LoadState(stream, header.version);
++                m_pAudio->LoadState(stream, legacy_amy_layout ? 108 : header.version);
+ 
+             m_pVideo->LoadState(stream, header.version);
+             m_pInput->LoadState(stream, header.version);
+ 
++#if !defined(__LIBRETRO__)
++            // The current writer cannot predict the legacy audio and video
++            // block sizes. Verify that the legacy reader consumed them exactly.
++            if (legacy_amy_layout && is_desktop_savestate)
++            {
++                const std::streampos position = stream.tellg();
++                if (position < std::streampos(0) || (size_t)position != state_data_size)
++                {
++                    Error("Invalid legacy Amy Studio state data size");
++                    return false;
++                }
++            }
++#endif
+             return stream.good();
+         }
+ 
+--- a/src/Adam.h
++++ b/src/Adam.h
+@@ -79,7 +79,8 @@
+     AdamMedia* GetMedia(GC_AdamMediaSlot slot);
+     AdamNet* GetAdamNet();
+     void SaveState(std::ostream& stream) const;
+-    bool LoadState(std::istream& stream, int expected_boot_mode = -1, u32 state_version = GC_SAVESTATE_VERSION);
++    bool LoadState(std::istream& stream, int expected_boot_mode = -1,
++        u32 state_version = GC_SAVESTATE_VERSION, bool legacy_amy_layout = false);
+     virtual u8 In(u8 port);
+     virtual void Out(u8 port, u8 value);
+     virtual void Reset();
+--- a/src/Adam.cpp
++++ b/src/Adam.cpp
+@@ -386,7 +386,7 @@
+     m_pAdamNet->SaveState(stream);
+ }
+ 
+-bool Adam::LoadState(std::istream& stream, int expected_boot_mode, u32 state_version)
++bool Adam::LoadState(std::istream& stream, int expected_boot_mode, u32 state_version, bool legacy_amy_layout)
+ {
+     u8 enabled = 0;
+     u8 boot_mode = 0;
+@@ -408,7 +408,7 @@
+     // versions follow upstream GearColeco exactly: no expansion RAM and no
+     // serial block, so the live expansion RAM, serial configuration and serial
+     // queues are left as they are.
+-    const bool amy_layout = state_version >= GC_SAVESTATE_AMY_VERSION;
++    const bool amy_layout = legacy_amy_layout || state_version >= GC_SAVESTATE_AMY_VERSION;
+     if (amy_layout)
+         stream.read(reinterpret_cast<char*>(m_pStateExpansionRAM), kExpansionRAMSize);
+     else
+@@ -434,7 +434,8 @@
+     if (amy_layout)
+     {
+         stream.read(reinterpret_cast<char*>(&serial_profile), sizeof(serial_profile));
+-        stream.read(reinterpret_cast<char*>(&sound_expansion), sizeof(sound_expansion));
++        if (state_version >= 110)
++            stream.read(reinterpret_cast<char*>(&sound_expansion), sizeof(sound_expansion));
+         stream.read(reinterpret_cast<char*>(&serial_loopback), sizeof(serial_loopback));
+         stream.read(reinterpret_cast<char*>(&serial_carrier), sizeof(serial_carrier));
+         stream.read(reinterpret_cast<char*>(&serial_rx_head), sizeof(serial_rx_head));
+@@ -444,12 +445,18 @@
+         stream.read(reinterpret_cast<char*>(serial_registers), sizeof(serial_registers));
+         stream.read(reinterpret_cast<char*>(serial_rx), sizeof(serial_rx));
+         stream.read(reinterpret_cast<char*>(serial_tx), sizeof(serial_tx));
+-        stream.read(reinterpret_cast<char*>(&serial_hayes), sizeof(serial_hayes));
+-        stream.read(reinterpret_cast<char*>(&hayes_command_length), sizeof(hayes_command_length));
+-        stream.read(reinterpret_cast<char*>(hayes_command), sizeof(hayes_command));
+-        stream.read(reinterpret_cast<char*>(&serial_baud), sizeof(serial_baud));
+-        stream.read(reinterpret_cast<char*>(&serial_frame_bits), sizeof(serial_frame_bits));
+-        stream.read(reinterpret_cast<char*>(&serial_tx_cycles), sizeof(serial_tx_cycles));
++        if (state_version >= 111)
++        {
++            stream.read(reinterpret_cast<char*>(&serial_hayes), sizeof(serial_hayes));
++            stream.read(reinterpret_cast<char*>(&hayes_command_length), sizeof(hayes_command_length));
++            stream.read(reinterpret_cast<char*>(hayes_command), sizeof(hayes_command));
++        }
++        if (state_version >= 112)
++        {
++            stream.read(reinterpret_cast<char*>(&serial_baud), sizeof(serial_baud));
++            stream.read(reinterpret_cast<char*>(&serial_frame_bits), sizeof(serial_frame_bits));
++            stream.read(reinterpret_cast<char*>(&serial_tx_cycles), sizeof(serial_tx_cycles));
++        }
+     }
+ 
+     if (!stream.good() || (enabled != 1) || (boot_mode > GC_ADAM_BOOT_CARTRIDGE) ||

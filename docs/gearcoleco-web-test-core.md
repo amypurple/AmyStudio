@@ -5,14 +5,16 @@ It does not use undocumented EmulatorJS runtime objects.
 
 ## Toolchain
 
-The reproducible build uses Emscripten 4.0.10 and GearColeco 1.7.0 sources.
+The reproducible build uses Emscripten 4.0.10 and GearColeco 1.8.3 sources.
+Follow the [source patch instructions](../tools/gearcoleco-wasm/README.md)
+before building.
 Install the SDK under `%TEMP%\amy-studio-emsdk`; place a GearColeco source
 checkout under `studio/vendor/Gearcoleco-main` or pass its path explicitly:
 
 ```powershell
 pwsh tools/build-gearcoleco-wasm.ps1 `
   -EmsdkRoot C:\path\to\emsdk `
-  -GearRoot C:\path\to\Gearcoleco-1.7.0
+  -GearRoot C:\path\to\Gearcoleco-1.8.3
 ```
 
 Generated files are written to:
@@ -26,10 +28,8 @@ studio/vendor/gearcoleco-test-core/
 - GearColeco debugger enabled.
 - `PERFORMANCE` batching disabled so execute breakpoints are checked after
   every Z80 instruction.
-- Deterministic validation excludes the desktop save-state header timestamp.
-  The recorder validation oracle still compares every serialized emulator-state
-  byte, plus the framebuffer, VRAM, and VDP registers; only the eight metadata
-  bytes produced by `time(NULL)` are normalized before hashing.
+- The WASM build writes a deterministic desktop save-state timestamp. The
+  recorder also normalizes that timestamp when comparing older saves.
 - Single-threaded WebAssembly.
 - BIOS supplied by the user.
 - RNG seed applied before initialization and every reset.

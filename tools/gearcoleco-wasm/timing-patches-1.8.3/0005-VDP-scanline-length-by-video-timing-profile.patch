@@ -1,0 +1,218 @@
+From b7410148bced3fa68ae73e50bda4e1bdccd649d6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:00:05 -0500
+Subject: [PATCH 5/7] VDP: scanline length by video timing profile
+
+Video::SetTimingProfile(): stock TMS9918A (228 CPU cycles a line, 262/313
+lines, as before), F18A V1.9 (227.3727 cycles a line and 262.5 lines a
+frame: 59,685.3 cycles), or a custom line length. The fraction is carried
+from line to line; the last line of an F18A frame is half a line longer.
+---
+ .../vendor/Gearcoleco-main/src/TMS9918A.cpp   | 80 ++++++++++++++++++-
+ studio/vendor/Gearcoleco-main/src/TMS9918A.h  | 15 ++++
+ studio/vendor/Gearcoleco-main/src/Video.h     | 26 ++++++
+ 3 files changed, 119 insertions(+), 2 deletions(-)
+
+diff --git a/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp b/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp
+index 711512a..20e12bb 100644
+--- a/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp
++++ b/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp
+@@ -51,6 +51,12 @@ TMS9918A::TMS9918A(Processor* pProcessor)
+     m_PendingVramData = 0;
+     m_iPendingVramCycles = 0;
+     m_iDroppedVramAccesses = 0;
++    m_iTimingProfile = TimingStock;
++    m_iCustomLineCyclesQ16 = 0;
++    m_iLineCyclesQ16 = GC_CYCLES_PER_LINE << 16;
++    m_bHalfLineFrame = false;
++    m_iLineLength = GC_CYCLES_PER_LINE;
++    m_iLineFraction = 0;
+     m_Overscan = OverscanDisabled;
+ 
+     for (int i = 0; i < 48; i++)
+@@ -277,6 +283,9 @@ void TMS9918A::Reset(bool bPAL)
+ 
+     m_iCycleCounter = 0;
+     m_iRenderLine = 0;
++    m_iLineFraction = 0;
++    ApplyTimingProfile();
++    m_iLineLength = NextLineLength();
+ 
+     for (int i = 0; i < (GC_MAX_SPRITES * 4); i++)
+         m_SpriteAttribLatch[i] = 0;
+@@ -335,7 +344,7 @@ bool TMS9918A::Tick(unsigned int clockCycles)
+     }
+ 
+     ///// END OF LINE /////
+-    if (m_iCycleCounter >= GC_CYCLES_PER_LINE)
++    if (m_iCycleCounter >= m_iLineLength)
+     {
+         LatchSpriteAttributes();
+         if (m_iRenderLine == GC_RESOLUTION_HEIGHT)
+@@ -344,7 +353,8 @@ bool TMS9918A::Tick(unsigned int clockCycles)
+         m_iRenderLine %= m_iLinesPerFrame;
+         if (m_iRenderLine == 0)
+             TraceVDPEvent(TRACE_VDP_FRAME);
+-        m_iCycleCounter -= GC_CYCLES_PER_LINE;
++        m_iCycleCounter -= m_iLineLength;
++        m_iLineLength = NextLineLength();
+         m_LineEvents.vint = false;
+         m_LineEvents.render = false;
+         m_LineEvents.display = false;
+@@ -602,6 +612,68 @@ void TMS9918A::ScanLine(int line)
+     }
+ }
+ 
++void TMS9918A::SetTimingProfile(int profile, int line_cycles_q16)
++{
++    m_iTimingProfile = ((profile == TimingF18A) || (profile == TimingCustom)) ? profile : TimingStock;
++    m_iCustomLineCyclesQ16 = line_cycles_q16;
++    ApplyTimingProfile();
++}
++
++int TMS9918A::GetTimingProfile() const
++{
++    return m_iTimingProfile;
++}
++
++int TMS9918A::GetLineCyclesQ16() const
++{
++    return m_iLineCyclesQ16;
++}
++
++// Cycles per frame times 256.
++int TMS9918A::GetFrameCyclesQ8() const
++{
++    long long half_lines = (long long)m_iLinesPerFrame * 2 + (m_bHalfLineFrame ? 1 : 0);
++    return (int)(((long long)m_iLineCyclesQ16 * half_lines / 2) >> 8);
++}
++
++// Stock: 342 pixel clocks of 10.738635 MHz / 2 are exactly 228 cycles of the
++// 3.579545 MHz CPU clock. F18A V1.9: one line is two VGA lines of 794 clocks
++// of 25 MHz, 63.52 us or 227.3727 CPU cycles, and a frame is 525 VGA lines,
++// 262.5 lines (f18a_vga_cont_640_60.vhd). The F18A draws 60 Hz only.
++void TMS9918A::ApplyTimingProfile()
++{
++    const int stock = GC_CYCLES_PER_LINE << 16;
++    const int minimum = 224 << 16;  // the line events of this class go up to cycle 220
++    const int maximum = 400 << 16;
++
++    m_bHalfLineFrame = false;
++    m_iLineCyclesQ16 = stock;
++
++    if ((m_iTimingProfile == TimingF18A) && !m_bPAL)
++    {
++        m_iLineCyclesQ16 = 14901098;    // 227.3727 * 65536
++        m_bHalfLineFrame = true;
++    }
++    else if ((m_iTimingProfile == TimingCustom) && (m_iCustomLineCyclesQ16 >= minimum) &&
++        (m_iCustomLineCyclesQ16 <= maximum))
++    {
++        m_iLineCyclesQ16 = m_iCustomLineCyclesQ16;
++    }
++}
++
++// Length in whole cycles of the line that starts now. The last line of an
++// F18A frame is half a line longer.
++int TMS9918A::NextLineLength()
++{
++    int q16 = m_iLineCyclesQ16;
++    if (m_bHalfLineFrame && (m_iRenderLine == (m_iLinesPerFrame - 1)))
++        q16 += q16 / 2;
++    m_iLineFraction += q16 & 0xFFFF;
++    int length = (q16 >> 16) + (m_iLineFraction >> 16);
++    m_iLineFraction &= 0xFFFF;
++    return length;
++}
++
+ void TMS9918A::LatchSpriteAttributes()
+ {
+     u16 sprite_attribute_addr = (m_VdpRegister[5] & 0x7F) << 7;
+@@ -1234,6 +1306,10 @@ void TMS9918A::LoadState(std::istream& stream, u32 version)
+     // flight; discard one rather than replaying a request from the old state.
+     m_bPendingVramAccess = false;
+     m_iPendingVramCycles = 0;
++    // The timing profile is a setting too; a state does not hold the length
++    // of the line it was saved in.
++    if ((m_iLineLength < 224) || (m_iLineLength > 600))
++        m_iLineLength = GC_CYCLES_PER_LINE;
+ }
+ 
+ bool TMS9918A::IsF18AHardware() const
+diff --git a/studio/vendor/Gearcoleco-main/src/TMS9918A.h b/studio/vendor/Gearcoleco-main/src/TMS9918A.h
+index 7aaa499..e617797 100644
+--- a/studio/vendor/Gearcoleco-main/src/TMS9918A.h
++++ b/studio/vendor/Gearcoleco-main/src/TMS9918A.h
+@@ -64,6 +64,10 @@ public:
+     void SetAccurateVramTiming(bool enabled);
+     bool GetAccurateVramTiming() const;
+     u32 GetDroppedVramAccessCount() const;
++    void SetTimingProfile(int profile, int line_cycles_q16 = 0);
++    int GetTimingProfile() const;
++    int GetLineCyclesQ16() const;
++    int GetFrameCyclesQ8() const;
+     int GetScreenWidth() const;
+     int GetScreenHeight() const;
+ 
+@@ -75,6 +79,8 @@ private:
+     INLINE void TraceMissedVBlank();
+     void LogMissedVBlank();
+     void ScanLine(int line);
++    void ApplyTimingProfile();
++    int NextLineLength();
+     void LatchSpriteAttributes();
+     INLINE u16 ResolveBackdropColor() const;
+     void RenderBackground(int line);
+@@ -131,6 +137,15 @@ private:
+     int m_iPendingVramCycles;
+     u32 m_iDroppedVramAccesses;
+ 
++    // Line length. m_iLineLength is the length of the line being scanned, in
++    // whole cycles; the fraction of m_iLineCyclesQ16 is carried from line to line.
++    int m_iTimingProfile;
++    int m_iCustomLineCyclesQ16;
++    int m_iLineCyclesQ16;
++    bool m_bHalfLineFrame;
++    int m_iLineLength;
++    int m_iLineFraction;
++
+     u16 m_palette_565_rgb[16];
+     u16 m_palette_555_rgb[16];
+     u16 m_palette_565_bgr[16];
+diff --git a/studio/vendor/Gearcoleco-main/src/Video.h b/studio/vendor/Gearcoleco-main/src/Video.h
+index 2627980..9e87013 100644
+--- a/studio/vendor/Gearcoleco-main/src/Video.h
++++ b/studio/vendor/Gearcoleco-main/src/Video.h
+@@ -86,6 +86,32 @@ public:
+     {
+         return 0;
+     }
++
++    // Video timing profile: how long a scanline and a frame are, in CPU cycles.
++    enum TimingProfile
++    {
++        TimingStock = 0,    // TMS9918A/9928A/9929A: 228 cycles a line, 262 or 313 lines
++        TimingF18A = 1,     // F18A V1.9 VGA signal: 227.3727 cycles a line, 262.5 lines (60 Hz only)
++        TimingCustom = 2    // line length given by the caller
++    };
++    virtual void SetTimingProfile(int profile, int line_cycles_q16 = 0)
++    {
++        UNUSED(profile);
++        UNUSED(line_cycles_q16);
++    }
++    virtual int GetTimingProfile() const
++    {
++        return TimingStock;
++    }
++    virtual int GetLineCyclesQ16() const
++    {
++        return GC_CYCLES_PER_LINE << 16;
++    }
++    virtual int GetFrameCyclesQ8() const
++    {
++        return 0;
++    }
++
+     virtual bool IsF18AUnlocked() const
+     {
+         return false;

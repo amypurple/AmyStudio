@@ -1,0 +1,26 @@
+From 6fb4480dc08acebb2ed678dead063cc06c5c7da1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:00:04 -0500
+Subject: [PATCH 2/7] PSG: noise as loud as a tone in the SN76489 model
+
+Sms_Snd_Emu swings the noise channel 0..volume, half the 0..2*volume of a
+square (measured: white noise RMS 6.5 dB below a tone at the same attenuation).
+The SN76489 model gives the noise the same swing as the tones.
+---
+ studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.cpp | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.cpp b/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.cpp
+index d8685e6..343f0e6 100644
+--- a/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.cpp
++++ b/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.cpp
+@@ -128,6 +128,9 @@ inline void Sms_Noise::reset()
+ 
+ void Sms_Noise::run( blip_time_t time, blip_time_t end_time )
+ {
++	// The original swings the noise 0..volume, half the 0..2*volume of a tone.
++	// The SN76489 model gives all four channels the same output swing.
++	const int volume = exact ? this->volume * 2 : this->volume;
+ 	int amp = (shifter & 1) ? 0 : volume;
+ 
+ 	{

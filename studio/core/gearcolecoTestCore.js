@@ -3,7 +3,7 @@ import { FujiNetTestServer } from "./fujinetTestServer.js";
 import { createColecoTvMix } from "./colecoTvMix.js?v=20261125";
 
 const DEFAULT_MODULE_URL = new URL(
-  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261227-overscan",
+  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261227-gearcoleco183",
   import.meta.url
 );
 

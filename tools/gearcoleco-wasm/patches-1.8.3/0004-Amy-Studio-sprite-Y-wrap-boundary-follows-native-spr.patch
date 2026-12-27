@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gc-update <gc-update@localhost>
+Date: Sun, 27 Dec 2026 00:01:31 -0500
+Subject: [PATCH] Amy Studio: sprite Y wrap boundary follows native sprite
+ height
+
+---
+ src/TMS9918A.cpp | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/src/TMS9918A.cpp b/src/TMS9918A.cpp
+index 8ede2e5..711512a 100644
+--- a/src/TMS9918A.cpp
++++ b/src/TMS9918A.cpp
+@@ -171,7 +171,8 @@ void TMS9918A::LogSpriteBudget(int line)
+         return;
+ 
+     int requested = 0;
+-    int sprite_size = IsSetBit(m_VdpRegister[1], 1) ? 16 : 8;
++    int sprite_height = IsSetBit(m_VdpRegister[1], 1) ? 16 : 8;
++    int sprite_size = sprite_height;
+ 
+     if (IsSetBit(m_VdpRegister[1], 0))
+         sprite_size *= 2;
+@@ -183,7 +184,8 @@ void TMS9918A::LogSpriteBudget(int line)
+         if (sprite_y == 0xD0)
+             break;
+ 
+-        if (sprite_y > 0xE0)
++        // Same wrap rule as RenderSprites, so the trace counts what is drawn.
++        if (sprite_y > (0x100 - sprite_height))
+             sprite_y -= 0x100;
+ 
+         sprite_y++;
+@@ -787,7 +789,8 @@ void TMS9918A::RenderSprites(int line)
+ {
+     int sprite_count = 0;
+     int line_width = line * GC_RESOLUTION_WIDTH;
+-    int sprite_size = IsSetBit(m_VdpRegister[1], 1) ? 16 : 8;
++    int sprite_height = IsSetBit(m_VdpRegister[1], 1) ? 16 : 8;
++    int sprite_size = sprite_height;
+     bool sprite_zoom = IsSetBit(m_VdpRegister[1], 0);
+ 
+     if (sprite_zoom)
+@@ -813,7 +816,9 @@ void TMS9918A::RenderSprites(int line)
+         int attrib_i = sprite << 2;
+         int sprite_y = m_SpriteAttribLatch[attrib_i];
+ 
+-        if (sprite_y > 0xE0)
++        // Only coordinates whose native sprite would cross the top edge wrap
++        // into negative Y. Magnification changes pixels, not the encoded range.
++        if (sprite_y > (0x100 - sprite_height))
+             sprite_y -= 0x100;
+ 
+         sprite_y++;

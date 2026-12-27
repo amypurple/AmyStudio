@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gc-update <gc-update@localhost>
+Date: Sun, 27 Dec 2026 00:01:44 -0500
+Subject: [PATCH] Amy Studio: structured CPU entries in the MCP trace log
+
+---
+ .../shared/desktop/mcp/mcp_debug_adapter.cpp  | 23 +++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/platforms/shared/desktop/mcp/mcp_debug_adapter.cpp b/platforms/shared/desktop/mcp/mcp_debug_adapter.cpp
+index 1e8bd94..669331a 100644
+--- a/platforms/shared/desktop/mcp/mcp_debug_adapter.cpp
++++ b/platforms/shared/desktop/mcp/mcp_debug_adapter.cpp
+@@ -3393,6 +3393,7 @@ json DebugAdapter::GetTraceLog(s64 start, int count)
+         result["count"] = 0;
+         result["overrun"] = overrun;
+         result["lines"] = json::array();
++        result["entries"] = json::array();
+         return result;
+     }
+ 
+@@ -3402,6 +3403,7 @@ json DebugAdapter::GetTraceLog(s64 start, int count)
+     u32 buffer_start = (u32)(actual_start - oldest);
+ 
+     json lines = json::array();
++    json entries = json::array();
+     for (u32 i = 0; i < actual_count; i++)
+     {
+         const GC_Trace_Entry& entry = tl->GetEntry(buffer_start + i);
+@@ -3417,6 +3419,26 @@ json DebugAdapter::GetTraceLog(s64 start, int count)
+             options.previous = &tl->GetEntry(buffer_start + i - 1);
+         trace_logger_format_entry(entry, options, buf, sizeof(buf));
+         lines.push_back(buf);
++        if (entry.type == TRACE_CPU)
++        {
++            entries.push_back({
++                {"type", "cpu"},
++                {"cycle", entry.cycle},
++                {"address", entry.cpu.pc},
++                {"physical_bank", entry.cpu.bank},
++                {"af", entry.cpu.af},
++                {"bc", entry.cpu.bc},
++                {"de", entry.cpu.de},
++                {"hl", entry.cpu.hl},
++                {"ix", entry.cpu.ix},
++                {"iy", entry.cpu.iy},
++                {"sp", entry.cpu.sp},
++                {"i", entry.cpu.i},
++                {"r", entry.cpu.r},
++                {"im", entry.cpu.im},
++                {"instruction", entry.cpu.name}
++            });
++        }
+     }
+ 
+     result["total_entries"] = retained;
+@@ -3427,6 +3449,7 @@ json DebugAdapter::GetTraceLog(s64 start, int count)
+     result["count"] = actual_count;
+     result["overrun"] = overrun;
+     result["lines"] = lines;
++    result["entries"] = entries;
+     return result;
+ }
+ 

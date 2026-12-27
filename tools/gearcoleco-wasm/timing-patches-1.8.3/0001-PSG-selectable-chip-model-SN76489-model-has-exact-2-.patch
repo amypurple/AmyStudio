@@ -1,0 +1,170 @@
+From 0fcdf01b0cdb1cea14165c4857b90c8d89b14347 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 00:00:04 -0500
+Subject: [PATCH 1/7] PSG: selectable chip model; SN76489 model has exact 2 dB
+ volume steps
+
+Sms_Apu::set_chip_model( chip_model_sn76489 ) replaces the volume table in
+64ths (64, 50, 39, ... 2, 1, 0: attenuation 14 is 8.1 dB too low, 13 is 4.1 dB)
+by 32767 * 10^(-0.1 i) scaled to a full scale of 1024 (largest rounding error
+0.05 dB). chip_model_blargg keeps the original table and output, sample for
+sample. Audio.cpp selects the SN76489 model by default. Loading a state now
+recomputes each channel's level from its attenuation register.
+---
+ studio/vendor/Gearcoleco-main/src/Audio.cpp   |  4 ++
+ .../Gearcoleco-main/src/audio/Sms_Apu.cpp     | 44 ++++++++++++++++++-
+ .../Gearcoleco-main/src/audio/Sms_Apu.h       | 14 ++++++
+ .../Gearcoleco-main/src/audio/Sms_Oscs.h      |  1 +
+ 4 files changed, 61 insertions(+), 2 deletions(-)
+
+diff --git a/studio/vendor/Gearcoleco-main/src/Audio.cpp b/studio/vendor/Gearcoleco-main/src/Audio.cpp
+index afec8a5..2a4a4a3 100644
+--- a/studio/vendor/Gearcoleco-main/src/Audio.cpp
++++ b/studio/vendor/Gearcoleco-main/src/Audio.cpp
+@@ -68,6 +68,10 @@ void Audio::Init()
+     //m_pBuffer->bass_freq(100);
+ 
+     m_pApu->output(m_pBuffer->center(), m_pBuffer->left(), m_pBuffer->right());
++    // Amy Studio: the SN76489 model measured against ADAMEm and a chip-rate
++    // reference is the default; Sms_Apu::chip_model_blargg restores the
++    // original Sms_Snd_Emu output sample for sample.
++    m_pApu->set_chip_model(Sms_Apu::chip_model_sn76489);
+     m_pApu->volume(0.6);
+ 
+     m_pSGMBuffer = new s16[GC_AUDIO_BUFFER_SIZE];
+diff --git a/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.cpp b/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.cpp
+index e2c7a59..d8685e6 100644
+--- a/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.cpp
++++ b/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.cpp
+@@ -28,6 +28,7 @@ Sms_Osc::Sms_Osc()
+ 	outputs [3] = 0;
+ 	volume_reg = 0;
+ 	mute = false;
++	exact = false;
+ 	debug_buf = 0;
+ 	debug_last_amp = 0;
+ }
+@@ -198,6 +199,8 @@ Sms_Apu::Sms_Apu()
+ 	}
+ 	oscs [3] = &noise;
+ 	debug_enabled = false;
++	model_ = chip_model_blargg;
++	volume_ = 1.0;
+ 	
+ 	volume( 1.0 );
+ 	reset();
+@@ -209,7 +212,9 @@ Sms_Apu::~Sms_Apu()
+ 
+ void Sms_Apu::volume( double vol )
+ {
+-	vol *= 0.85 / (osc_count * 64 * 2);
++	volume_ = vol;
++	// full scale of the volume table: 64, or 1024 in the SN76489 model
++	vol *= 0.85 / (osc_count * (model_ == chip_model_sn76489 ? 1024 : 64) * 2);
+ 	square_synth.volume( vol );
+ 	noise.synth.volume( vol );
+ }
+@@ -332,6 +337,37 @@ static unsigned char const volumes [16] = {
+ 	64, 50, 39, 31, 24, 19, 15, 12, 9, 7, 5, 4, 3, 2, 1, 0
+ };
+ 
++// SN76489 model: 2 dB per step, 32767 * pow( 10, -0.1 * i ) scaled to a full
++// scale of 1024 (32767, 26028, 20675, 16422, 13045, 10362, 8231, 6568, 5193,
++// 4125, 3277, 2603, 2067, 1642, 1304, 0 divided by 32). Largest rounding
++// error 0.05 dB. 1024 rather than 32767 keeps Blip_Synth's impulse kernel
++// at full precision (a smaller unit makes volume_unit() shift the kernel).
++static short const volumes_exact [16] = {
++	1024, 813, 646, 513, 408, 324, 257, 205, 162, 129, 102, 81, 65, 51, 41, 0
++};
++
++int Sms_Apu::volume_for( int reg ) const
++{
++	return model_ == chip_model_sn76489 ? volumes_exact [reg & 15] : volumes [reg & 15];
++}
++
++void Sms_Apu::set_chip_model( int model )
++{
++	model = (model == chip_model_sn76489) ? chip_model_sn76489 : chip_model_blargg;
++	if ( model == model_ )
++		return;
++	model_ = model;
++	for ( int i = 0; i < osc_count; i++ )
++	{
++		oscs [i]->exact = (model == chip_model_sn76489);
++		oscs [i]->volume = volume_for( oscs [i]->volume_reg );
++		// amplitudes already in the buffers were written at the old scale
++		oscs [i]->last_amp = 0;
++		oscs [i]->debug_last_amp = 0;
++	}
++	volume( volume_ );
++}
++
+ static int noise_period_index( const Sms_Noise& noise, const Sms_Square* squares, const int* noise_periods )
+ {
+ 	if ( noise.period == &squares [2].period )
+@@ -386,7 +422,7 @@ void Sms_Apu::write_data( blip_time_t time, int data )
+ 	int index = (latch >> 5) & 3;
+ 	if ( latch & 0x10 )
+ 	{
+-		oscs [index]->volume = volumes [data & 15];
++		oscs [index]->volume = volume_for( data & 15 );
+ 		oscs [index]->volume_reg = data & 15;
+ 	}
+ 	else if ( index < 3 )
+@@ -466,6 +502,10 @@ void Sms_Apu::LoadState( std::istream& stream )
+ 			period_index = 0;
+ 		noise.period = &noise_periods [period_index];
+ 	}
++
++	// the state holds table values of the model it was saved with
++	for ( int i = 0; i < osc_count; i++ )
++		oscs [i]->volume = volume_for( oscs [i]->volume_reg );
+ }
+ 
+ Sms_Apu_State Sms_Apu::GetState()
+diff --git a/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.h b/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.h
+index 6b66314..d238775 100644
+--- a/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.h
++++ b/studio/vendor/Gearcoleco-main/src/audio/Sms_Apu.h
+@@ -35,6 +35,17 @@ public:
+ 	
+ 	// Set treble equalization
+ 	void treble_eq( const blip_eq_t& );
++
++	// Chip model.
++	//   chip_model_blargg  : Sms_Snd_Emu as shipped: volume table in 64ths, noise at
++	//                        half the amplitude of a tone, tone periods 0-8 held as a
++	//                        constant level, -8 dB treble roll-off.
++	//   chip_model_sn76489 : exact 2 dB attenuation steps, noise as loud as a tone,
++	//                        only periods 0-5 (above the 22.05 kHz output Nyquist
++	//                        limit) held as a constant level, flat treble.
++	enum { chip_model_blargg = 0, chip_model_sn76489 = 1 };
++	void set_chip_model( int model );
++	int chip_model() const { return model_; }
+ 	
+ 	// Outputs can be assigned to a single buffer for mono output, or to three
+ 	// buffers for stereo output (using Stereo_Buffer to do the mixing).
+@@ -96,8 +107,11 @@ private:
+ 	Blip_Buffer debug_bufs [osc_count];
+ 	Blip_Synth<blip_med_quality,1> debug_synth;
+ 	bool        debug_enabled;
++	int         model_;
++	double      volume_;
+ 	
+ 	void run_until( blip_time_t );
++	int  volume_for( int reg ) const;
+ };
+ 
+ inline void Sms_Apu::output( Blip_Buffer* b ) { output( b, b, b ); }
+diff --git a/studio/vendor/Gearcoleco-main/src/audio/Sms_Oscs.h b/studio/vendor/Gearcoleco-main/src/audio/Sms_Oscs.h
+index 937c128..8418f1c 100644
+--- a/studio/vendor/Gearcoleco-main/src/audio/Sms_Oscs.h
++++ b/studio/vendor/Gearcoleco-main/src/audio/Sms_Oscs.h
+@@ -17,6 +17,7 @@ struct Sms_Osc
+ 	int volume;
+ 	int volume_reg;
+ 	bool mute;
++	bool exact; // SN76489 measured model (see Sms_Apu::set_chip_model)
+ 	Blip_Buffer* debug_buf;
+ 	int debug_last_amp;
+ 	

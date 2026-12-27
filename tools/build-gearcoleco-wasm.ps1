@@ -30,7 +30,7 @@ $dependencies = Join-Path $GearRoot "platforms/shared/dependencies"
 $wrapper = Join-Path $repoRoot "tools/gearcoleco-wasm/wasm_api.cpp"
 if (-not (Test-Path -LiteralPath (Join-Path $sourceRoot "GearcolecoCore.cpp")) -or
     -not (Test-Path -LiteralPath (Join-Path $dependencies "miniz/miniz.c"))) {
-    throw "GearColeco sources were not found under '$GearRoot'. Pass -GearRoot with a GearColeco 1.7.0 source checkout."
+    throw "GearColeco sources were not found under '$GearRoot'. Pass -GearRoot with the Amy Studio GearColeco 1.8.3 source tree."
 }
 
 $sources = @(
@@ -43,12 +43,16 @@ $sources = @(
     "ColecoVisionIOPorts.cpp",
     "GearcolecoCore.cpp",
     "Input.cpp",
+    "KeyMap.cpp",
+    "KeyMapper.cpp",
     "Mapper.cpp",
+    "OsdCanvas.cpp",
     "Memory.cpp",
     "opcodes.cpp",
     "opcodes_cb.cpp",
     "opcodes_ed.cpp",
     "Processor.cpp",
+    "Profiler.cpp",
     "SP0256Voice.cpp",
     "sp0256/sp0256.c",
     "TraceLogger.cpp",
@@ -207,7 +211,7 @@ Remove-Item -LiteralPath $minizObject -Force
 $versionFile = Join-Path $OutputDir "BUILD.txt"
 @(
     "emscripten=4.0.10"
-    "gearcoleco=1.7.0"
+    "gearcoleco=1.8.3"
     "debugger=enabled"
     "debug_ram_write=enabled"
     "performance_batching=disabled"
@@ -226,10 +230,10 @@ $versionFile = Join-Path $OutputDir "BUILD.txt"
     "video_chips=tms9918a,f18a_v1.9"
     "video_timing=stock_228,f18a_v1.9_227.3727x262.5,custom_line_length"
     "vdp_register7=mid_line,offset_calibration"
-    "vdp_state=raster_phase_and_pending_register7,vertical_overscan,savestate_v114"
     "psg_model=sn76489_2db_table_full_noise_periods_6_8_flat_treble,blargg_original"
     "adam=firmware,adamnet,keyboard,ddp,disk,media_export,printer,64k_expansion_ram"
-    "adam_serial=adamlink,eve_orphanware,microinnovations,offline,loopback,hayes,scripted_rx,tx_capture,debug_inspector,selectable_8n1_timing,scn2651_txrdy_txemt,savestate_v112"
+    "adam_serial=adamlink,eve_orphanware,microinnovations,offline,loopback,hayes,scripted_rx,tx_capture,debug_inspector,selectable_8n1_timing,scn2651_txrdy_txemt,savestate_v115",
+    "vdp_state=raster_phase_and_pending_register7,vertical_overscan,savestate_v115"
     "adam_video_compatibility=startup_unterminated_overlapping_sprite_table"
 ) | Set-Content -LiteralPath $versionFile -Encoding ascii
 

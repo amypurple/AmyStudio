@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gc-update <gc-update@localhost>
+Date: Sun, 27 Dec 2026 00:01:31 -0500
+Subject: [PATCH] Amy Studio: Z80 stack watermark at instruction granularity
+
+---
+ src/Processor.cpp | 40 ++++++++++++++++++++++++++++++++++++++++
+ src/Processor.h   |  8 ++++++++
+ 2 files changed, 48 insertions(+)
+
+diff --git a/src/Processor.cpp b/src/Processor.cpp
+index 20a4f26..80a570e 100644
+--- a/src/Processor.cpp
++++ b/src/Processor.cpp
+@@ -52,6 +52,9 @@ Processor::Processor(Memory* pMemory)
+     m_bPrefixedCBOpcode = false;
+     m_PrefixedCBValue = 0;
+     m_bInputLastCycle = false;
++    m_stack_watermark_active = false;
++    m_stack_watermark_start = SP.GetValue();
++    m_stack_watermark_minimum = SP.GetValue();
+     m_breakpoints_enabled = false;
+     m_breakpoints_irq_enabled = false;
+     m_vblank_watch_read = false;
+@@ -144,6 +147,9 @@ void Processor::Reset(bool cold)
+     m_bPrefixedCBOpcode = false;
+     m_PrefixedCBValue = 0;
+     m_bInputLastCycle = false;
++    m_stack_watermark_active = false;
++    m_stack_watermark_start = SP.GetValue();
++    m_stack_watermark_minimum = SP.GetValue();
+     m_breakpoints_enabled = false;
+     m_breakpoints_irq_enabled = false;
+     ResetVBlankWatch();
+@@ -185,6 +191,7 @@ unsigned int Processor::RunFor(unsigned int tstates)
+                 u16 pc = PC.GetValue();
+ #endif
+                 StackPush(&PC);
++                SampleStackWatermark();
+                 PC.SetValue(0x0066);
+                 m_iTStates += 11;
+                 IncreaseR();
+@@ -220,6 +227,7 @@ unsigned int Processor::RunFor(unsigned int tstates)
+                 }
+ 
+                 StackPush(&PC);
++                SampleStackWatermark();
+                 PC.SetValue(interrupt_vector);
+                 m_iTStates += interrupt_tstates;
+                 IncreaseR();
+@@ -243,6 +251,7 @@ unsigned int Processor::RunFor(unsigned int tstates)
+             ExecuteInputLastCycle();
+         else
+             ExecuteOPCode();
++        SampleStackWatermark();
+         DisassembleNextOPCode();
+ 
+         executed += m_iTStates;
+@@ -257,6 +266,37 @@ unsigned int Processor::RunFor(unsigned int tstates)
+     return executed;
+ }
+ 
++void Processor::BeginStackWatermark()
++{
++    m_stack_watermark_active = true;
++    m_stack_watermark_start = SP.GetValue();
++    m_stack_watermark_minimum = m_stack_watermark_start;
++}
++
++void Processor::EndStackWatermark()
++{
++    m_stack_watermark_active = false;
++}
++
++u16 Processor::GetStackWatermarkStart() const
++{
++    return m_stack_watermark_start;
++}
++
++u16 Processor::GetStackWatermarkMinimum() const
++{
++    return m_stack_watermark_minimum;
++}
++
++void Processor::SampleStackWatermark()
++{
++    if (!m_stack_watermark_active)
++        return;
++    const u16 current = SP.GetValue();
++    if (current < m_stack_watermark_minimum)
++        m_stack_watermark_minimum = current;
++}
++
+ void Processor::LogInstructionEvent(u16 pc)
+ {
+ #if !defined(GEARCOLECO_DISABLE_DISASSEMBLER)
+diff --git a/src/Processor.h b/src/Processor.h
+index c54cbc1..99a7c9d 100644
+--- a/src/Processor.h
++++ b/src/Processor.h
+@@ -101,6 +101,10 @@ public:
+     void LoadState(std::istream& stream, int version);
+     void ResetDebuggerExecutionState();
+     ProcessorState* GetState();
++    void BeginStackWatermark();
++    void EndStackWatermark();
++    u16 GetStackWatermarkStart() const;
++    u16 GetStackWatermarkMinimum() const;
+     void SetDisassemblerSyntax(GC_Disassembler_Syntax syntax);
+     void DisassembleNextOPCode();
+     void PopulateDisassemblerRecord(GC_Disassembler_Record* record, u16 address);
+@@ -180,6 +184,9 @@ private:
+     bool m_bPrefixedCBOpcode;
+     u8 m_PrefixedCBValue;
+     bool m_bInputLastCycle;
++    bool m_stack_watermark_active;
++    u16 m_stack_watermark_start;
++    u16 m_stack_watermark_minimum;
+     bool m_breakpoints_enabled;
+     bool m_breakpoints_irq_enabled;
+     bool m_memory_hooks_read;
+@@ -206,6 +213,7 @@ private:
+     u16 FetchArg16();
+     void ExecuteOPCode();
+     void ExecuteInputLastCycle();
++    void SampleStackWatermark();
+     void LeaveHalt();
+     void ClearAllFlags();
+     void ToggleZeroFlagFromResult(u16 result);
