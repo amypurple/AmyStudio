@@ -941,6 +941,57 @@ extern "C"
         return 1;
     }
 
+    // Video timing profile: 0 stock TMS9918A (228 cycles a line), 1 F18A V1.9
+    // (227.3727 cycles, 262.5 lines), 2 custom with line_cycles_q16 = cycles * 65536.
+    GCW_EXPORT int gcw_set_video_timing(int profile, int line_cycles_q16)
+    {
+        if (!IsReady() || profile < Video::TimingStock || profile > Video::TimingCustom)
+            return 0;
+        if (profile == Video::TimingCustom &&
+            (line_cycles_q16 < (224 << 16) || line_cycles_q16 > (400 << 16)))
+            return 0;
+        g_core->GetVideo()->SetTimingProfile(profile, line_cycles_q16);
+        return 1;
+    }
+
+    // output: profile, cycles per line * 65536, cycles per frame * 256, mid-line effects on/off
+    GCW_EXPORT u32 gcw_get_video_timing(u32* output, u32 size)
+    {
+        if (!IsReady() || !output || size < 4)
+            return 0;
+        Video* video = g_core->GetVideo();
+        output[0] = static_cast<u32>(video->GetTimingProfile());
+        output[1] = static_cast<u32>(video->GetLineCyclesQ16());
+        output[2] = static_cast<u32>(video->GetFrameCyclesQ8());
+        output[3] = video->GetMidLineRegisterEffects() ? 1u : 0u;
+        return 4;
+    }
+
+    // A write to VDP register 7 shows from the pixel the beam has reached
+    // (enabled, the default) or on whole lines as GearColeco 1.7.0 draws it.
+    GCW_EXPORT int gcw_set_midline_register_effects(int enabled, int offset_pixels)
+    {
+        if (!IsReady() || offset_pixels < -342 || offset_pixels > 342)
+            return 0;
+        g_core->GetVideo()->SetMidLineRegisterEffects(enabled != 0, offset_pixels);
+        return 1;
+    }
+
+    // PSG chip model: 0 original Sms_Snd_Emu, 1 SN76489 (exact 2 dB steps, noise
+    // as loud as a tone, periods 6-8 as tones, flat treble; the default).
+    GCW_EXPORT int gcw_set_psg_model(int model)
+    {
+        if (!IsReady() || model < Sms_Apu::chip_model_blargg || model > Sms_Apu::chip_model_sn76489)
+            return 0;
+        g_core->GetAudio()->GetPSG()->set_chip_model(model);
+        return 1;
+    }
+
+    GCW_EXPORT int gcw_get_psg_model()
+    {
+        return IsReady() ? g_core->GetAudio()->GetPSG()->chip_model() : 0;
+    }
+
     GCW_EXPORT int gcw_get_accurate_vdp_timing()
     {
         return IsReady() && g_core->GetVideo()->GetAccurateVramTiming() ? 1 : 0;

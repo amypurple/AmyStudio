@@ -1,5 +1,19 @@
 # Decision Ledger
 
+## GearColeco raster and PSG rebuild
+
+- 2026-12-27. Rebuilt the GearColeco 1.7.0 WASM core with Emscripten 4.0.10
+  from the supplied patched source. Register 7 splits active-picture scanlines
+  in the calibration ROM. Stock NTSC/PAL, F18A timing and custom timing match
+  their measured cycle budgets. Version 113 snapshots restore the fractional
+  raster phase and pending register changes for deterministic replay.
+- Attenuation 10 measures −20.03 dB. White noise measures −0.26 dB relative
+  to the test tone. Tone periods 6 through 8 oscillate in the SN76489 model.
+  The legacy PSG model reproduced the previous WASM samples, including on
+  replay from a version 112 snapshot. See the
+  [raster and PSG test](../../tools/test-gearcoleco-raster-psg.mjs) and the
+  [source build notes](../../tools/gearcoleco-wasm/README.md).
+
 ## VDP and VRAM races
 
 - 2026-12-26. The guarded VDP and VRAM runtime passed the

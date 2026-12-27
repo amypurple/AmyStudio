@@ -1,0 +1,595 @@
+--- a/src/Audio.cpp
++++ b/src/Audio.cpp
+@@ -68,6 +68,10 @@
+     //m_pBuffer->bass_freq(100);
+ 
+     m_pApu->output(m_pBuffer->center(), m_pBuffer->left(), m_pBuffer->right());
++    // Amy Studio: the SN76489 model measured against ADAMEm and a chip-rate
++    // reference is the default; Sms_Apu::chip_model_blargg restores the
++    // original Sms_Snd_Emu output sample for sample.
++    m_pApu->set_chip_model(Sms_Apu::chip_model_sn76489);
+     m_pApu->volume(0.6);
+ 
+     m_pSGMBuffer = new s16[GC_AUDIO_BUFFER_SIZE];
+--- a/src/audio/Sms_Apu.cpp
++++ b/src/audio/Sms_Apu.cpp
+@@ -28,6 +28,7 @@
+ 	outputs [3] = 0;
+ 	volume_reg = 0;
+ 	mute = false;
++	exact = false;
+ 	debug_buf = 0;
+ 	debug_last_amp = 0;
+ }
+@@ -54,8 +55,12 @@
+ 
+ void Sms_Square::run( blip_time_t time, blip_time_t end_time )
+ {
++    // Periods too short to render are held at their average level. The original
++    // limit is 128 (register values 0-8); the SN76489 model keeps 6-8 (18.6, 16.0
++    // and 14.0 kHz, below the 22.05 kHz Nyquist limit) as tones.
++    const int min_period = exact ? 80 : 128;
+     int amp = volume;
+-    if ( period > 128 )
++    if ( period > min_period )
+         amp = amp << 1 & -phase;
+ 
+     {
+@@ -82,7 +87,7 @@
+     {
+         if ( time < end_time )
+         {
+-            if ( !volume || period <= 128 ) // ignore 16kHz and higher
++            if ( !volume || period <= min_period ) // ignore tones above the limit
+             {
+                 // keep calculating phase
+                 int count = (end_time - time + period - 1) / period;
+@@ -127,6 +132,9 @@
+ 
+ void Sms_Noise::run( blip_time_t time, blip_time_t end_time )
+ {
++	// The original swings the noise 0..volume, half the 0..2*volume of a tone.
++	// The SN76489 model gives all four channels the same output swing.
++	const int volume = exact ? this->volume * 2 : this->volume;
+ 	int amp = (shifter & 1) ? 0 : volume;
+ 
+ 	{
+@@ -198,6 +206,8 @@
+ 	}
+ 	oscs [3] = &noise;
+ 	debug_enabled = false;
++	model_ = chip_model_blargg;
++	volume_ = 1.0;
+ 	
+ 	volume( 1.0 );
+ 	reset();
+@@ -209,7 +219,9 @@
+ 
+ void Sms_Apu::volume( double vol )
+ {
+-	vol *= 0.85 / (osc_count * 64 * 2);
++	volume_ = vol;
++	// full scale of the volume table: 64, or 1024 in the SN76489 model
++	vol *= 0.85 / (osc_count * (model_ == chip_model_sn76489 ? 1024 : 64) * 2);
+ 	square_synth.volume( vol );
+ 	noise.synth.volume( vol );
+ }
+@@ -332,6 +344,38 @@
+ 	64, 50, 39, 31, 24, 19, 15, 12, 9, 7, 5, 4, 3, 2, 1, 0
+ };
+ 
++// SN76489 model: 2 dB per step, 32767 * pow( 10, -0.1 * i ) scaled to a full
++// scale of 1024 (32767, 26028, 20675, 16422, 13045, 10362, 8231, 6568, 5193,
++// 4125, 3277, 2603, 2067, 1642, 1304, 0 divided by 32). Largest rounding
++// error 0.05 dB. 1024 rather than 32767 keeps Blip_Synth's impulse kernel
++// at full precision (a smaller unit makes volume_unit() shift the kernel).
++static short const volumes_exact [16] = {
++	1024, 813, 646, 513, 408, 324, 257, 205, 162, 129, 102, 81, 65, 51, 41, 0
++};
++
++int Sms_Apu::volume_for( int reg ) const
++{
++	return model_ == chip_model_sn76489 ? volumes_exact [reg & 15] : volumes [reg & 15];
++}
++
++void Sms_Apu::set_chip_model( int model )
++{
++	model = (model == chip_model_sn76489) ? chip_model_sn76489 : chip_model_blargg;
++	if ( model == model_ )
++		return;
++	model_ = model;
++	for ( int i = 0; i < osc_count; i++ )
++	{
++		oscs [i]->exact = (model == chip_model_sn76489);
++		oscs [i]->volume = volume_for( oscs [i]->volume_reg );
++		// amplitudes already in the buffers were written at the old scale
++		oscs [i]->last_amp = 0;
++		oscs [i]->debug_last_amp = 0;
++	}
++	treble_eq( blip_eq_t( model == chip_model_sn76489 ? 0.0 : -8.0 ) );
++	volume( volume_ );
++}
++
+ static int noise_period_index( const Sms_Noise& noise, const Sms_Square* squares, const int* noise_periods )
+ {
+ 	if ( noise.period == &squares [2].period )
+@@ -383,7 +427,7 @@
+ 	int index = (latch >> 5) & 3;
+ 	if ( latch & 0x10 )
+ 	{
+-		oscs [index]->volume = volumes [data & 15];
++		oscs [index]->volume = volume_for( data & 15 );
+ 		oscs [index]->volume_reg = data & 15;
+ 	}
+ 	else if ( index < 3 )
+@@ -458,6 +502,10 @@
+ 			period_index = 0;
+ 		noise.period = &noise_periods [period_index];
+ 	}
++
++	// the state holds table values of the model it was saved with
++	for ( int i = 0; i < osc_count; i++ )
++		oscs [i]->volume = volume_for( oscs [i]->volume_reg );
+ }
+ 
+ Sms_Apu_State Sms_Apu::GetState()
+--- a/src/audio/Sms_Apu.h
++++ b/src/audio/Sms_Apu.h
+@@ -35,6 +35,17 @@
+ 	
+ 	// Set treble equalization
+ 	void treble_eq( const blip_eq_t& );
++
++	// Chip model.
++	//   chip_model_blargg  : Sms_Snd_Emu as shipped: volume table in 64ths, noise at
++	//                        half the amplitude of a tone, tone periods 0-8 held as a
++	//                        constant level, -8 dB treble roll-off.
++	//   chip_model_sn76489 : exact 2 dB attenuation steps, noise as loud as a tone,
++	//                        only periods 0-5 (above the 22.05 kHz output Nyquist
++	//                        limit) held as a constant level, flat treble.
++	enum { chip_model_blargg = 0, chip_model_sn76489 = 1 };
++	void set_chip_model( int model );
++	int chip_model() const { return model_; }
+ 	
+ 	// Outputs can be assigned to a single buffer for mono output, or to three
+ 	// buffers for stereo output (using Stereo_Buffer to do the mixing).
+@@ -96,8 +107,11 @@
+ 	Blip_Buffer debug_bufs [osc_count];
+ 	Blip_Synth<blip_med_quality,1> debug_synth;
+ 	bool        debug_enabled;
++	int         model_;
++	double      volume_;
+ 	
+ 	void run_until( blip_time_t );
++	int  volume_for( int reg ) const;
+ };
+ 
+ inline void Sms_Apu::output( Blip_Buffer* b ) { output( b, b, b ); }
+--- a/src/audio/Sms_Oscs.h
++++ b/src/audio/Sms_Oscs.h
+@@ -17,6 +17,7 @@
+ 	int volume;
+ 	int volume_reg;
+ 	bool mute;
++	bool exact; // SN76489 measured model (see Sms_Apu::set_chip_model)
+ 	Blip_Buffer* debug_buf;
+ 	int debug_last_amp;
+ 	
+--- a/src/definitions.h
++++ b/src/definitions.h
+@@ -142,7 +142,7 @@
+ #define GC_AUDIO_QUEUE_SIZE 1792
+ 
+ #define GC_SAVESTATE_MAGIC 0x09200902
+-#define GC_SAVESTATE_VERSION 112
++#define GC_SAVESTATE_VERSION 113
+ #define GC_SAVESTATE_MIN_VERSION 100
+ #define GC_SAVESTATE_VERSION_V1 1
+ #define GC_LIBRETRO_SAVESTATE_SIZE_COLECOVISION 0x3A000
+--- a/src/TMS9918A.cpp
++++ b/src/TMS9918A.cpp
+@@ -53,6 +53,15 @@
+     m_PendingVramData = 0;
+     m_iPendingVramCycles = 0;
+     m_iDroppedVramAccesses = 0;
++    m_iTimingProfile = TimingStock;
++    m_iCustomLineCyclesQ16 = 0;
++    m_iLineCyclesQ16 = GC_CYCLES_PER_LINE << 16;
++    m_bHalfLineFrame = false;
++    m_iLineLength = GC_CYCLES_PER_LINE;
++    m_iLineFraction = 0;
++    m_iRegisterChangeCount = 0;
++    m_bMidLineEffects = true;
++    m_iMidLineOffset = 0;
+     m_Overscan = OverscanDisabled;
+ 
+     for (int i = 0; i < 48; i++)
+@@ -194,6 +203,10 @@
+ 
+     m_iCycleCounter = 0;
+     m_iRenderLine = 0;
++    m_iRegisterChangeCount = 0;
++    m_iLineFraction = 0;
++    ApplyTimingProfile();
++    m_iLineLength = NextLineLength();
+ 
+     for (int i = 0; i < (GC_MAX_SPRITES * 4); i++)
+         m_SpriteAttribLatch[i] = 0;
+@@ -215,6 +228,18 @@
+     AdvancePendingVramAccess(clockCycles);
+     m_iCycleCounter += clockCycles;
+ 
++    // The core runs an OUT instruction, with its port write, before it is
++    // timed here. The chip latches the byte at the end of the I/O cycle, which
++    // is the end of the instruction: that is the cycle counted now.
++    for (int i = 0; i < m_iRegisterChangeCount; i++)
++    {
++        if (!m_RegisterChanges[i].placed)
++        {
++            m_RegisterChanges[i].cycle = m_iCycleCounter;
++            m_RegisterChanges[i].placed = true;
++        }
++    }
++
+     ///// VINT /////
+     if (m_iRenderLine == GC_RESOLUTION_HEIGHT)
+     {
+@@ -246,12 +271,27 @@
+     if (!m_LineEvents.render && (m_iCycleCounter >= m_Timing[TIMING_RENDER]))
+     {
+         m_LineEvents.render = true;
+-        ScanLine(m_iRenderLine);
++        if (m_iRegisterChangeCount > 0)
++            ScanLineWithRegisterChanges(m_iRenderLine);
++        else
++            ScanLine(m_iRenderLine);
+     }
+ 
+     ///// END OF LINE /////
+-    if (m_iCycleCounter >= GC_CYCLES_PER_LINE)
+-    {
++    if (m_iCycleCounter >= m_iLineLength)
++    {
++        // Writes completed after this line was drawn belong to the next one
++        // if they fall inside its picture, counted from its start.
++        int kept = 0;
++        for (int i = 0; i < m_iRegisterChangeCount; i++)
++        {
++            RegisterChange change = m_RegisterChanges[i];
++            change.cycle -= m_iLineLength;
++            if (change.placed && (change.cycle > 0))
++                m_RegisterChanges[kept++] = change;
++        }
++        m_iRegisterChangeCount = kept;
++
+         LatchSpriteAttributes();
+         if (m_iRenderLine == GC_RESOLUTION_HEIGHT)
+             return_vblank = true;
+@@ -259,7 +299,8 @@
+         m_iRenderLine %= m_iLinesPerFrame;
+         if (m_iRenderLine == 0)
+             TraceVDPEvent(TRACE_VDP_FRAME);
+-        m_iCycleCounter -= GC_CYCLES_PER_LINE;
++        m_iCycleCounter -= m_iLineLength;
++        m_iLineLength = NextLineLength();
+         m_LineEvents.vint = false;
+         m_LineEvents.render = false;
+         m_LineEvents.display = false;
+@@ -344,6 +385,14 @@
+                 bool old_nmi = IsSetBit(m_VdpRegister[1], 5);
+                 u8 masks[8] = { 0x03, 0xFB, 0x0F, 0xFF, 0x07, 0x7F, 0x07, 0xFF };
+                 u8 reg = control & 0x07;
++                if ((reg == 7) && m_bMidLineEffects && (m_VdpRegister[7] != data) &&
++                    (m_iRegisterChangeCount < kMaxRegisterChanges))
++                {
++                    RegisterChange& change = m_RegisterChanges[m_iRegisterChangeCount++];
++                    change.cycle = m_iCycleCounter;
++                    change.old_value = m_VdpRegister[7];
++                    change.placed = false;
++                }
+                 m_VdpRegister[reg] = data & masks[reg];
+ 
+                 if (reg < 2)
+@@ -514,6 +563,139 @@
+     }
+ }
+ 
++// Draw a line during which register 7 (text colours and backdrop) was written.
++// Each stretch of the line gets the value the register had when the beam was
++// there. Pixel x of the 256-pixel picture is scanned at cycle (x + 2) * L / 342
++// of this class's line, L being the line length: a line is 342 pixel clocks,
++// and the picture starts 2 pixel clocks after the cycle counter wraps (the
++// same line phase as the VRAM access slot table above: tick = cycle * 6 + 250,
++// picture from tick 258 on, 4 ticks to a pixel).
++void TMS9918A::ScanLineWithRegisterChanges(int line)
++{
++    if (line >= GC_RESOLUTION_HEIGHT)
++    {
++        m_iRegisterChangeCount = 0;
++        return;
++    }
++
++    u16 composed[GC_RESOLUTION_WIDTH];
++    u16* frame_line = m_pFrameBuffer + (line * GC_RESOLUTION_WIDTH);
++    const u8 final_value = m_VdpRegister[7];
++    int from = 0;
++
++    for (int i = 0; i <= m_iRegisterChangeCount; i++)
++    {
++        int to = GC_RESOLUTION_WIDTH;
++        u8 value = final_value;
++
++        if (i < m_iRegisterChangeCount)
++        {
++            const RegisterChange& change = m_RegisterChanges[i];
++            int cycle = change.placed ? change.cycle : m_iCycleCounter;
++            long long x = ((long long)cycle * 342 * 65536) / m_iLineCyclesQ16 - 2 + m_iMidLineOffset;
++            to = (x < 0) ? 0 : ((x > GC_RESOLUTION_WIDTH) ? GC_RESOLUTION_WIDTH : (int)x);
++            value = change.old_value;
++        }
++
++        if (to > from)
++        {
++            m_VdpRegister[7] = value;
++            ScanLine(line);
++            for (int x = from; x < to; x++)
++                composed[x] = frame_line[x];
++            from = to;
++        }
++    }
++
++    m_VdpRegister[7] = final_value;
++    for (int x = 0; x < GC_RESOLUTION_WIDTH; x++)
++        frame_line[x] = composed[x];
++
++    // Writes still to be placed belong to the instruction being timed now.
++    int kept = 0;
++    for (int i = 0; i < m_iRegisterChangeCount; i++)
++    {
++        if (!m_RegisterChanges[i].placed)
++            m_RegisterChanges[kept++] = m_RegisterChanges[i];
++    }
++    m_iRegisterChangeCount = kept;
++}
++
++void TMS9918A::SetTimingProfile(int profile, int line_cycles_q16)
++{
++    m_iTimingProfile = ((profile == TimingF18A) || (profile == TimingCustom)) ? profile : TimingStock;
++    m_iCustomLineCyclesQ16 = line_cycles_q16;
++    ApplyTimingProfile();
++}
++
++int TMS9918A::GetTimingProfile() const
++{
++    return m_iTimingProfile;
++}
++
++int TMS9918A::GetLineCyclesQ16() const
++{
++    return m_iLineCyclesQ16;
++}
++
++// Cycles per frame times 256.
++int TMS9918A::GetFrameCyclesQ8() const
++{
++    long long half_lines = (long long)m_iLinesPerFrame * 2 + (m_bHalfLineFrame ? 1 : 0);
++    return (int)(((long long)m_iLineCyclesQ16 * half_lines / 2) >> 8);
++}
++
++void TMS9918A::SetMidLineRegisterEffects(bool enabled, int offset_pixels)
++{
++    m_bMidLineEffects = enabled;
++    m_iMidLineOffset = offset_pixels;
++    if (!enabled)
++        m_iRegisterChangeCount = 0;
++}
++
++bool TMS9918A::GetMidLineRegisterEffects() const
++{
++    return m_bMidLineEffects;
++}
++
++// Stock: 342 pixel clocks of 10.738635 MHz / 2 are exactly 228 cycles of the
++// 3.579545 MHz CPU clock. F18A V1.9: one line is two VGA lines of 794 clocks
++// of 25 MHz, 63.52 us or 227.3727 CPU cycles, and a frame is 525 VGA lines,
++// 262.5 lines (f18a_vga_cont_640_60.vhd). The F18A draws 60 Hz only.
++void TMS9918A::ApplyTimingProfile()
++{
++    const int stock = GC_CYCLES_PER_LINE << 16;
++    const int minimum = 224 << 16;  // the line events of this class go up to cycle 220
++    const int maximum = 400 << 16;
++
++    m_bHalfLineFrame = false;
++    m_iLineCyclesQ16 = stock;
++
++    if ((m_iTimingProfile == TimingF18A) && !m_bPAL)
++    {
++        m_iLineCyclesQ16 = 14901098;    // 227.3727 * 65536
++        m_bHalfLineFrame = true;
++    }
++    else if ((m_iTimingProfile == TimingCustom) && (m_iCustomLineCyclesQ16 >= minimum) &&
++        (m_iCustomLineCyclesQ16 <= maximum))
++    {
++        m_iLineCyclesQ16 = m_iCustomLineCyclesQ16;
++    }
++}
++
++// Length in whole cycles of the line that starts now. The last line of an
++// F18A frame is half a line longer.
++int TMS9918A::NextLineLength()
++{
++    int q16 = m_iLineCyclesQ16;
++    if (m_bHalfLineFrame && (m_iRenderLine == (m_iLinesPerFrame - 1)))
++        q16 += q16 / 2;
++    m_iLineFraction += q16 & 0xFFFF;
++    int length = (q16 >> 16) + (m_iLineFraction >> 16);
++    m_iLineFraction &= 0xFFFF;
++    return length;
++}
++
+ void TMS9918A::LatchSpriteAttributes()
+ {
+     u16 sprite_attribute_addr = (m_VdpRegister[5] & 0x7F) << 7;
+@@ -1040,11 +1222,24 @@
+     stream.write(reinterpret_cast<const char*> (&m_Timing), sizeof(m_Timing));
+     stream.write(reinterpret_cast<const char*> (&m_bDisplayEnabled), sizeof(m_bDisplayEnabled));
+     stream.write(reinterpret_cast<const char*> (&m_bSpriteOvrRequest), sizeof(m_bSpriteOvrRequest));
++    stream.write(reinterpret_cast<const char*> (&m_iLineCyclesQ16), sizeof(m_iLineCyclesQ16));
++    stream.write(reinterpret_cast<const char*> (&m_bHalfLineFrame), sizeof(m_bHalfLineFrame));
++    stream.write(reinterpret_cast<const char*> (&m_iLineLength), sizeof(m_iLineLength));
++    stream.write(reinterpret_cast<const char*> (&m_iLineFraction), sizeof(m_iLineFraction));
++    stream.write(reinterpret_cast<const char*> (&m_bMidLineEffects), sizeof(m_bMidLineEffects));
++    stream.write(reinterpret_cast<const char*> (&m_iMidLineOffset), sizeof(m_iMidLineOffset));
++    stream.write(reinterpret_cast<const char*> (&m_iRegisterChangeCount), sizeof(m_iRegisterChangeCount));
++    for (int i = 0; i < kMaxRegisterChanges; i++)
++    {
++        const RegisterChange change = (i < m_iRegisterChangeCount) ? m_RegisterChanges[i] : RegisterChange{};
++        stream.write(reinterpret_cast<const char*> (&change.cycle), sizeof(change.cycle));
++        stream.write(reinterpret_cast<const char*> (&change.old_value), sizeof(change.old_value));
++        stream.write(reinterpret_cast<const char*> (&change.placed), sizeof(change.placed));
++    }
+ }
+ 
+ void TMS9918A::LoadState(std::istream& stream, u32 version)
+ {
+-    UNUSED(version);
+     stream.read(reinterpret_cast<char*> (m_pInfoBuffer), GC_RESOLUTION_WIDTH * GC_LINES_PER_FRAME_PAL);
+     stream.read(reinterpret_cast<char*> (m_pVdpVRAM), 0x4000);
+     stream.read(reinterpret_cast<char*> (&m_bFirstByteInSequence), sizeof(m_bFirstByteInSequence));
+@@ -1066,6 +1261,37 @@
+     // flight; discard one rather than replaying a request from the old state.
+     m_bPendingVramAccess = false;
+     m_iPendingVramCycles = 0;
++    // Keep the selected profile. Reuse saved raster phase only when its geometry matches.
++    ApplyTimingProfile();
++    m_iLineFraction = 0;
++    m_iLineLength = NextLineLength();
++    m_iRegisterChangeCount = 0;
++    if (version >= 113)
++    {
++        int line_cycles_q16 = 0, line_length = 0, line_fraction = 0, offset = 0, count = 0;
++        bool half_line = false, mid_line = false;
++        stream.read(reinterpret_cast<char*> (&line_cycles_q16), sizeof(line_cycles_q16));
++        stream.read(reinterpret_cast<char*> (&half_line), sizeof(half_line));
++        stream.read(reinterpret_cast<char*> (&line_length), sizeof(line_length));
++        stream.read(reinterpret_cast<char*> (&line_fraction), sizeof(line_fraction));
++        stream.read(reinterpret_cast<char*> (&mid_line), sizeof(mid_line));
++        stream.read(reinterpret_cast<char*> (&offset), sizeof(offset));
++        stream.read(reinterpret_cast<char*> (&count), sizeof(count));
++        for (RegisterChange& change : m_RegisterChanges)
++        {
++            stream.read(reinterpret_cast<char*> (&change.cycle), sizeof(change.cycle));
++            stream.read(reinterpret_cast<char*> (&change.old_value), sizeof(change.old_value));
++            stream.read(reinterpret_cast<char*> (&change.placed), sizeof(change.placed));
++        }
++        if (stream && line_cycles_q16 == m_iLineCyclesQ16 && half_line == m_bHalfLineFrame
++            && line_length >= 224 && line_length <= 600 && line_fraction >= 0 && line_fraction <= 0xFFFF)
++        {
++            m_iLineLength = line_length;
++            m_iLineFraction = line_fraction;
++            if (mid_line && m_bMidLineEffects && offset == m_iMidLineOffset && count >= 0 && count <= kMaxRegisterChanges)
++                m_iRegisterChangeCount = count;
++        }
++    }
+ }
+ 
+ bool TMS9918A::IsF18AHardware() const
+--- a/src/TMS9918A.h
++++ b/src/TMS9918A.h
+@@ -63,6 +63,12 @@
+     void SetAccurateVramTiming(bool enabled);
+     bool GetAccurateVramTiming() const;
+     u32 GetDroppedVramAccessCount() const;
++    void SetTimingProfile(int profile, int line_cycles_q16 = 0);
++    int GetTimingProfile() const;
++    int GetLineCyclesQ16() const;
++    int GetFrameCyclesQ8() const;
++    void SetMidLineRegisterEffects(bool enabled, int offset_pixels = 0);
++    bool GetMidLineRegisterEffects() const;
+     int GetScreenWidth() const;
+     int GetScreenHeight() const;
+ 
+@@ -70,6 +76,9 @@
+     INLINE void TraceVDPEvent(u8 event, u8 reg = 0xFF, u8 raw = 0, int sprite = 0xFF, int auxiliary = 0);
+     void LogVDPEvent(u8 event, u8 reg, u8 raw, int sprite, int auxiliary);
+     void ScanLine(int line);
++    void ScanLineWithRegisterChanges(int line);
++    void ApplyTimingProfile();
++    int NextLineLength();
+     void LatchSpriteAttributes();
+     INLINE u16 ResolveBackdropColor() const;
+     void RenderBackground(int line);
+@@ -127,6 +136,28 @@
+     int m_iPendingVramCycles;
+     u32 m_iDroppedVramAccesses;
+ 
++    // Line length. m_iLineLength is the length of the line being scanned, in
++    // whole cycles; the fraction of m_iLineCyclesQ16 is carried from line to line.
++    int m_iTimingProfile;
++    int m_iCustomLineCyclesQ16;
++    int m_iLineCyclesQ16;
++    bool m_bHalfLineFrame;
++    int m_iLineLength;
++    int m_iLineFraction;
++
++    // Register 7 writes whose place on the line is still needed for drawing.
++    enum { kMaxRegisterChanges = 16 };
++    struct RegisterChange
++    {
++        int cycle;      // cycle of the line at which the write is complete
++        u8 old_value;   // register 7 before the write
++        bool placed;    // false until the instruction that wrote it has been timed
++    };
++    RegisterChange m_RegisterChanges[kMaxRegisterChanges];
++    int m_iRegisterChangeCount;
++    bool m_bMidLineEffects;
++    int m_iMidLineOffset;
++
+     u16 m_palette_565_rgb[16];
+     u16 m_palette_555_rgb[16];
+     u16 m_palette_565_bgr[16];
+--- a/src/Video.h
++++ b/src/Video.h
+@@ -84,6 +84,42 @@
+     {
+         return 0;
+     }
++
++    // Video timing profile: how long a scanline and a frame are, in CPU cycles.
++    enum TimingProfile
++    {
++        TimingStock = 0,    // TMS9918A/9928A/9929A: 228 cycles a line, 262 or 313 lines
++        TimingF18A = 1,     // F18A V1.9 VGA signal: 227.3727 cycles a line, 262.5 lines (60 Hz only)
++        TimingCustom = 2    // line length given by the caller
++    };
++    virtual void SetTimingProfile(int profile, int line_cycles_q16 = 0)
++    {
++        UNUSED(profile);
++        UNUSED(line_cycles_q16);
++    }
++    virtual int GetTimingProfile() const
++    {
++        return TimingStock;
++    }
++    virtual int GetLineCyclesQ16() const
++    {
++        return GC_CYCLES_PER_LINE << 16;
++    }
++    virtual int GetFrameCyclesQ8() const
++    {
++        return 0;
++    }
++    // A write to register 7 shows from the pixel the beam has reached instead
++    // of on the whole line. offset_pixels moves that point (calibration).
++    virtual void SetMidLineRegisterEffects(bool enabled, int offset_pixels = 0)
++    {
++        UNUSED(enabled);
++        UNUSED(offset_pixels);
++    }
++    virtual bool GetMidLineRegisterEffects() const
++    {
++        return false;
++    }
+     virtual bool IsF18AUnlocked() const
+     {
+         return false;

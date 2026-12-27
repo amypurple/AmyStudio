@@ -25,6 +25,26 @@ To reproduce the core with realistic TMS9918A timing, FujiNet and CVOS UART:
    `tools/gearcoleco-wasm/cvos-link-uart.patch` from the GearColeco source root.
 3. Run `tools/build-gearcoleco-wasm.ps1` with Emscripten 4.0.10.
 
+The current build uses Amy Studio's prepared 1.7.0 source tree, including its
+ADAM, speech, FujiNet, and CVOS changes. Apply
+`gearcoleco-1.7.0-raster-psg.patch` from the root of the prepared source
+snapshot that predates the raster and PSG update, then run the build script.
+The patch covers the emulator source. Amy Studio's build script and WASM
+bridge in this directory already expose the timing and PSG controls.
+
+The stock raster profile uses 228 cycles per line. The NTSC F18A timing
+profile uses about 227.3727 cycles per line with a half-line frame extension.
+Register 7 writes can change the active picture partway through a scanline.
+Version 113 snapshots preserve raster phase and pending register changes
+when replaying with the same timing and offset settings.
+
+The default SN76489 model uses 2 dB attenuation steps, full-level noise and
+the original hardware's short tone periods 6 through 8. The `blargg` model
+retains the previous waveform. The TV output mix remains a separate setting.
+Run `node tools/test-gearcoleco-raster-psg.mjs` for the timing, rewind and PSG
+checks. Pass the calibration cartridge `raster-cal2.rom` as an argument to
+include the screen-space backdrop edge check.
+
 The patch adds an opt-in single-request TMS9918A VRAM slot model and raises the
 Blip_Buffer resampling ratio from 16 to 20 fractional bits. The latter reduces
 the effective 44.1 kHz error from 22.05 to 1.56 samples per second without

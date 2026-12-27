@@ -3,7 +3,7 @@ import { FujiNetTestServer } from "./fujinetTestServer.js";
 import { createColecoTvMix } from "./colecoTvMix.js?v=20261125";
 
 const DEFAULT_MODULE_URL = new URL(
-  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261219-cvos-uart",
+  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261227-raster-psg",
   import.meta.url
 );
 
@@ -458,6 +458,66 @@ export class GearcolecoTestCore {
     if (this.module._gcw_set_accurate_vdp_timing(enabled ? 1 : 0) !== 1) {
       throw new Error("GearColeco could not configure realistic VDP timing.");
     }
+  }
+
+  // Video timing profile: "stock" (TMS9918A, 228 cycles a line, 262/313 lines),
+  // "f18a" (F18A V1.9: 227.3727 cycles a line, 262.5 lines), or a number of
+  // CPU cycles per line (224 to 400), for example 227.5.
+  setVideoTiming(profile) {
+    this.assertAlive();
+    let code;
+    let q16 = 0;
+    if (typeof profile === "number") {
+      code = 2;
+      q16 = Math.round(profile * 65536);
+    } else {
+      code = { stock: 0, tms9918a: 0, f18a: 1 }[String(profile).toLowerCase()];
+    }
+    if (!Number.isInteger(code) || this.module._gcw_set_video_timing(code, q16) !== 1) {
+      throw new RangeError(`Unknown video timing '${profile}'.`);
+    }
+  }
+
+  getVideoTiming() {
+    this.assertAlive();
+    const pointer = this.module._malloc(16);
+    try {
+      if (this.module._gcw_get_video_timing(pointer, 4) !== 4) {
+        throw new Error("GearColeco could not report the video timing.");
+      }
+      const words = new Uint32Array(this.module.HEAPU8.buffer, pointer, 4);
+      return {
+        profile: ["stock", "f18a", "custom"][words[0]],
+        cyclesPerLine: words[1] / 65536,
+        cyclesPerFrame: words[2] / 256,
+        midLineRegisterEffects: words[3] === 1,
+      };
+    } finally {
+      this.module._free(pointer);
+    }
+  }
+
+  // VDP register 7 written while a picture line is scanned shows from the
+  // pixel the beam has reached (default) or, when disabled, on whole lines.
+  setMidLineRegisterEffects(enabled, offsetPixels = 0) {
+    this.assertAlive();
+    if (this.module._gcw_set_midline_register_effects(enabled ? 1 : 0, offsetPixels | 0) !== 1) {
+      throw new RangeError("GearColeco could not configure mid-line register effects.");
+    }
+  }
+
+  // PSG chip model: "sn76489" (default) or "blargg" (the original output).
+  setPsgModel(model) {
+    this.assertAlive();
+    const code = typeof model === "number" ? model : { blargg: 0, original: 0, sn76489: 1 }[String(model).toLowerCase()];
+    if (!Number.isInteger(code) || this.module._gcw_set_psg_model(code) !== 1) {
+      throw new RangeError(`Unknown PSG model '${model}'.`);
+    }
+  }
+
+  getPsgModel() {
+    this.assertAlive();
+    return this.module._gcw_get_psg_model() === 1 ? "sn76489" : "blargg";
   }
 
   getAccurateVdpTiming() {

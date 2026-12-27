@@ -19,6 +19,8 @@ assert.equal(build.status, 0, build.stderr || build.stdout);
 
 const bios = readFileSync(join(root, "studio/bios/colecovision.rom"));
 const rom = readFileSync(romPath);
+// Enter the fixture directly; the OS7 title screen can wait for input.
+rom.set([0x55, 0xaa], 0);
 
 function rms(samples) {
   return Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
