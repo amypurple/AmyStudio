@@ -1,5 +1,22 @@
 # Decision Ledger
 
+## Fast VRAM transfers in proved display-off windows
+
+Patch 0014 replaces eligible OS7 transfers with shared fast routines when
+the compiler proves both the display and VDP NMI are off. It changes 778
+of 907 assembled Off ROMs, adding 17,603 bytes in total. The most common
+increases are 19, 24 and 15 bytes because the first eligible startup
+transfer links a helper. The five-profile trace matched 2,965 port
+accesses and reduced the measured window from 132,889 to 76,351 cycles.
+
+MUTE POINT 32K is byte-identical across the change, and three actual
+cue-following runs matched. UNDERFOOT v0.3b adds 15 bytes and v0.3.1 adds 24.
+The unpinned bots diverge because title timing advances the game's random
+sequence. With OS7 RNG pinned, v0.3b matches its baseline exactly, while
+v0.3.1 matches score, catches, strikes and level and finishes two frames
+earlier. The final Off audit passed 908 entries, including the separately
+validated MegaCart project.
+
 ## Amy language tiers and raw forms
 
 Integrated Claude's repairs, machine-level controls and beginner diagnostics
