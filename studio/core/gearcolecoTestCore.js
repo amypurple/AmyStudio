@@ -3,7 +3,7 @@ import { FujiNetTestServer } from "./fujinetTestServer.js";
 import { createColecoTvMix } from "./colecoTvMix.js?v=20261125";
 
 const DEFAULT_MODULE_URL = new URL(
-  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261227-raster-psg",
+  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261227-core-assets",
   import.meta.url
 );
 
@@ -74,11 +74,17 @@ export class GearcolecoTestCore {
   }
 
   static async create({ seed = 0, moduleUrl = DEFAULT_MODULE_URL } = {}) {
-    const imported = await import(moduleUrl.href || String(moduleUrl));
+    const loaderUrl = new URL(moduleUrl, import.meta.url);
+    const imported = await import(loaderUrl.href);
     const factory = imported.default;
     const module = await factory({
       locateFile(path) {
-        return new URL(path, moduleUrl).href;
+        const assetUrl = new URL(path, loaderUrl);
+        // Generated JS and WASM must use the same browser cache version.
+        if (assetUrl.protocol === "https:" || assetUrl.protocol === "http:") {
+          assetUrl.search = loaderUrl.search;
+        }
+        return assetUrl.href;
       }
     });
     if (module._gcw_create(seed >>> 0) !== 1) {
