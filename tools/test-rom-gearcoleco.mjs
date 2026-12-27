@@ -20,6 +20,7 @@ const options = {
   traceOutput: null,
   inputs: [],
   checkpoint: null,
+  checkpointSettleFrames: 0,
   listTools: false
 };
 const args = process.argv.slice(2);
@@ -37,6 +38,7 @@ for (let index = 0; index < args.length; index += 1) {
   else if (arg === "--trace-output") options.traceOutput = resolve(args[++index] || "");
   else if (arg === "--input") options.inputs.push(args[++index] || "");
   else if (arg === "--checkpoint") options.checkpoint = args[++index] || "";
+  else if (arg === "--checkpoint-settle-frames") options.checkpointSettleFrames = Number(args[++index]);
   else if (arg === "--list-tools") options.listTools = true;
   else throw new Error(`Unknown argument: ${arg}`);
 }
@@ -46,6 +48,10 @@ if (!Number.isInteger(options.frames) || options.frames < 0) throw new Error("--
 if (options.symbols && !existsSync(options.symbols)) throw new Error(`Symbol file not found: ${options.symbols}`);
 if ((options.expectBytes.length || options.checkpoint) && !options.symbols) throw new Error("--expect-byte and --checkpoint require --symbols.");
 if (options.checkpoint && !/^[A-Za-z][A-Za-z0-9_]*$/.test(options.checkpoint)) throw new Error("--checkpoint requires an Amy checkpoint identifier.");
+if (!Number.isInteger(options.checkpointSettleFrames) || options.checkpointSettleFrames < 0 ||
+    (options.checkpointSettleFrames && !options.checkpoint)) {
+  throw new Error("--checkpoint-settle-frames requires a non-negative integer and a checkpoint.");
+}
 if (options.updateBaseline && !options.visualBaseline) throw new Error("--update-baseline requires --visual-baseline.");
 if (options.visualBaseline && !options.updateBaseline && !existsSync(options.visualBaseline)) throw new Error(`Visual baseline not found: ${options.visualBaseline}`);
 if (!Number.isInteger(options.traceLastFrames) || options.traceLastFrames < 0 || options.traceLastFrames > options.frames) throw new Error("--trace-last-frames must be between 0 and --frames.");
@@ -219,6 +225,14 @@ try {
     }
     if (checkpoint && !checkpoint.hit) {
       throw new Error(`Checkpoint ${checkpoint.symbol} was not reached within ${options.frames} frames.`);
+    }
+    if (options.checkpointSettleFrames) {
+      // An instruction breakpoint can stop while the current raster is incomplete.
+      await client.callTool("remove_breakpoint", { address: checkpoint.address, memory_area: "rom_ram" });
+      for (let frame = 0; frame < options.checkpointSettleFrames; frame += 1) {
+        await client.callTool("debug_step_frame");
+        framesRun += 1;
+      }
     }
     if (options.traceLastFrames) {
       trace = normalizeGearcolecoTraceLog(await client.callTool("get_trace_log", { start: 0, count: 1000 }));

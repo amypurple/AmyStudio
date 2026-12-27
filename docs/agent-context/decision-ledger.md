@@ -1,5 +1,14 @@
 # Decision Ledger
 
+## Warrior DAN2 prompt screenshot
+
+The Balanced Warrior ROM, prompt VRAM, VDP registers and partial screenshot
+match before and after the inline ASM EQU fix. The symbolic checkpoint stops
+mid-raster. The prompt test now confirms the checkpoint, removes its
+breakpoint and advances two frame steps before taking the screenshot, so
+the baseline captures a complete frame. The fire-to-image test still
+captures at its original checkpoint.
+
 ## Inline ASM EQU conditionals
 
 Amy leaves inline assembler conditionals for the assembler to resolve.

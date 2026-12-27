@@ -28,6 +28,7 @@ for (const test of selected) {
   for (const [symbol, value] of Object.entries(test.expectBytes || {})) args.push("--expect-byte", `${symbol}=${value}`);
   for (const input of test.inputs || []) args.push("--input", `${input.frame}:${input.player || 1}:${input.button}:${input.action || "press_and_release"}`);
   if (test.checkpoint) args.push("--checkpoint", test.checkpoint);
+  if (test.checkpointSettleFrames) args.push("--checkpoint-settle-frames", String(test.checkpointSettleFrames));
   if (test.screenshot) args.push("--screenshot", resolve(outputDir, test.screenshot));
   if (test.visualBaseline) args.push("--visual-baseline", resolve(repoRoot, test.visualBaseline));
   run(args);
