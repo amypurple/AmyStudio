@@ -3,7 +3,7 @@ import { FujiNetTestServer } from "./fujinetTestServer.js";
 import { createColecoTvMix } from "./colecoTvMix.js?v=20261125";
 
 const DEFAULT_MODULE_URL = new URL(
-  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261227-gearcoleco183",
+  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261227-crt-persistence",
   import.meta.url
 );
 
@@ -524,6 +524,18 @@ export class GearcolecoTestCore {
   getPsgModel() {
     this.assertAlive();
     return this.module._gcw_get_psg_model() === 1 ? "sn76489" : "blargg";
+  }
+
+  setGraphics2PatternMask(enabled) {
+    this.assertAlive();
+    if (this.module._gcw_set_graphics2_pattern_mask(enabled ? 1 : 0) !== 1) {
+      throw new Error("GearColeco could not configure the Graphics II pattern mask.");
+    }
+  }
+
+  getGraphics2PatternMask() {
+    this.assertAlive();
+    return this.module._gcw_get_graphics2_pattern_mask() === 1;
   }
 
   getAccurateVdpTiming() {

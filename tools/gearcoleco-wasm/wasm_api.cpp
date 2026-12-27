@@ -991,6 +991,23 @@ extern "C"
         return 1;
     }
 
+    // Graphics II: the low five bits of VDP register 3 also mask the pattern
+    // table, as on the real chip (enabled, the default), or the colour table
+    // only as GearColeco draws it upstream. Applies to the selected video chip:
+    // call it after gcw_set_video_chip.
+    GCW_EXPORT int gcw_set_graphics2_pattern_mask(int enabled)
+    {
+        if (!IsReady())
+            return 0;
+        g_core->GetVideo()->SetGraphics2PatternMask(enabled != 0);
+        return 1;
+    }
+
+    GCW_EXPORT int gcw_get_graphics2_pattern_mask()
+    {
+        return (IsReady() && g_core->GetVideo()->GetGraphics2PatternMask()) ? 1 : 0;
+    }
+
     // PSG chip model: 0 original Sms_Snd_Emu, 1 SN76489 (exact 2 dB steps, noise
     // as loud as a tone, periods 6-8 as tones, flat treble; the default).
     GCW_EXPORT int gcw_set_psg_model(int model)

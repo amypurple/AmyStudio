@@ -37,6 +37,18 @@ The Amy Studio CRT view consequently applies these operations in order:
 
 The last three effects are visual approximations. They must never alter the emulator framebuffer, VRAM, debugger hashes or deterministic tests.
 
+## CRT persistence
+
+A CRT television, with the eye behind it, mixes pictures that alternate every frame: the two phases of a `120 colors on` picture, sprites drawn on alternate frames, raster colours that move one line a frame. A flat monitor shows each frame alone. The emulator's **Persistence** setting (quick settings, beside Zoom; remembered in the browser) puts that mix back:
+
+- **Off** (default): each frame is drawn as it is.
+- **Two-frame average**: each frame is shown mixed half and half with the frame before it. Two alternating pictures become one steady picture, their exact 50/50 mix. A moving object leaves one ghost at its previous place.
+- **Decay**: each frame is mixed with what was *shown* before, so the picture fades like phosphor. Trails are longer, and two alternating pictures keep some flicker (two thirds of one, one third of the other).
+
+The mix is made in linear light, not on the encoded values: a tube adds light. Full red alternating with full blue gives `#BC00BC`, not `#800080`. A picture that does not change is drawn exactly as with the setting off.
+
+It is a display effect in `studio/core/framePersistence.js`, applied when the recorder draws the raw screen (the CRT view takes its picture from there, so it shows the mix too, before its own phosphor decay). It never alters the emulator framebuffer, the PNG capture of the raw screen, AVI/GIF export, debugger hashes or deterministic tests. What it is not: a real tube's phosphor fades within a few milliseconds, well inside one frame; the mixing of two frames happens in the eye. Motion therefore smears here more than on a television. Test: `node tools/test-frame-persistence.mjs`.
+
 ## Early Clock is not CRT overscan
 
 Sprite attribute colour bit 7 is `EC`, the TMS9918A **Early Clock** bit. It moves that sprite 32 active pixels to the left. It exists so a sprite can enter or leave the left side smoothly despite the unsigned 0-255 X coordinate. Pixels shifted before active X=0 are clipped; they do not become visible in the border merely because an emulator or television exposes more overscan.

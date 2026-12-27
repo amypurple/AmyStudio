@@ -1,0 +1,247 @@
+From 548d4718b3e70e3492f4c357efd82c41a8e98714 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 13:12:51 -0500
+Subject: [PATCH] VDP: Graphics II pattern table masked by the low five bits of
+ register 3
+
+On the real TMS9918A/9928A/9929A in Graphics II the low five bits of
+register 3 (the colour table mask) also mask the character number in the
+pattern table address (openMSX VDP::updatePatternBase, vdpHasPatColMirroring).
+The F18A copies it (f18a_tiles.vhd: ptrn_addr_s uses gm2_colr_mask2_s).
+A program that selects Graphics II and leaves register 3 at $80 therefore
+shows only the patterns of characters 0-7: a blank screen on a console,
+a normal one in GearColeco until now. Register 3 = $FF, $9F or $7F (all
+five bits set) is not affected, whatever register 4 selects.
+
+On by default in TMS9918A and F18A. Video::SetGraphics2PatternMask,
+gcw_set_graphics2_pattern_mask / gcw_get_graphics2_pattern_mask in the bridge
+and the export list, setGraphics2PatternMask / getGraphics2PatternMask in
+gearcolecoTestCore.js. The .wasm itself is NOT rebuilt here.
+---
+ studio/core/gearcolecoTestCore.js              | 16 ++++++++++++++++
+ studio/vendor/Gearcoleco-main/src/F18A.cpp     | 16 +++++++++++++++-
+ studio/vendor/Gearcoleco-main/src/F18A.h       |  3 +++
+ studio/vendor/Gearcoleco-main/src/TMS9918A.cpp | 16 +++++++++++++++-
+ studio/vendor/Gearcoleco-main/src/TMS9918A.h   |  3 +++
+ studio/vendor/Gearcoleco-main/src/Video.h      | 12 ++++++++++++
+ tools/build-gearcoleco-wasm.ps1                |  3 +++
+ tools/gearcoleco-wasm/wasm_api.cpp             | 17 +++++++++++++++++
+ 8 files changed, 84 insertions(+), 2 deletions(-)
+
+diff --git a/studio/core/gearcolecoTestCore.js b/studio/core/gearcolecoTestCore.js
+index 6adb70e..793accb 100644
+--- a/studio/core/gearcolecoTestCore.js
++++ b/studio/core/gearcolecoTestCore.js
+@@ -507,6 +507,22 @@ export class GearcolecoTestCore {
+     }
+   }
+ 
++  // Graphics II: on the real chip the low five bits of VDP register 3 also
++  // mask the pattern table (default). A program that leaves register 3 at $80
++  // then shows only the patterns of characters 0-7, as on a console. Disable
++  // to draw as upstream GearColeco does. Applies to the selected video chip.
++  setGraphics2PatternMask(enabled) {
++    this.assertAlive();
++    if (this.module._gcw_set_graphics2_pattern_mask(enabled ? 1 : 0) !== 1) {
++      throw new RangeError("GearColeco could not configure the Graphics II pattern mask.");
++    }
++  }
++
++  getGraphics2PatternMask() {
++    this.assertAlive();
++    return this.module._gcw_get_graphics2_pattern_mask() === 1;
++  }
++
+   // PSG chip model: "sn76489" (default) or "blargg" (the original output).
+   setPsgModel(model) {
+     this.assertAlive();
+diff --git a/studio/vendor/Gearcoleco-main/src/F18A.cpp b/studio/vendor/Gearcoleco-main/src/F18A.cpp
+index eaf7f91..b420401 100644
+--- a/studio/vendor/Gearcoleco-main/src/F18A.cpp
++++ b/studio/vendor/Gearcoleco-main/src/F18A.cpp
+@@ -44,6 +44,7 @@ F18A::F18A(Processor* pProcessor)
+     m_iMode = 0;
+     m_bDisplayEnabled = false;
+     m_bSpriteOvrRequest = false;
++    m_bGraphics2PatternMask = true;
+     m_bNoSpriteLimit = false;
+     m_Overscan = OverscanDisabled;
+     m_f18a_unlocked = false;
+@@ -691,7 +692,10 @@ void F18A::RenderBackground(int line)
+         else if (m_iMode == 2)
+         {
+             name_tile += region;
+-            pattern_line = m_pVdpVRAM[pattern_table_addr + ((name_tile & region_mask) << 3) + tile_y_offset];
++            // The chip uses the low five bits of register 3 in the pattern
++            // address too (openMSX VDP::updatePatternBase, f18a_tiles.vhd).
++            int pattern_mask = m_bGraphics2PatternMask ? (region_mask & (0x300 | ((m_VdpRegister[3] & 0x1F) << 3) | 0x07)) : region_mask;
++            pattern_line = m_pVdpVRAM[pattern_table_addr + ((name_tile & pattern_mask) << 3) + tile_y_offset];
+             color_line = m_pVdpVRAM[color_table_addr + ((name_tile & color_mask) << 3) + tile_y_offset];
+         }
+ 
+@@ -1189,3 +1193,13 @@ void F18A::LoadState(std::istream& stream, u32 version)
+     m_f18a_mode_dirty = true;
+     UpdateIRQLine();
+ }
++
++void F18A::SetGraphics2PatternMask(bool enabled)
++{
++    m_bGraphics2PatternMask = enabled;
++}
++
++bool F18A::GetGraphics2PatternMask() const
++{
++    return m_bGraphics2PatternMask;
++}
+diff --git a/studio/vendor/Gearcoleco-main/src/F18A.h b/studio/vendor/Gearcoleco-main/src/F18A.h
+index f56719e..ecd63b0 100644
+--- a/studio/vendor/Gearcoleco-main/src/F18A.h
++++ b/studio/vendor/Gearcoleco-main/src/F18A.h
+@@ -79,6 +79,8 @@ public:
+     bool GetLatch();
+     void SetTraceLogger(TraceLogger* pTraceLogger);
+     bool IsF18AHardware() const;
++    void SetGraphics2PatternMask(bool enabled);
++    bool GetGraphics2PatternMask() const;
+     bool IsF18AUnlocked() const;
+     int GetScreenWidth() const;
+     int GetScreenHeight() const;
+@@ -193,6 +195,7 @@ private:
+     bool m_bDisplayEnabled;
+     bool m_bSpriteOvrRequest;
+     bool m_bNoSpriteLimit;
++    bool m_bGraphics2PatternMask;
+     bool m_f18a_unlocked;
+     u8 m_f18a_unlock_sequence;
+     bool m_f18a_data_port_mode;
+diff --git a/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp b/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp
+index 4c42c8a..048a943 100644
+--- a/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp
++++ b/studio/vendor/Gearcoleco-main/src/TMS9918A.cpp
+@@ -44,6 +44,7 @@ TMS9918A::TMS9918A(Processor* pProcessor)
+     m_iMode = 0;
+     m_bDisplayEnabled = false;
+     m_bSpriteOvrRequest = false;
++    m_bGraphics2PatternMask = true;
+     m_bNoSpriteLimit = false;
+     m_bAccurateVramTiming = false;
+     m_bPendingVramAccess = false;
+@@ -947,7 +948,10 @@ void TMS9918A::RenderBackground(int line)
+         else if (m_iMode == 2)
+         {
+             name_tile += region;
+-            pattern_line = m_pVdpVRAM[pattern_table_addr + ((name_tile & region_mask) << 3) + tile_y_offset];
++            // The chip uses the low five bits of register 3 in the pattern
++            // address too (openMSX VDP::updatePatternBase, f18a_tiles.vhd).
++            int pattern_mask = m_bGraphics2PatternMask ? (region_mask & (0x300 | ((m_VdpRegister[3] & 0x1F) << 3) | 0x07)) : region_mask;
++            pattern_line = m_pVdpVRAM[pattern_table_addr + ((name_tile & pattern_mask) << 3) + tile_y_offset];
+             color_line = m_pVdpVRAM[color_table_addr + ((name_tile & color_mask) << 3) + tile_y_offset];
+         }
+ 
+@@ -1437,3 +1441,13 @@ int TMS9918A::GetScreenHeight() const
+ {
+     return GC_RESOLUTION_HEIGHT;
+ }
++
++void TMS9918A::SetGraphics2PatternMask(bool enabled)
++{
++    m_bGraphics2PatternMask = enabled;
++}
++
++bool TMS9918A::GetGraphics2PatternMask() const
++{
++    return m_bGraphics2PatternMask;
++}
+diff --git a/studio/vendor/Gearcoleco-main/src/TMS9918A.h b/studio/vendor/Gearcoleco-main/src/TMS9918A.h
+index 943b3f0..5ba553b 100644
+--- a/studio/vendor/Gearcoleco-main/src/TMS9918A.h
++++ b/studio/vendor/Gearcoleco-main/src/TMS9918A.h
+@@ -61,6 +61,8 @@ public:
+     bool GetLatch();
+     void SetTraceLogger(TraceLogger* pTraceLogger);
+     bool IsF18AHardware() const;
++    void SetGraphics2PatternMask(bool enabled);
++    bool GetGraphics2PatternMask() const;
+     void SetAccurateVramTiming(bool enabled);
+     bool GetAccurateVramTiming() const;
+     u32 GetDroppedVramAccessCount() const;
+@@ -133,6 +135,7 @@ private:
+     bool m_bDisplayEnabled;
+     bool m_bSpriteOvrRequest;
+     bool m_bNoSpriteLimit;
++    bool m_bGraphics2PatternMask;
+     bool m_bAccurateVramTiming;
+     bool m_bPendingVramAccess;
+     bool m_bPendingVramRead;
+diff --git a/studio/vendor/Gearcoleco-main/src/Video.h b/studio/vendor/Gearcoleco-main/src/Video.h
+index 78d0b9c..d74b7af 100644
+--- a/studio/vendor/Gearcoleco-main/src/Video.h
++++ b/studio/vendor/Gearcoleco-main/src/Video.h
+@@ -122,6 +122,18 @@ public:
+     {
+         return false;
+     }
++    // Graphics II on the real TMS9918A/9928A/9929A (and on the F18A, which
++    // copies it): the low five bits of register 3 mask the character number in
++    // the pattern table address as well as in the colour table address. With
++    // register 3 = 0x80 only the patterns of characters 0 to 7 are fetched.
++    virtual void SetGraphics2PatternMask(bool enabled)
++    {
++        UNUSED(enabled);
++    }
++    virtual bool GetGraphics2PatternMask() const
++    {
++        return false;
++    }
+     virtual bool IsF18AUnlocked() const
+     {
+         return false;
+diff --git a/tools/build-gearcoleco-wasm.ps1 b/tools/build-gearcoleco-wasm.ps1
+index af190b9..db5dde6 100644
+--- a/tools/build-gearcoleco-wasm.ps1
++++ b/tools/build-gearcoleco-wasm.ps1
+@@ -128,6 +128,8 @@ $exported = @(
+     "_gcw_set_video_timing",
+     "_gcw_get_video_timing",
+     "_gcw_set_midline_register_effects",
++    "_gcw_set_graphics2_pattern_mask",
++    "_gcw_get_graphics2_pattern_mask",
+     "_gcw_set_psg_model",
+     "_gcw_get_psg_model",
+     "_gcw_set_sp0256_enabled",
+@@ -228,6 +230,7 @@ $versionFile = Join-Path $OutputDir "BUILD.txt"
+     "video_chips=tms9918a,f18a_v1.9"
+     "video_timing=stock_228,f18a_v1.9_227.3727x262.5,custom_line_length"
+     "vdp_register7=mid_line,offset_calibration"
++    "vdp_graphics2=register3_low5_masks_pattern_table,switchable"
+     "psg_model=sn76489_2db_table_full_noise_periods_6_8_flat_treble,blargg_original"
+     "adam=firmware,adamnet,keyboard,ddp,disk,media_export,printer,64k_expansion_ram"
+     "adam_serial=adamlink,eve_orphanware,microinnovations,offline,loopback,hayes,scripted_rx,tx_capture,debug_inspector,selectable_8n1_timing,scn2651_txrdy_txemt,savestate_v113"
+diff --git a/tools/gearcoleco-wasm/wasm_api.cpp b/tools/gearcoleco-wasm/wasm_api.cpp
+index 4877a88..0bcea2f 100644
+--- a/tools/gearcoleco-wasm/wasm_api.cpp
++++ b/tools/gearcoleco-wasm/wasm_api.cpp
+@@ -977,6 +977,23 @@ extern "C"
+         return 1;
+     }
+ 
++    // Graphics II: the low five bits of VDP register 3 also mask the pattern
++    // table, as on the real chip (enabled, the default), or the colour table
++    // only as GearColeco draws it upstream. Applies to the selected video chip:
++    // call it after gcw_set_video_chip.
++    GCW_EXPORT int gcw_set_graphics2_pattern_mask(int enabled)
++    {
++        if (!IsReady())
++            return 0;
++        g_core->GetVideo()->SetGraphics2PatternMask(enabled != 0);
++        return 1;
++    }
++
++    GCW_EXPORT int gcw_get_graphics2_pattern_mask()
++    {
++        return (IsReady() && g_core->GetVideo()->GetGraphics2PatternMask()) ? 1 : 0;
++    }
++
+     // PSG chip model: 0 original Sms_Snd_Emu, 1 SN76489 (exact 2 dB steps, noise
+     // as loud as a tone, periods 6-8 as tones, flat treble; the default).
+     GCW_EXPORT int gcw_set_psg_model(int model)

@@ -1,5 +1,20 @@
 # Decision Ledger
 
+## CRT persistence and the Graphics II pattern mask
+
+The emulator dialog applies optional linear-light frame persistence after
+selecting the active or timed-overscan framebuffer. The setting defaults to
+Off. Raw PNG capture bypasses the blend while retaining the selected overscan.
+GearColeco 1.8.3 uses the low five bits of VDP register 3 in Graphics II
+pattern addressing on both chip models. The WASM build uses Emscripten 4.0.10.
+
+The Graphics II fixture passes on TMS9918A and F18A in NTSC and PAL. Timed
+overscan, rewind and PSG/TV audio pass in both regions. Headless Chrome
+loaded both CRT sizes with the persistence setting enabled and produced
+nonzero TV audio samples. All 20 catalogue self-tests passed in Off and
+Balanced, all four registered runtime checks passed, and the Off audit
+passed all 908 entries with matching ROM sizes and assembly hashes.
+
 ## Warrior DAN2 prompt screenshot
 
 The Balanced Warrior ROM, prompt VRAM, VDP registers and partial screenshot

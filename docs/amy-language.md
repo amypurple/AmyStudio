@@ -2676,6 +2676,13 @@ pattern bytes in one frame and color bytes in the other. This is frame-temporal
 alternation, not a scanline raster effect. On NTSC each phase is visible at 30
 Hz; on PAL each phase is visible at 25 Hz.
 
+To see the mixed colours in Amy Studio's emulator, set **Persistence** to
+**Two-frame average** in the emulator's quick settings: each frame is shown
+mixed half and half with the one before it, as a CRT television and the eye
+do. With it off (the default) a flat monitor shows the two phases flickering.
+It changes the display only: see "CRT persistence" in
+`docs/TMS9918A-CRT-OVERSCAN.md`.
+
 `120 colors off` stops the alternation and restores standard Graphics II tables
 (R3=`$FF`, R4=`$03`). The generated NMI preserves registers and remains compatible
 with scene frame handlers, top-level `on vblank`, controllers, music, and sound. Projects that never use either

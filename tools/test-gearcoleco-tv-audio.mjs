@@ -7,6 +7,8 @@ import { GearcolecoTestCore, GEARCOLECO_TEST_REGION } from "../studio/core/gearc
 import { colecoTvMixProfile, DEFAULT_COLECO_TV_MIX } from "../studio/core/colecoTvMix.js";
 
 const root = resolve(import.meta.dirname, "..");
+const pal = process.argv.includes("--pal");
+const region = pal ? GEARCOLECO_TEST_REGION.PAL : GEARCOLECO_TEST_REGION.NTSC;
 const work = mkdtempSync(join(tmpdir(), "amy-tv-audio-"));
 const romPath = join(work, "high-tone.rom");
 const build = spawnSync(process.execPath, [
@@ -33,7 +35,8 @@ async function capture(profile) {
     core.setAudioOutputProfile(profile);
     assert.equal(core.getAudioOutputProfile(), profile === "tv" ? 1 : 0);
     core.loadBios(bios);
-    core.loadRom(rom, { region: GEARCOLECO_TEST_REGION.NTSC });
+    core.loadRom(rom, { region });
+    assert.equal(core.getRegionName(), pal ? "PAL" : "NTSC");
     for (let frame = 0; frame < 720; ++frame) core.runFrame();
     const samples = [];
     for (let frame = 0; frame < 90; ++frame) {
@@ -68,7 +71,7 @@ try {
     `TV speaker roll-off was too weak: ${televisionRms.toFixed(2)} vs ${exactRms.toFixed(2)}`);
   assert.ok(televisionRms > exactRms * 0.80,
     `TV speaker roll-off removed the tone: ${televisionRms.toFixed(2)} vs ${exactRms.toFixed(2)}`);
-  console.log(`PASS: exact RMS ${exactRms.toFixed(2)}, Coleco TV RMS ${televisionRms.toFixed(2)}`);
+  console.log(`PASS ${pal ? "PAL" : "NTSC"}: exact RMS ${exactRms.toFixed(2)}, Coleco TV RMS ${televisionRms.toFixed(2)}`);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

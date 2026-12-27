@@ -877,7 +877,7 @@ let romTestRecorderPromise = null;
 async function ensureRomTestRecorderUi() {
   if (romTestRecorderUi) return romTestRecorderUi;
   if (!romTestRecorderPromise) {
-    romTestRecorderPromise = import("./core/romTestRecorderUi.js?v=20261227-gearcoleco183")
+    romTestRecorderPromise = import("./core/romTestRecorderUi.js?v=20261227-crt-persistence")
       .then(({ createRomTestRecorderUi }) => createRomTestRecorderUi({
         getCompiledRom: () => compiledRom,
         getCompiledAdamDisk: () => compiledAdamDisk,

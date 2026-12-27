@@ -5,7 +5,7 @@ import {
   GEARCOLECO_MACHINE,
   GEARCOLECO_TEST_INPUT,
   GEARCOLECO_TEST_REGION
-} from "./gearcolecoTestCore.js?v=20261227-gearcoleco183";
+} from "./gearcolecoTestCore.js?v=20261227-crt-persistence";
 import { colecoTvMixProfile, DEFAULT_COLECO_TV_MIX } from "./colecoTvMix.js?v=20261125";
 import { clearAdamFirmwareFromBrowser, loadAdamFirmwareFromBrowser, loadLocalAdamFirmware, saveAdamFirmwareToBrowser } from "./adamFirmwareStorage.js?v=20260925-adam-local-firmware2";
 import { RomTestRecorder } from "./romTestRecorder.js";
@@ -50,6 +50,13 @@ import {
 import { createControllerSetupUi } from "./controllerSetupUi.js?v=20261004-keyboard-port-routing1";
 import { detectEmulatorMedia, EMULATOR_MEDIA_KIND, isKnownEmulatorMediaName } from "./emulatorMediaDetection.js?v=20261002-adam-media-autodetect1";
 import { DEFAULT_CRT_EFFECTS, renderCrtTelevision, resetCrtTelevisionPersistence } from "./crtTelevisionRenderer.js?v=20261227-crt-overscan";
+import {
+  blendFrameRgb565,
+  createFramePersistenceState,
+  loadFramePersistenceSettings,
+  resetFramePersistence,
+  saveFramePersistenceSettings
+} from "./framePersistence.js?v=20261227-crt-persistence";
 
 const SEED = 0x19770527;
 const PLAYBACK_MAX_CATCHUP_FRAMES = 4;
@@ -201,7 +208,9 @@ async function sha256(bytes) {
   return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
 }
 
-function renderRgb565(canvas, framebuffer) {
+// `persistence` ({ state, settings, frame }) mixes the previous picture into this
+// one for display only; without it, or with mode "off", the frame is drawn as it is.
+function renderRgb565(canvas, framebuffer, persistence = null) {
   if (canvas.width !== framebuffer.width) canvas.width = framebuffer.width;
   if (canvas.height !== framebuffer.height) canvas.height = framebuffer.height;
   const context = canvas.getContext("2d", { alpha: false });
@@ -209,6 +218,12 @@ function renderRgb565(canvas, framebuffer) {
   if (!image || image.width !== framebuffer.width || image.height !== framebuffer.height) {
     image = context.createImageData(framebuffer.width, framebuffer.height);
     framebufferRenderCache.set(canvas, image);
+  }
+  if (persistence && persistence.settings.mode !== "off") {
+    blendFrameRgb565(persistence.state, framebuffer.pixels, framebuffer.width, framebuffer.height,
+      image.data, persistence.settings, persistence.frame);
+    context.putImageData(image, 0, 0);
+    return;
   }
   for (let index = 0; index < framebuffer.pixels.length; ++index) {
     const pixel = framebuffer.pixels[index];
@@ -388,6 +403,7 @@ function ensureStyles() {
     .rom-recorder__panel[open] > summary { border-bottom:1px solid #26343c; }
     .rom-recorder__panel-body { display:grid; gap:7px; padding:8px; }
     .rom-recorder__quick { display:grid; grid-template-columns:minmax(128px,1.3fr) 74px 70px minmax(130px,1.2fr); gap:6px; align-items:end; padding:8px; border:1px solid #31505c; background:linear-gradient(135deg,#0d1b21,#091015); }
+    .rom-recorder__quick-wide { grid-column:1 / 3; }
     .rom-recorder__quick .rom-recorder__settings-actions { grid-column:1 / -1; justify-content:flex-start; }
     .rom-recorder__settings--capture,.rom-recorder__settings--hardware { grid-template-columns:repeat(2,minmax(120px,1fr)); }
     .rom-recorder__file-actions { display:flex; flex-wrap:wrap; gap:6px; }
@@ -441,6 +457,7 @@ function buildDialog() {
             <span>Original TV · <strong>D (default)</strong> · Raw PSG</span>
             <datalist id="amy-audio-ticks"><option value="0"></option><option value="${DEFAULT_COLECO_TV_MIX}" label="D"></option><option value="100"></option></datalist>
           </label>
+          <label class="rom-recorder__quick-wide">Persistence<select data-field="framePersistence" title="CRT persistence, display only: mix the previous picture into the one shown, as a CRT television and the eye do. Two-frame average: pictures that alternate every frame (120 colors, sprite flicker, moving raster colours) become one steady mix; a moving object leaves one ghost. Decay: fades like phosphor, longer trails. Tests, PNG capture of the raw screen and video export are not affected."><option value="off" selected>Off</option><option value="average">Two-frame average</option><option value="decay">Decay</option></select></label>
           <div class="rom-recorder__settings-actions"><button class="rom-recorder__compact-action" type="button" data-action="crtView" title="Simulate overscan on a Coleco ADAM CRT monitor" aria-label="Coleco ADAM CRT monitor view" aria-pressed="false">CRT</button><button class="rom-recorder__compact-action" type="button" data-action="captureScreen" title="Download the displayed screen as PNG" aria-label="Capture displayed screen">PNG</button><button class="rom-recorder__compact-action" type="button" data-action="controllerSetup" title="Controller setup" aria-label="Controller setup">&#x2699;</button><button class="rom-recorder__compact-action" type="button" data-action="muteAudio" title="Mute audio" aria-label="Mute audio" aria-pressed="false">&#x1F50A;</button><button class="rom-recorder__compact-action" type="button" data-action="mouseSpinner" title="Enable mouse spinner" aria-label="Enable mouse spinner" aria-pressed="false">&#x1F5B1;</button></div>
           <div class="rom-recorder__settings-actions" data-field="adamResetActions" hidden><button type="button" data-action="resetAdam" title="Operate the ADAM computer-reset switch and boot EOS">RESET ADAM</button><button type="button" data-action="resetColecoVision" title="Operate the ColecoVision-reset switch and boot the inserted cartridge through OS7">RESET CV</button></div>
         </div>
@@ -541,6 +558,9 @@ export function createRomTestRecorderUi({
   let mouseSpinnerEnabled = false;
   let crtViewEnabled = false;
   let lastCrtFrame = null;
+  // Display only: the core's framebuffer, the tests and the exporters never see it.
+  let framePersistence = loadFramePersistenceSettings(window.localStorage);
+  const framePersistenceState = createFramePersistenceState();
   const mouseSpinnerAccum = [0, 0];
   let mouseJoystickMask = 0;
   const SPINNER_DELTA_LIMIT = 127;
@@ -1405,14 +1425,15 @@ export function createRomTestRecorderUi({
 
   function render({ forceInspector = false } = {}) {
     const screenCanvas = dialog.querySelector("canvas.rom-recorder__screen");
+    const timeline = recorder.getTimeline();
     const overscan = crtViewEnabled || field("overscan").value === "vertical"
       ? core.getVerticalOverscanView() : null;
     const framebuffer = overscan || core.getFramebufferView();
     const resized = screenCanvas.width !== framebuffer.width || screenCanvas.height !== framebuffer.height;
-    renderRgb565(screenCanvas, framebuffer);
+    renderRgb565(screenCanvas, framebuffer,
+      { state: framePersistenceState, settings: framePersistence, frame: timeline.frame });
     if (resized) applyScale();
     if (crtViewEnabled) renderCrtDisplay();
-    const timeline = recorder.getTimeline();
     const slider = field("timeline");
     slider.min = String(timeline.firstAvailableFrame);
     slider.max = String(timeline.latestFrame);
@@ -1803,6 +1824,7 @@ export function createRomTestRecorderUi({
 
   async function startCore(romOverride = null, { recordGameplayFromBoot = false } = {}) {
     stopCore();
+    resetFramePersistence(framePersistenceState);
     routeRecording = null;
     const rom = romOverride || externalRom || getCompiledRom();
     const bios = getEmulatorBios();
@@ -1883,6 +1905,7 @@ export function createRomTestRecorderUi({
   }
 
   function restartRecorderAfterAdamReset() {
+    resetFramePersistence(framePersistenceState);
     recorder = new RomTestRecorder(core, { keyframeInterval: 30, maxKeyframes: 120 });
     recorder.start();
     gameplayRecording.clear();
@@ -2117,6 +2140,19 @@ export function createRomTestRecorderUi({
       audioSink.setPlaybackRate(playbackRate);
     });
     field("scale").addEventListener("change", applyScale);
+    field("framePersistence").value = framePersistence.mode;
+    field("framePersistence").addEventListener("change", () => {
+      framePersistence = saveFramePersistenceSettings(
+        { ...framePersistence, mode: field("framePersistence").value }, window.localStorage);
+      resetFramePersistence(framePersistenceState);
+      if (core && recorder) render();
+      focusGameCanvas();
+      setRecorderStatus(framePersistence.mode === "average"
+        ? "CRT persistence: each picture is shown mixed half and half with the one before it (display only)."
+        : framePersistence.mode === "decay"
+          ? "CRT persistence: the picture fades like phosphor (display only)."
+          : "CRT persistence off: each frame is shown as it is.");
+    });
     field("videoRendering").addEventListener("change", refreshCrtEffectVisibility);
     refreshCrtEffectLabels();
     refreshCrtEffectVisibility();
@@ -2249,7 +2285,14 @@ export function createRomTestRecorderUi({
       }
       const sourceName = externalRomName || getProject()?.name || "amy-studio";
       const stem = sourceName.replace(/\.[^.]+$/, "").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-+|-+$/g, "") || "amy-studio";
-      downloadCanvasPng(activeDisplayCanvas(), `${stem}-${crtViewEnabled ? "adam-crt" : "screen"}.png`);
+      let captureCanvas = activeDisplayCanvas();
+      if (!crtViewEnabled && framePersistence.mode !== "off" && core) {
+        // "Raw screen" means the frame the machine made, without the display mix.
+        captureCanvas = document.createElement("canvas");
+        const overscan = field("overscan").value === "vertical" ? core.getVerticalOverscanView() : null;
+        renderRgb565(captureCanvas, overscan || core.getFramebufferView());
+      }
+      downloadCanvasPng(captureCanvas, `${stem}-${crtViewEnabled ? "adam-crt" : "screen"}.png`);
       setRecorderStatus(`Captured ${crtViewEnabled ? "Coleco ADAM CRT monitor" : "raw screen"} PNG.`);
     });
     action("muteAudio").addEventListener("click", () => {

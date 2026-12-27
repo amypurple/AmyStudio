@@ -1,3 +1,13 @@
+## 2026-12-27 - CRT persistence in the emulator display
+
+- The emulator's quick settings have **Persistence**: Off (default), Two-frame
+  average, Decay. It mixes the previous picture into the one shown, in linear
+  light, so that `120 colors on` pictures, sprite flicker and moving raster
+  colours look as on a CRT television. Display only: tests, raw PNG capture
+  and video export read the framebuffer as before. The choice is remembered
+  in the browser. `docs/TMS9918A-CRT-OVERSCAN.md`, "CRT persistence";
+  `tools/test-frame-persistence.mjs`.
+
 ## 2026-12-27 - Raw statement forms, guard report, two assembler and fill fixes
 
 - **Raw forms** (opt-in, the floor under the machine-level forms; "Raw

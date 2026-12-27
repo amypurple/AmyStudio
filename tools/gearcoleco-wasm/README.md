@@ -26,7 +26,11 @@ The source base is GearColeco 1.8.3 at
 2. From the GearColeco source root, apply
    `gearcoleco-1.8.3-amy-compatibility.patch`. This retains Amy Studio's
    timed overscan, fractional raster phase, and older save-state support.
-3. Run Amy Studio's `tools/build-gearcoleco-wasm.ps1` with Emscripten
+3. Apply the source hunks of
+   `emu-timing-patches/0008-VDP-Graphics-II-pattern-table-masked-by-the-low-five.patch`
+   from the GearColeco source root with `git apply -p4 --include='src/*' <patch>`.
+   Skip this step if the source already has `Video::SetGraphics2PatternMask`.
+4. Run Amy Studio's `tools/build-gearcoleco-wasm.ps1` with Emscripten
    4.0.10. Pass the patched source path as `-GearRoot` unless the tree
    is at `studio/vendor/Gearcoleco-main`.
 
@@ -35,6 +39,12 @@ profile uses about 227.3727 cycles per line with a half-line frame extension.
 Register 7 writes can change the active picture partway through a scanline.
 Version 113 snapshots preserve raster phase and pending register changes
 when replaying with the same timing and offset settings.
+
+Both the TMS9918A and F18A apply the low five bits of VDP register 3
+to the Graphics II pattern address by default. Software relying on the
+older emulator behavior can opt out in the test core with
+`core.setGraphics2PatternMask(false)`. The mask regression test exercises
+both chip models in NTSC and PAL with register 3 at `$80` and `$FF`.
 
 **Overscan → Top and bottom** shows a 256×240 NTSC or 256×288 PAL image
 using the TMS9918A's timed register 7 backdrop. The emulator presents the
