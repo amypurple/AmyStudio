@@ -1,6 +1,8 @@
 export function createProcHelpers({
   body,
   inferredMemoryCaps,
+  startupSkip = [],
+  ownedNmi = false,
   hasRuntimeRamDeclarationsRef,
   hasRuntimeInitRef,
   startRuntimeInitInsertIndexRef,
@@ -288,15 +290,18 @@ export function createProcHelpers({
     currentProcRef.set("Start");
     currentFunctionRef.set(null);
     body.push(`${ensureProcAsmSymbol("Start")}:`);
-    if (inferredMemoryCaps.needsNmi && !nativeEos) {
+    // `startup skip ...` / `startup minimal`: each named step is simply not
+    // emitted. With an empty list this is the historical sequence, unchanged.
+    const skipStep = (name) => !nativeEos && startupSkip.includes(name);
+    if (inferredMemoryCaps.needsNmi && !nativeEos && !skipStep("interrupts")) {
       body.push("    im 1");
       body.push("    ei");
     }
     if (!nativeEos) {
-      body.push("    call TURN_OFF_SOUND");
-      body.push("    call MODE_1");
+      if (!skipStep("sound")) body.push("    call TURN_OFF_SOUND");
+      if (!skipStep("video")) body.push("    call MODE_1");
     }
-    if (hasRuntimeRamDeclarationsRef.get()) {
+    if (hasRuntimeRamDeclarationsRef.get() && !skipStep("ram")) {
       if (nativeEos) {
         body.push("    xor a");
         body.push("    ld hl,AMY_RAM_BASE");
@@ -319,7 +324,9 @@ export function createProcHelpers({
     }
     startRuntimeInitInsertIndexRef.set(body.length);
     body.push("; AMY_RUNTIME_INIT_INSERT");
-    if (inferredMemoryCaps.needsNmi && !nativeEos) {
+    // The NO_NMI hold-and-release brackets start-up for the generated handler;
+    // an owned handler ('on nmi ... raw') has no such gate.
+    if (inferredMemoryCaps.needsNmi && !nativeEos && !ownedNmi) {
       body.push("    xor a");
       body.push("    ld (NO_NMI),a");
     }

@@ -55,6 +55,7 @@ export function createInlineStatementCompiler(ctx) {
     makeGeneratedLabel,
     formatIxOffset,
     compileFujinetStatement,
+    compileMachineStatement,
     compileDisplayGraphicsSpriteStatement,
     compileVramTextStatement,
     compileVramPixelInputStatement,
@@ -86,6 +87,14 @@ export function createInlineStatementCompiler(ctx) {
         ? { ok: true, lines: fujinetResult.lines, log: "" }
         : { ok: false, lines: [], log: fujinetResult.log };
     }
+    if (/^(?:poll\s+controllers|service\s+(?:vblank|sound)|vdp\s+register\b|poll\s+vdp\s+status\b)/i.test(inlineStmt)) {
+      const machineResult = compileMachineStatement?.(inlineStmt, rawLineText);
+      if (machineResult?.handled) {
+        return machineResult.ok
+          ? { ok: true, lines: machineResult.lines, log: "" }
+          : { ok: false, lines: [], log: machineResult.log };
+      }
+    }
     if (/^(?:set|hide)\s+sprites?\b/i.test(inlineStmt)) {
       const displayResult = compileDisplayGraphicsSpriteStatement?.(inlineStmt, rawLineText);
       if (displayResult?.handled) {
@@ -110,7 +119,7 @@ export function createInlineStatementCompiler(ctx) {
           : { ok: false, lines: [], log: vramPixelResult.log };
       }
     }
-    if (/^(?:play\s+(?:sounds?|voxpcm|tripcm|pcm)|stop\s+(?:sound|pcm)|say\s+[A-Za-z_]\w*)\b/i.test(inlineStmt)) {
+    if (/^(?:play\s+(?:sounds?|voxpcm|tripcm|pcm)|stop\s+(?:sound|pcm)|say\s+[A-Za-z_]\w*|beep)\b/i.test(inlineStmt)) {
       const soundResult = compileSoundSpinnerStatement?.(inlineStmt, rawLineText);
       if (soundResult?.handled) {
         return soundResult.ok

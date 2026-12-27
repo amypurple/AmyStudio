@@ -122,7 +122,10 @@ export function analyzeStaticAbiEligibility(sourceLines, options = {}) {
       routines.set(current.key, current);
       continue;
     }
-    const hook = !current && text.match(/^on\s+(?:vblank|frame)\s+([A-Za-z_][A-Za-z0-9_]*)$/i);
+    const hook = !current && (text.match(/^on\s+(?:vblank|frame)\s+([A-Za-z_][A-Za-z0-9_]*)$/i)
+      // Machine-level forms: a hook with a register-save list, or a routine that owns the NMI vector.
+      || text.match(/^on\s+vblank\s+([A-Za-z_][A-Za-z0-9_]*)\s+saving\s+[A-Za-z, \t]+$/i)
+      || text.match(/^on\s+nmi\s+([A-Za-z_][A-Za-z0-9_]*)\s+raw$/i));
     if (hook) nmiRoots.add(lower(hook[1]));
     if (!current) {
       if (/^asm(?:\s+relax)?\s*\{$/i.test(text)) { inAsm = true; continue; }

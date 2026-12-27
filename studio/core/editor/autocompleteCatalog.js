@@ -173,6 +173,24 @@ const AMY_AUTOCOMPLETE_DETAIL_OVERRIDES = new Map([
   ["MyRoutine", "Call a no-argument subroutine without CALL"],
 ]);
 
+// The rung of the ladder an entry belongs to (docs/amy-language.md, "Three
+// rungs"): beginner = a first game, game = tiles, music, menus, timers,
+// machine = the programmer owns timing, memory or the chips. The level is a
+// label for the editor and the docs; it changes nothing in the compiler.
+export const AUTOCOMPLETE_LEVELS = Object.freeze(["beginner", "game", "machine"]);
+
+const MACHINE_ENTRY = /^(?:vpoke|vpeek|nmi\s|display\s|screen on no nmi|on vblank|halt$|asm\b|timed asm|call asm|include\b|psg\s|ay write|ay read|sound runtime|set sound table \w+ areas|mode 2 screen|picture screen|graphics mode|set default name table|set sprite pattern table|bank\b|call bank|import fixed|copy .*\bto vram\.|fill .*\bto vram\.|merge\b|flush vram|update sprites from|notes off|peek|poke|debug breakpoint|test checkpoint|memory\b)|\bvram\.|\bat \$[0-9A-Fa-f]{4}\b|\balign \d|\baddress of\b|\bin fixed\b|vdp\.status|^.*=\s*peek\(/i;
+const BEGINNER_ENTRY = /^(?:text screen|screen on$|screen off$|cls$|print at \d+,\d+, "|print centered at|wait$|wait \d+ frames?$|wait fire$|beep\b|goto \w+$|loop forever|if joypad\(1\)\.(?:left|right|up|down|fire)(?:\.pressed)? then|u8 \w+ = \d+$|u16 \w+ = \d+$|u8 Counter = 0, Limit = 10|for I = \d+ to \d+$|next(?: I)?$|if .* then$|end if$|else$|inc \w+$|dec \w+$|set sprite count \d+$|set sprite \d+ to |update sprites$|sprites 16x16|sprites 8x8|backdrop \w+$|put char|hints off|quiet B)/i;
+
+const NOT_BEGINNER = /\b(?:voice|pcm|action|button[1-4]|released|Counter32)\b/i;
+
+export function autocompleteLevel(snippet) {
+  const text = String(snippet || "").trim();
+  if (MACHINE_ENTRY.test(text)) return "machine";
+  if (BEGINNER_ENTRY.test(text) && !NOT_BEGINNER.test(text)) return "beginner";
+  return "game";
+}
+
 export const AMY_AUTOCOMPLETE = [
   ["screen off", "Turn display and NMI off together"],
   ["screen on", "Turn display and NMI on together"],
@@ -183,6 +201,18 @@ export const AMY_AUTOCOMPLETE = [
   ["120 colors on", "Enable the temporal 120-color R3/R4 display effect"],
   ["120 colors off", "Disable the 120-color effect and restore standard Graphics II tables"],
   ["on vblank GameTick", "Call one parameterless Amy sub from the generated VBlank NMI wrapper"],
+  ["on vblank GameTick saving af, bc, hl", "Advanced: VBlank hook whose handler saves only the listed registers (af bc de hl ix iy alt); no re-entry guard"],
+  ["on nmi MyHandler raw", "Advanced: make one sub the NMI handler itself; no generated wrapper, you read the VDP status and save registers"],
+  ["controllers manual", "Advanced: stop the automatic controller poll in the frame handler; read them with poll controllers"],
+  ["poll controllers", "Advanced: poll and decode the controllers now, for joypad()/keypad() with NMI off or controllers manual"],
+  ["service vblank", "Advanced: run this frame's controllers, frame counter, timers, music and sound now (NMI off or own handler)"],
+  ["service sound", "Advanced: run one music and sound update now (NMI off or own handler)"],
+  ["startup minimal", "Advanced: skip the automatic start-up work (im 1/ei, TURN_OFF_SOUND, MODE_1, variable clear)"],
+  ["startup skip sound, video", "Advanced: skip chosen start-up steps: interrupts, sound, video, ram"],
+  ["vdp register 7 = $F4", "Advanced: write one VDP register through OS7, keeping the register copies coherent"],
+  ["vdp register 7 = Colour direct", "Advanced: write one VDP register with two port writes, no BIOS call (cycle-exact)"],
+  ["poll vdp status into Flags", "Advanced: read the VDP status port now; clears the frame, fifth-sprite and collision flags"],
+  ["poll vdp status", "Advanced: read and discard the VDP status port (acknowledges the frame interrupt)"],
   [`include asm "@project/my_engine.inc"`, "Include an external ASM/data file at this source position"],
   ["asm relax {", "Allow only range-proven JP-to-JR shortening in this ASM block"],
   ["raycast view map Room at X, Y heading H into View", "Cast 32 rays from a camera in 8.8 tile coordinates"],
@@ -257,6 +287,26 @@ export const AMY_AUTOCOMPLETE = [
   ["vpoke vram.name + $0000, $41", "Write one u8 value directly to VRAM"],
   ["vpeek vram.name + $0000 into Value", "Read one u8 value directly from VRAM"],
   ["read vram vram.name count 64 into Buffer", "Read a VRAM block into a u8 array"],
+  ["raw copy Source count 32 to vram.name + 64", "Advanced: bare copy, no guard and no pacing (OTIR). Vertical blank or display off, and no NMI inside the statement"],
+  ["raw copy Source count 32 to vram.name + 64 paced", "Advanced: unguarded copy at 31 cycles a byte, safe while the picture is drawn. No NMI inside the statement"],
+  ["raw copy Source count 256 to vram.pattern + 1024 paced after Budget", "Advanced: unpaced while the u16 byte budget lasts, paced after; the budget is reduced by what was sent fast"],
+  ["raw fill $20 count 32 to vram.name + 64", "Advanced: bare fill, no guard and no pacing. Vertical blank or display off"],
+  ["raw vpoke vram.name + $0000, $41", "Advanced: one VRAM byte, three port writes, no $701F marker"],
+  ["raw vpeek vram.name + $0000 into Value", "Advanced: read one VRAM byte with no marker and no pad"],
+  ["raw put char 65 at 3,2", "Advanced: one name-table cell with no marker and no OS7 call"],
+  ["raw print at 1,1, \"TEXT\"", "Advanced: print with no guard; a literal at a constant cell is sent in line"],
+  ["raw update sprites", "Advanced: the sprite table as it stands, unguarded and unpaced, then the $D0 end mark"],
+  ["raw update sprites paced", "Advanced: unguarded sprite upload at 31 cycles a byte"],
+  ["raw define chars Tiles at 128 count 4", "Advanced: pattern upload with no wrapper and the unpaced loop"],
+  ["raw decompress zx0 Packed to vram.pattern", "Advanced: the decoder alone, no managed wrapper. Run it in the blank or with the display off, NMI not due"],
+  ["raw flush vram", "Advanced: send queued scroll strips with no wrapper and no pacing, for the VBlank hook"],
+  ["raw flush vram paced", "Advanced: send queued scroll strips with no wrapper, 31 cycles a byte"],
+  ["raw flush vram paced after 256", "Advanced: scroll strips unpaced for the first N bytes of the flush, paced after"],
+  ["raw draw columns View with variants WallColors", "Advanced: raycast draw with no nmi off check, no status read and no wait before the page flip"],
+  ["guard off", "Advanced: compile-time region; statements up to guard on (or the end of the routine) are compiled unguarded, pacing kept"],
+  ["guard on", "End a guard off region"],
+  ["pcm manual", "Advanced: wait no longer pumps the playing PCM clip; use pump pcm"],
+  ["pump pcm 24", "Advanced: play up to N byte pairs of the current PCM clip now (894 cycles a pair); works in the VBlank hook"],
   ["merge PatternBytes count 8 to vram.pattern mask $F0 xor $0F", "Copy bytes to VRAM as (source & mask) xor value"],
   ["pset 10,10", "Set one pixel in graphics mode1"],
   ["pset 10,10 color 15", "Set one pixel and force its row color nibble in graphics mode1"],
@@ -380,9 +430,19 @@ export const AMY_AUTOCOMPLETE = [
   ["voice allophone $2D using VoiceModule", "Wait until ready, then send one SP0256 allophone"],
   ["voice ready VoiceModule into Ready", "Store whether the selected voice module can accept an allophone"],
   ["voice reset VoiceModule", "Reset the selected Lundy or EVE voice module"],
-  ["psg tone Channel, Period", "Set a calculated 10-bit PSG tone period on channel 0..2"],
-  ["psg volume Channel, Attenuation", "Set PSG channel 0..3 attenuation from 0 (loud) to 15 (silent)"],
-  ["psg noise Mode, Rate", "Set periodic/white PSG noise mode and rate"],
+  ["beep", "First sound: a short note with no sound table (880 Hz, 6 frames); the program waits for its length. Not for programs that use a sound table"],
+  ["beep hz 440", "A note at a constant frequency, 110 to 20000 hertz (440 is A)"],
+  ["beep hz 880 for 20 frames", "A note for a chosen time; 60 frames are one second"],
+  ["beep Period for Length frames", "A tone from a period (1 highest to 1023 lowest) and a length, either may be a variable"],
+  ["psg tone Channel, Period", "Sound chip directly: tone period 1..1023 on channel 0..2 (frequency = 111861 / period); keeps sounding until you change the volume"],
+  ["psg volume Channel, Attenuation", "Sound chip directly: channel 0..3 (3 is noise), 0 is loudest and 15 is silent"],
+  ["psg noise Mode, Rate", "Sound chip directly: mode 0 periodic or non-zero white noise, rate 0..3 (3 follows tone channel 2)"],
+  ["data GameSounds words", "A sound table without ASM: one '@SoundName, $702B' line per sound, then 'end data'; use with set sound table GameSounds"],
+  ["u8 State at $7300", "Machine: pin a global to a RAM address; declare pinned variables after aligned ones"],
+  ["u8 Ring[32] align 256", "Machine: start a global on the next power-of-two boundary"],
+  ["quiet B206", "Silence one coded compiler message for the whole program; several codes separated by commas. Emits no code"],
+  ["hints off", "Silence every beginner hint (B codes) for this program. Emits no code"],
+  ["notes off", "Silence every machine note (M codes) for this program. Emits no code"],
   ["ay write Register, Value", "Write an AY-3-8910 register on Super Game Module hardware"],
   ["ay read Register, Value", "Read an AY-3-8910 register into a byte variable"],
   ["ay mute", "Silence the three AY-3-8910 channels"],
@@ -616,7 +676,8 @@ export const AMY_AUTOCOMPLETE = [
     snippet: item.snippet,
     detail: (AMY_AUTOCOMPLETE_DETAIL_OVERRIDES.get(item.snippet) || item.detail)
       .replace(/QBASIC-style\s+/g, "")
-      .replace(/\s*\(QuickBASIC style\)/g, "")
+      .replace(/\s*\(QuickBASIC style\)/g, ""),
+    level: autocompleteLevel(item.snippet)
   }));
 
 export function autocompleteCommandBias(snippet) {

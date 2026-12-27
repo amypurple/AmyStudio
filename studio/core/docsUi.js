@@ -5,6 +5,21 @@ export const DOCS = [
     path: "../docs/amy-language.md"
   },
   {
+    id: "first-hour",
+    label: "Your First Hour with Amy",
+    path: "../docs/amy-first-hour.md"
+  },
+  {
+    id: "diagnostics",
+    label: "Compiler Messages (Hints and Notes)",
+    path: "../docs/amy-diagnostics.md"
+  },
+  {
+    id: "behind-your-back",
+    label: "What Amy Does Behind Your Back",
+    path: "../docs/amy-behind-your-back.md"
+  },
+  {
     id: "optimization",
     label: "Optimization Cookbook",
     path: "../docs/amy-optimization-cookbook.md"

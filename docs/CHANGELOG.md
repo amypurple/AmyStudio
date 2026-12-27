@@ -1,3 +1,30 @@
+## 2026-12-26 - Working VDP guards, machine-level forms, coded messages
+
+- **Safer by default.** `print at`, `put`, `fill row`, `cls`, `define chars`,
+  register statements (`backdrop`, `display on/off`, `nmi off`, `sprites ...`)
+  and screen mode statements can no longer be split by the VBlank interrupt.
+  The guard is emitted only where the interrupt can be on: start-up code and
+  `nmi off` / `screen off` / `screen on no nmi` batches keep the plain OS7
+  calls. A frame that arrives inside a guarded write is served when the write
+  ends instead of being dropped (programs without an `on vblank` hook).
+  Most ROMs change by a few dozen bytes; see `docs/amy-behind-your-back.md`.
+- Fixed: `update sprites` wrote its terminator past a full 32-sprite table;
+  unset sprites showed power-on RAM; a VBlank pending after `upload picture`
+  lost its frame service; `play pcm` used tone channel 2 as carrier instead
+  of 3; named timers never fired with the compact controller handler.
+- **Machine-level forms** (opt-in, see "Machine-Level Control" in
+  `docs/amy-language.md`): `on nmi Sub raw`, `on vblank Sub saving ...`,
+  `controllers manual` / `poll controllers`, `service vblank` /
+  `service sound`, `startup minimal` / `startup skip ...`,
+  `vdp register N = Value [direct]`, `poll vdp status`. Each prints a `NOTE`
+  listing what the program has taken over.
+- **Messages.** Every hint, warning and note has a stable code (`B###` in
+  plain words, `M###` in machine words) and can be silenced on a line, for
+  the project or from the command line; 68 common first-day mistakes now get
+  a correction that compiles. New statement `beep`. New pages:
+  `docs/amy-first-hour.md`, `docs/amy-diagnostics.md`,
+  `docs/amy-behind-your-back.md`.
+
 ## 2026-12-23 - Fixed-bank ROM data check
 
 - Added the opt-in `amyc --fixed-rom-data` check for single-source ColecoVision builds. It checks the complete Amy text and ROM data pool against the fixed window.

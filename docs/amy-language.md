@@ -17,6 +17,30 @@ This document is the main reference for the Amy source language:
 - what syntax is canonical today
 - what extensions are planned but not implemented yet
 
+## Three rungs: beginner, game, machine
+
+Amy is one language read at three depths. Nobody picks a level; you step down where you stand,
+one statement at a time, when you want more control.
+
+| Rung | Who | What you write | What Amy takes care of |
+|---|---|---|---|
+| **Beginner** | a first game, BASIC habits | `text screen`, `print at`, `set sprite`, `joypad(1).left`, `wait`, `beep` | everything: screen set-up, the frame interrupt, the joystick, safe timing |
+| **Game** | a few games made | tiles, objects, sprite flicker, timers, music and effects, `display off` loading, `nmi off` batches | the same, and you start choosing when it happens |
+| **Machine** | knows the video chip and OS7 | `vpoke`, `copy ... to vram.*`, `on vblank`, `at` / `align`, `psg`, `asm { }`, `timed asm`, and the [machine-level forms](#machine-level-control): `on nmi ... raw`, `controllers manual`, `service vblank`, `startup skip`, `vdp register` | only what you ask for; each machine-level form prints a note (M201 to M206) listing what you have taken over |
+
+Each statement family below opens with a box naming the form for each rung. The forms in a box all
+exist today. **Pro NMI control** (owning the frame interrupt, the start-up and the controller
+poll) has landed as the machine-level forms and is named on the Machine rung where it applies.
+[Raw statement forms](#raw-statement-forms) emit the bare operation and let the program
+manage interrupt timing and VRAM access.
+
+Related pages:
+
+- [Your first hour with Amy](amy-first-hour.md): from hello to a small game.
+- [Compiler messages](amy-diagnostics.md): hints, notes, their codes, and how to silence one.
+- [What Amy does behind your back](amy-behind-your-back.md): every automatic behaviour, its cost
+  in bytes and cycles, and how to take it over.
+
 ---
 
 ## Design Goals
@@ -323,6 +347,15 @@ joypad keypad vdp status frame on wait choose fire true false
 
 ## Variables and Declarations
 
+> **Which form is for you?**
+>
+> | Rung | Use | What Amy does for you |
+> |---|---|---|
+> | Beginner | `u8 Lives = 3`, `u16 Score`, `u8 Stars[32]`, `bcd digits 6 Score` | places every variable, clears them all to 0 at start |
+> | Game | records, `const`, `enum`, overlays and scenes | shares RAM between screens that are never active together |
+> | Machine | `u8 State at $7300`, `u8 Ring[32] align 256`, `peek( )` / `poke( )`, `address of` | checks overlaps and the RAM window; nothing else |
+
+
 ### Global variables
 
 Global declarations live at top level (outside any `sub` or `function`).
@@ -340,6 +373,33 @@ u8 Pattern[32]
 u16 HighScores[10]
 u8 Board[8,8]
 ```
+
+#### Placing a variable: `at` and `align`
+
+*Machine rung.* Amy normally chooses where each variable lives. Two attributes let you choose.
+
+```basic
+u8 Ring[32] align 256      ' start on the next 256-byte boundary
+u8 State at $7300          ' exactly this address
+u8 Speed at $7301 = 2      ' placement comes before the initializer
+```
+
+- `at Address` pins a global to an address inside the user RAM window of the target.
+- `align N` starts it on the next boundary; `N` is a power of two.
+- A declaration takes one or the other, written before an optional initializer.
+- Amy checks the whole allocation for overlaps and for available RAM, and counts any gap below the
+  highest allocation when it reports stack headroom.
+- Stack locals, packed `bool` scalars, records and `bcd` declarations do not take placement
+  attributes.
+- `data Name bytes align 256` aligns a ROM table the same way; see
+  [MegaCart project layout](megacart-project-layout-2026-09-29.md) for `in fixed` and
+  `import fixed`.
+
+**Order matters.** Variables are placed in the order they are declared, and a pinned address
+moves the place where the next one goes. Declare aligned and ordinary variables first, pinned ones
+last, as above. Written the other way round (`u8 State at $7300` first), `Ring` would be placed
+after `$7300`, where the next 256-byte boundary is outside user RAM. The compiler reports that as
+an order problem (hint B133) and names the line to move.
 
 Compile-time constants may also be grouped as enums:
 
@@ -1958,6 +2018,17 @@ integer square roots, and packed-BCD result are verified directly in emulated RA
 
 ## Screen / Graphics / VDP
 
+> **Which form is for you?**
+>
+> | Rung | Use | What Amy does for you |
+> |---|---|---|
+> | Beginner | `text screen`, `tile screen`, `bitmap screen`, `show picture`, `screen on`, `screen off`, `backdrop`, `cls` | sets the mode, loads the font and colours, switches picture and frame interrupt together |
+> | Game | `display off` ... uploads ... `display on` (hide while loading, music keeps playing); `define chars`, `define colors`, `decompress ... to vram.*`, `copy ... to vram.*` | protects each bulk upload from the frame interrupt (503 cycles each) |
+> | Machine | `nmi off` ... uploads ... `nmi on` (one protection for the whole batch), `mode 2 screen`, `picture screen`, `vpoke`, `vpeek`, `on vblank Sub`, `screen on no nmi`; `vdp register N = Value` (any register; add `direct` for two bare port writes), `poll vdp status`, `on nmi Sub raw`, `startup skip video` | inside `nmi off` the uploads call the BIOS directly; `vpoke` keeps its lock; `vdp register` is guarded where the interrupt may be on and keeps the stored register copies in step, `direct` is not guarded |
+>
+> See [Raw statement forms](#raw-statement-forms) for unguarded VRAM operations. Owning the frame interrupt and writing any video register are in [Machine-Level Control](#machine-level-control). Costs: [What Amy does behind your back](amy-behind-your-back.md#writing-to-video-memory).
+
+
 ```basic
 screen off
 screen on
@@ -1987,7 +2058,12 @@ the next `nmi on` or `screen on` in the same routine; (2) in start-up code,
 from the first line of the program until the first line that could turn NMI on
 or leave straight-line code (`screen on`, `nmi on`, a label, a call, inline
 ASM); (3) where the straight-line VDP register 1 state after a mode statement
-shows the interrupt bit clear. The
+shows the interrupt bit clear. Everywhere else every statement is guarded:
+bulk uploads by the wrapper, single cells, text and register writes by the
+`$701F` marker, and a screen mode statement by turning the interrupt off with
+one guarded write before its own register writes (every mode statement leaves
+the interrupt off). A `vdp register 1 = Value` that can set the interrupt bit
+ends a batch, like `nmi on`. The
 batch is lexical: it follows the order of the lines, not the calls. It ends at
 `end sub`, so it never carries into the next routine in the file, and a `sub`
 called from inside a batch is compiled on its own and keeps its guards unless
@@ -2118,6 +2194,157 @@ It performs the same display-only blanking as `display off`, but first calls
 running. `quiet` terminates the active OS7 sound areas; `display on` does not
 restart them, so issue `play sound` or `play song` again when playback should resume.
 
+### Raw statement forms
+
+Every VDP statement above protects the programmer: a managed wrapper, a `$701F`
+marker, BIOS loops slow enough for the active display, pacing pads. `raw` in
+front of a statement removes all of it. The statement becomes the bare
+operation: no guard, no marker, no VDP register toggling, no BIOS detour, and
+no pacing beyond what the line asks for.
+
+```basic
+wait
+raw copy Row count 32 to vram.name + 320          ' fastest loop: in the blank, NMI not due
+raw copy Row count 32 to vram.name + 352 paced    ' unguarded, safe while the picture is drawn
+raw copy Strip count 256 to vram.pattern + 1024 paced after Budget
+```
+
+| Spelling | Guard | Data bytes | What the programmer guarantees |
+|---|---|---|---|
+| `copy ...` (default) | wrapper or marker | OS7 loop, 39 cycles a byte | nothing |
+| `raw <statement> paced` | none | 31 cycles a byte (`OUTI` + `JR NZ`) | no VBlank NMI inside the statement |
+| `raw <statement>` | none | 23 cycles a byte (`OTIR`); 18.8 from 64 bytes up (sixteen `OUTI`s per pass) | no VBlank NMI inside the statement, **and** the vertical blank or a blanked display for every data byte |
+| `raw copy ... paced after N` | none | unpaced for the first N bytes, 31 cycles a byte after | as `raw` for the first N bytes |
+
+`raw` is not a reserved word. It counts only in front of a statement that has
+a raw form; `Raw = 1`, a label `raw:` and the literal prefix in
+`ufixed Lsb = raw $0001` keep their meaning. The literal prefix means "these
+exact bits, no interpretation"; the statement prefix means "this exact
+operation, no protection".
+
+**The two contracts, and what happens when they are broken.**
+
+1. *No VBlank NMI inside the statement.* A VRAM access starts with two address
+   bytes on the control port. The generated NMI handler reads the VDP status,
+   and that read resets the two-byte latch. If the interrupt lands between the
+   two bytes, the data goes to another address (measured: text meant for the
+   NAME table written into the pattern table at `$0158`). Ways to keep the
+   contract: write the statement right after `wait` or `halt` when it fits in
+   what is left of the frame; write it inside the `on vblank` routine, where
+   the NMI cannot recur; or keep NMI off (`nmi off`, `screen off`).
+2. *Vertical blank or blanked display for an unpaced loop.* While the VDP draws
+   the picture it serves a CPU access at most every 8 µs, about 29 CPU cycles
+   (TMS9918A data manual figure, not re-measured here). Bytes sent faster are
+   lost, and every byte after a lost one lands one address too low. Measured
+   in the GearColeco timing model: an unpaced 17-byte sprite upload 100
+   scanlines into the picture loses bytes at 29 of 40 consecutive raster
+   positions; the paced forms lose none at the ten positions the tests sweep
+   (a full scanline in 30-cycle steps). In the vertical blank (15,960 cycles
+   after the NMI on NTSC) and with the display off (`display off`,
+   `screen off`) the data manual gives about 3.1 µs (12 cycles), and every raw
+   loop is slower than that: no loss was seen there in any test.
+   `paced` asks for 31 cycles a byte and is safe anywhere.
+
+Nothing checks either contract at run time, and no diagnostic is printed:
+that is the point of the form.
+
+Every cycle figure in this section is counted by the GearColeco core. A
+scanline is about 228 cycles in the emulator; real hardware measured between
+227 and 228, calibration in progress. The 15,960 cycles given for the vertical
+blank are 70 lines at 228: treat that figure, and any budget sized from it, as
+approximate until the calibration is settled, and keep a margin of a few
+hundred cycles at the end of the blank.
+
+**Forms.**
+
+| Raw form | What it emits | Notes |
+|---|---|---|
+| `raw copy Src count N to vram.*` | two address bytes, then the loop, in line when N is a constant | N from 1 to 16,384. A run-time count of 0 sends 65,536 bytes: the zero test of the guarded form is gone |
+| `raw copy vram.* count N to Buffer` | address, `INIR` (or `INI` + `JR NZ` when paced) | |
+| `raw fill Value count N to vram.*` | address, `OUT` + `DJNZ` (26 cycles a byte; paced: 31) | no range check on a run-time target or count |
+| `raw vpoke Addr, Value` | 11 to 14 bytes in line | the value is computed before the address is sent |
+| `raw vpeek Addr into Var` | address, `IN` | `paced` adds an 18-cycle pad before the read |
+| `raw put char Tile at X,Y` | in line for constant X,Y; else `AMY_RAW_PUT_CHAR_AT` | X 0–31 and Y 0–23 are not checked at run time. The NAME table base comes from the OS7 pointer (`$73F6`), so page flipping keeps working |
+| `raw print at X,Y, ...` | a literal at a constant cell is sent in line; values are formatted as usual and sent with `AMY_RAW_PUT_AT` | BCD values use one raw cell write per digit |
+| `raw put Name count N at X,Y`, `raw fill Tile count N at X,Y`, `raw fill row ...`, `raw cls` | the same routines | a count of 0 means 256 |
+| `raw update sprites` | the sprite table as it stands: count × 4 bytes, then `$D0` unless the count is 32 | the colour byte is not masked. Refused with `sprites flicker on` |
+| `raw update sprites from A count N` | N entries | no `$D0` after a partial upload |
+| `raw define chars / define colors` | the three Graphics II thirds through the raw loop | |
+| `raw decompress [codec] Name to vram.*` | the decoder call alone, no wrapper | every codec. The decoders do not pace their writes: run them in the blank or with the display off. `paced` has no effect on a decoder |
+| `raw flush vram` | scroll strips with no wrapper, unpaced | see Scrolling strips |
+| `raw draw columns ...` | the raycast renderer without status read or wait | see Raycast views |
+
+A statement with no raw form is refused: `raw has no unguarded form for this
+statement` (for example `put ... frame`, which is built on an OS7 routine).
+
+**`paced after N`** is for an upload that starts in the vertical blank and
+may run past its end. N is a constant, or a `u16` variable used as a running
+budget: each statement sends unpaced what the budget still covers, subtracts
+it, and sends the rest paced.
+
+```basic
+u16 Budget = 0
+sub VBlankUploads:
+  Budget = 400                         ' bytes that fit before the picture starts
+  raw update sprites
+  raw copy Sky count 256 to vram.pattern + 1024 paced after Budget
+  raw copy Ground count 128 to vram.pattern + 1536 paced after Budget
+end sub
+```
+
+The budget is counted in bytes, and the blank is a length of time. Size it
+from a measurement and leave room for the code between the copies: UNDERFOOT's
+hand-written flush fits 600 bytes, the same flush written with raw statements
+fits 352, because the expressions between the copies take time that no byte
+count shows. A raw statement after `then` cannot take `paced after`; write it
+on its own line.
+
+**`guard off` ... `guard on`** marks a run of statements as unguarded. It is a
+compile-time region and emits no code. Inside it every statement that has a
+raw form is compiled as `raw ... paced` (protection removed, pacing kept), and
+VDP register statements use the plain write. An explicit `raw` inside the
+region still selects the unpaced loop.
+
+```basic
+sub UploadLevel:
+  guard off                 ' the caller has NMI off; ends with the routine
+  copy Patterns count 2048 to vram.pattern
+  decompress Colours to vram.color
+end sub
+```
+
+Inside a routine the region ends at `guard on` or at the end of the routine.
+Outside any routine, `guard off` is the default for everything below it in the
+file, routines included, until `guard on`. The region is lexical: a routine
+called from inside it keeps its own guards unless it says `guard off` itself.
+
+**Cost** (GearColeco test core, real OS7, NTSC; bytes at the statement / cycles;
+`tools/test-raw-vram-forms.mjs --table` prints the full table):
+
+| Statement | Guarded | `raw` | `raw ... paced` | Hand-written ASM |
+|---|---:|---:|---:|---:|
+| `copy Row32 count 32 to vram.name + 64` | 18 / 1,978 | 16 / 793 | 18 / 1,049 | 16 / 793 |
+| `copy Big count 300 to vram.name + 64` | 18 / 12,504 | 17 / 6,137 | 23 / 9,391 | 18 / 6,952 (two `OTIR`s) |
+| `fill $41 count 32 to vram.name + 64` | 17 / 2,170 | 16 / 883 | 17 / 1,043 | 16 / 883 |
+| `vpoke vram.name + 5, V` | 9 / 195 | 14 / 73 | 14 / 73 | 13 / 66 |
+| `put char 65 at 3,2` | 8 / 443 | 15 / 74 | 15 / 74 | 12 / 60 |
+| `print at 1,1, "HI"` | 17 / 350 | 19 / 117 | 21 / 133 | 16 / 103 |
+| `update sprites` (32) | 3 / 4,982 | 3 / 3,084 | 3 / 4,108 | 15 / 2,998 |
+| `cls` | 11 / 36,304 | 11 / 20,147 | 11 / 23,987 | 21 / 20,066 |
+
+A program made only of raw forms links no guard code: no `$701F` test in the
+NMI handler, no `AMY_VRAM_BEGIN`. The raw routines (`AMY_RAW_*`) are linked
+only when a statement or an inline ASM line names them; they keep the register
+contracts of the routines they replace (`AMY_RAW_WRITE`: HL source, DE VRAM
+address, BC byte count; `AMY_RAW_OUT`: HL source, BC count, address already
+set; `AMY_RAW_OUTI16`: HL source, B count, C = `$BE`).
+
+To see what protects each line of a program and what its raw form is, build
+with `--guard-report` (see the compiler CLI reference).
+
+Tests: `tools/test-raw-vram-forms.mjs`, `tools/test-raw-guard-region.mjs`,
+`tools/test-raw-decompress-codecs.mjs`. Example: `studio/examples-src/pro-raw-vblank-upload.alexis`.
+
 ### Scrolling strips and shifted tiles
 
 On ColecoVision, `tile screen shared` maps all three Graphics II screen
@@ -2179,6 +2406,30 @@ active display too, but later scanlines only show the new patterns if
 their writes finish before the raster reaches them. Heavy hooks or several
 large updates can miss that deadline. Amy warns when all declared uploads
 could exceed 768 bytes. Divide those workloads across frames.
+
+`flush vram` in the hook above is wrapped in the managed VRAM guard (two
+BIOS register writes, about 520 cycles) although the NMI cannot recur inside
+its own handler, and always uses the 31-cycle loop. The raw forms let the
+programmer decide:
+
+```basic
+sub UploadScroll:
+  raw flush vram                 ' no wrapper, unpaced: the hook starts in the blank
+end sub
+```
+
+| Hook of the example above | Hook cycles, worst / mean | ROM |
+|---|---:|---:|
+| `flush vram` | 2,202 / 1,843 | 1,035 |
+| `raw flush vram paced` | 1,682 / 1,323 | 976 |
+| `raw flush vram` | 1,490 / 1,163 | 1,129 (974 when the load-time flush is raw too) |
+
+`raw flush vram` has its own send chain, so a program that uses both forms
+carries both. `raw flush vram paced after N` sends the first N bytes of the
+flush unpaced and the rest paced (2 bytes of RAM); it pays on large flushes
+(one 256-byte strip: 9,004 cycles guarded, 7,854 with `paced after 128`,
+5,661 raw) and costs about 110 cycles of bookkeeping per run on small ones.
+Contract: as for every raw form. Test: `tools/test-raw-flush-vram.mjs`.
 
 `shifted tiles Dome from DomeArt size 16,16 at 208` uses the same
 column-major input format. It reserves an extra tile column so
@@ -2256,6 +2507,16 @@ Keep VDP NMI disabled while drawing. The renderer owns NAME pages
 `$1800` and `$1C00`, and the pattern and color tiles for the view.
 The first draw installs the wall patterns and restores the caller's
 display state when the completed page is ready.
+
+`draw columns` refuses to compile unless `nmi off` precedes it in the same
+routine, reads the VDP status, and waits for a fresh vertical blank before
+each page flip. `raw draw columns View with variants WallColors` compiles
+wherever it is written (in a routine called with NMI off, for example),
+never touches the status port, and flips as soon as the hidden page is
+complete: eight views of the test scene take 30 frames instead of 37. The
+programmer guarantees that no VBlank NMI arrives during the statement and
+accepts that a flip can land in the picture (one torn frame). A cartridge
+uses one of the two forms, not both. Test: `tools/test-raw-draw-columns.mjs`.
 
 ### Graphics modes
 
@@ -2756,6 +3017,17 @@ text-compatible `$20` fallback rather than silently specializing the routine.
 
 ## Text Output
 
+> **Which form is for you?**
+>
+> | Rung | Use | What Amy does for you |
+> |---|---|---|
+> | Beginner | `print at X,Y, "TEXT"`, `print at X,Y, "SCORE ", Score`, `print centered at Y, "TEXT"`, `cls` | computes the screen address; no protection is added, so draw after `wait` |
+> | Game | `put Name at X,Y` (text kept in a `data ... chars` block), `put ... frame`, `fill row`, `format ... into`, `bcd` scores | the same |
+> | Machine | `put char V at X,Y`, `fill ... count N to vram.name + Offset`, `vpoke vram.name + Offset, V` | `put char` and `vpoke` take a lock (85 to 90 cycles) that `nmi off` does not remove |
+>
+> See [Raw statement forms](#raw-statement-forms) for `raw print` and `raw put char`. Column first, then row; 32 columns (0 to 31) and 24 rows (0 to 23). Keep words out of columns 0, 1 and 31: many TVs hide them.
+
+
 ```basic
 print at X,Y, "TEXT"
 print at X,Y "TEXT"        ' BASIC shorthand: comma before the first string is optional
@@ -2913,6 +3185,17 @@ Historical syntax is catalogued separately in [amy-removed-forms.md](amy-removed
 ---
 
 ## Sprites
+
+> **Which form is for you?**
+>
+> | Rung | Use | What Amy does for you |
+> |---|---|---|
+> | Beginner | `sprites 16x16`, `copy Shape to vram.spr_pat`, `set sprite count N`, `set sprite I to Y,X,Pattern,Color`, `update sprites` | keeps a table of sprites in RAM and uploads it when you say `update sprites` |
+> | Game | `sprites flicker on` (more than 4 on a row), `sprites stable A to B`, metasprites, `animation`, `draw object`, collisions with `hitbox` | rotates the sprite order each frame; draws several sprites as one actor |
+> | Machine | `update sprites from First count Count`, `copy Table count N to vram.spr_attr` (your own table) | a bulk upload like any other |
+>
+> See [Raw statement forms](#raw-statement-forms) for `raw update sprites`. Row (Y) first, then column (X), in dots. Only 4 sprites show on one row of the screen; the compiler cannot see a fifth, so use `sprites flicker on` when it can happen.
+
 
 ```basic
 sprites 8x8
@@ -3109,6 +3392,17 @@ move or inspect shadow entries before the next `update sprites`. Sprite fields c
 ---
 
 ## Input
+
+> **Which form is for you?**
+>
+> | Rung | Use | What Amy does for you |
+> |---|---|---|
+> | Beginner | `joypad(1).left` / `.right` / `.up` / `.down` / `.fire`, `wait fire` | reads and decodes both controllers every frame |
+> | Game | `joypad(1).fire.pressed` (once per push), `choose menu`, `pause until press`, `sleep after`, `keypad(1)` | remembers the previous frame to find new presses; needs `wait` in the loop |
+> | Machine | `joypad(1)` as a raw byte, `spinner(1)`, `vdp.status`; `controllers manual` with `poll controllers` (the poll runs when you say, not in the frame interrupt) | the same frame poll; with the frame interrupt off the value stops changing (hint B210 when nothing in the program turns it on); with `controllers manual` nothing is polled until `poll controllers` runs |
+>
+> The poll you call yourself is described under [Controllers on demand](#controllers-on-demand).
+
 
 Inline input expressions are the canonical default style for common controller/status reads:
 
@@ -3535,6 +3829,17 @@ indexed field or an overlay-qualified field.
 
 ## Sound and Music
 
+> **Which form is for you?**
+>
+> | Rung | Use | What Amy does for you |
+> |---|---|---|
+> | Beginner | `beep`, `beep hz 440`, `beep hz 880 for 20 frames` | one statement, no table; the program waits for the length of the beep |
+> | Game | `set sound table Sounds`, `play sound N`, `play song Tune`, Tiny Sound scores, `play pcm`, `say` | the OS7 sound engine runs every frame and plays music and effects while the game goes on |
+> | Machine | `psg tone Channel, Period`, `psg volume Channel, Attenuation`, `psg noise Mode, Rate`, `sound runtime off`, `set sound table T areas N`, `timed asm quantum` | writes the sound chip directly; nothing runs per frame |
+>
+> `beep` and the OS7 sound engine do not mix: the engine silences every channel it is not playing. A program with a sound table uses `play sound` for its effects.
+
+
 ```basic
 set sound table SoundTable
 play sound 1
@@ -3562,6 +3867,83 @@ previous display/NMI state when it returns.
 
 See [ColecoVision frame, VRAM, and PSG timing](colecovision-frame-and-audio-timing.md)
 for OS7 channel ownership and measured DSound playback rates.
+
+### A first sound: `beep`
+
+```basic
+beep                          ' a short note: 880 Hz for 6 frames
+beep hz 440                   ' the note A, same length
+beep hz 660 for 30 frames     ' half a second (60 frames are one second on NTSC)
+beep Pitch for 2 frames       ' a tone period from a variable: 1 is the highest, 1023 the lowest
+if joypad(1).fire.pressed then beep
+```
+
+`beep` needs no sound table, no data and no inline ASM. `hz` takes a constant from 110 to 20000
+and is converted when the program is compiled (period = 111861 / frequency). The pitch may instead
+be a tone period, constant or variable; the length may be a variable too.
+
+What it does, exactly: `psg tone 0, Period`, `psg volume 0, 2`, `wait N frames`,
+`psg volume 0, 15`. It uses the first tone channel, **waits for its own length** (the game pauses
+for those frames, as in a BASIC listing), then silences the channel. It links no runtime routine
+of its own and does not bring in the OS7 sound engine.
+
+`beep` and the OS7 sound engine cannot share a program. The engine silences every channel it is
+not playing, 60 times a second; a tone written to the chip directly lasts two frames (measured in
+`tools/test-beep-statement.mjs`). So when the source also has `set sound table`, `play sound` or
+`play song`, `beep` is a compile error that names both lines (hint B134). Use `play sound N` for
+effects next to music.
+
+`play sound N` in a program with no `set sound table` compiles to a silent ROM; the compiler says
+so (hint B201).
+
+`beep` is not a reserved word: a program that already has a sub, a label or a variable called
+`beep` keeps its own meaning.
+
+### Direct sound chip control: `psg`
+
+*Machine rung.* Three statements write the SN76489 directly, with no engine and nothing per frame.
+
+```basic
+psg tone 0, 254          ' channel 0..2, 10-bit period: frequency = 111861 / period
+psg volume 0, 2          ' channel 0..3 (3 is noise), attenuation: 0 loudest, 15 silent
+psg noise 1, 2           ' mode: 0 periodic, anything else white; rate 0..3
+psg volume 3, 4
+```
+
+| Statement | Effect |
+|---|---|
+| `psg tone Channel, Period` | Tone period 1 to 1023 on channel 0, 1 or 2. A lower period is a higher note |
+| `psg volume Channel, Attenuation` | 0 is loudest, 15 is silent. Unlike `ay volume`, a higher number is quieter |
+| `psg noise Mode, Rate` | Mode 0 is periodic noise (a buzz, used for bass), non-zero is white noise. Rate 0 to 2 are fixed, 3 takes its pitch from tone channel 2 |
+
+Arguments are byte expressions (the period is 16-bit), so they may be variables. A tone keeps
+sounding until you change its volume. Each statement is a call to a small runtime routine
+(`psg tone 0, 300`: 8 bytes at the call, 27 one-time, 266 cycles). In a program that uses the OS7
+sound engine, switch it off first with `sound runtime off`, or it will silence your channels.
+
+### Sound tables as data blocks
+
+A sound table does not need `asm { }`. It is a `data ... words` block with one line per sound:
+the address of the sound's bytes (`@Name`) and the OS7 sound area it plays in.
+
+```basic
+set sound table GameSounds
+play sound 1
+
+data GameSounds words
+  @Ping, $702B
+  @Bass, $7035
+end data
+
+data Ping bytes $40,$FE,$00,$20,$50
+data Bass bytes $80,$56,$23,$10,$90
+```
+
+This builds the same bytes as the older form (`asm { GameSounds: dw Ping,$702B ... db ... }`):
+converting a shipped example from one to the other leaves its ROM identical
+(`tools/test-sound-table-data-blocks.mjs`). `play song`, `decompress`, `put ... frame` and the
+other statements that take a ROM address accept data blocks in the same way.
+`node tools/asm-data-to-amy.mjs file.alexis` converts a data-only `asm { }` block.
 
 ### Tiny Sound text scores
 
@@ -3693,6 +4075,35 @@ NMI-off waits pause the stream. The console reports a warning when PCM
 is used with input, pause, or menu waits that may pause playback.
 `wait 0` still returns immediately. `stop pcm` silences an active clip.
 
+By default the pump runs inside every `wait`, which costs 140 to 180
+cycles per wait even when no clip is playing, and nothing else can feed the
+DAC. Two statements hand that decision to the programmer:
+
+```basic
+pcm manual              ' top level: wait keeps its plain form, it no longer pumps
+...
+wait
+raw update sprites
+pump pcm 24             ' 24 byte pairs (48 samples) now
+```
+
+`pcm manual` is a declaration. `pump pcm N` plays up to N byte pairs of the
+current clip (N from 1 to 255, a constant or a byte expression): 894 cycles a
+pair plus 324 cycles for the statement. It returns early at the end of the
+clip or when a VBlank NMI is served, and does nothing when no clip is
+playing. It has no `NO_NMI` test, so it also works inside the `on vblank`
+routine and with NMI off; `NMI_FLAG` is cleared for the burst and merged
+back, so a later `wait` is not confused. The programmer keeps the bursts
+short enough for the frame: 96 pairs are longer than an NTSC frame. Pumping
+"until the next frame" is what `wait` does without `pcm manual`. `pump pcm`
+advances a `play pcm` clip; with sampled voice lines (`say`) it was not tested.
+
+`play pcm` and `stop pcm` test `NO_NMI` and return without doing anything
+when it is set. The only place a program reaches that state is the
+`on vblank` routine and what it calls, and the compiler refuses the two
+statements there (`PCM playback commands must run outside on vblank`).
+Test: `tools/test-pump-pcm.mjs`.
+
 OS7 music and effects can continue on tone 1, tone 2, and independent
 noise. During playback, tone 3 output is reserved for PCM. Noise clocked
 from tone 3 will follow the PCM carrier period. In Gearcoleco the
@@ -3732,9 +4143,31 @@ wait 180 frames or press
 halt
 ```
 
+> **Which form is for you?**
+>
+> | Rung | Use | What Amy does for you |
+> |---|---|---|
+> | Beginner | `wait`, `wait 30 frames`, `wait fire` | waits for the next picture (60 a second on NTSC); cannot hang, even with the frame interrupt off |
+> | Game | `timer Name every N ticks`, `if timer Name then ...`, `frame`, `wait N frames or press` | counts in the frame interrupt |
+> | Machine | `halt` (1 byte, the bare instruction), `on vblank Sub` (your code in the frame interrupt), `on vblank Sub saving af, hl` (only the registers you list), `on nmi Sub raw` (your sub is the handler), `service vblank` / `service sound` (the frame services when you say) | `halt` never returns if the frame interrupt is off; with `on nmi ... raw` nothing is generated around your handler |
+>
+> Put `wait` first in every loop that draws: the compiler points at drawing loops with no wait (hint B205). It does not give that hint to a program that uses a machine-level form: see [Machine-Level Control](#machine-level-control).
+
+
 ---
 
 ## Data and ROM Assets
+
+> **Which form is for you?**
+>
+> | Rung | Use | What Amy does for you |
+> |---|---|---|
+> | Beginner | `data Name bytes 1,2,3`, `data Name chars "TEXT"`, `data Name sprite16` / `bitmap8` drawn with X and dots | stores it in the ROM; `Name[Index]` reads one byte |
+> | Game | `data Name words @Other, $702B` (tables of addresses, sound tables), `asset Name from "file" codec zx0`, `picture` | resolves the addresses, decompresses on request |
+> | Machine | `data ... in fixed`, `data ... align 256`, `include`, data inside `asm { }` | places it where you say |
+>
+> No data needs `asm { }`: a sound table is a `data ... words` block (see [Sound tables as data blocks](#sound-tables-as-data-blocks)).
+
 
 ### Inline data
 Use `in fixed` between the table name and its format to keep a table in the
@@ -3977,7 +4410,450 @@ Multiple comma-separated targets on one `read` line are supported.
 
 ---
 
+## Machine-Level Control
+
+Everything in this section is opt-in. A program that uses none of these forms
+compiles to the same bytes as before, and a beginner never needs them: `screen
+on`, `wait`, `joypad()` and `play sound` keep doing all the work.
+
+These forms are for a programmer who decides personally when the VDP
+interrupt runs, which registers are saved, when the controllers are read and
+when the music advances. The rule is the same in each: **you say what you take
+over, the compiler stops emitting it, and it tells you at compile time what
+you now owe.** That statement is printed as a `NOTE` line by the command-line
+compiler, is appended under "Notes" to the transpiler log, and is recorded
+with severity `note` in the JSON build report. Each note has a stable code,
+M201 to M206, and is silenced like any other coded message (`' quiet M202` on
+the line, `quiet M202`, `notes off`, `--quiet`, `--no-notes`); see
+[Compiler messages](amy-diagnostics.md). Combinations that cannot work are
+compile errors with codes M301 to M306.
+
+The beginner hints about frame timing (B205, a drawing loop with no `wait`;
+B202, a screen that is never switched on) are not given to a program that
+uses one of these forms.
+
+All cycle figures below were measured with the Gearcoleco core, real OS7, NTSC,
+`balanced` profile, on the fixtures in `tools/test-*.mjs` named in each part.
+They include the emulator's one extra cycle per opcode fetch. PAL and real
+hardware were not measured.
+
+### Owning the NMI
+
+```basic
+on nmi OnVbl raw
+
+sub OnVbl:
+  asm {
+    push af
+    in a,(VDP_CTRL_PORT)    ; acknowledge, or no further NMI arrives
+    pop af
+  }
+end sub
+```
+
+The cartridge NMI vector jumps straight to the sub. No `Nmi:` routine is
+generated: no register saving, no status read, no service.
+
+What the compiler still does: the cartridge header and vector, start-up (see
+below), `screen on` / `nmi on` / `nmi off` (they only change VDP register 1),
+and the sub's own `ret`. Amy NMI routines end with `ret`, not `retn`.
+
+What you now do, in the handler:
+
+1. Save and restore every register it changes. Compiled Amy statements use
+   AF, BC, DE and HL; the service statements use more (see above).
+2. Read the VDP status once (`poll vdp status` or `in a,(VDP_CTRL_PORT)`).
+   Without the read the VDP never raises the interrupt again.
+3. Run whatever the program still needs: `service vblank`, `service sound`,
+   `poll controllers`.
+
+What is thereby off, and what the compiler does about it:
+
+| Feature in the program | Without the generated handler | Compiler |
+|---|---|---|
+| `joypad()`, `keypad()` | never refreshed | error unless the program contains `poll controllers` or `service vblank` |
+| `.pressed` / `.released` | never latched | latched by the poll; `wait` is no longer required for them |
+| `wait fire`, `wait key`, `pause until press`, `choose menu`, `choose keypad`, `sleep after`, `wait N frames or press` | would wait for ever | error unless the handler itself (or a sub it calls) polls |
+| `play sound`, `play song`, `set sound table` | silent | error unless the program contains `service sound` or `service vblank` |
+| timers, `frame`, Tiny Sound, sprite flicker, 120 colours, voice queue | frozen | error unless the program contains `service vblank` |
+| `wait`, `wait N frames` | `NMI_FLAG` never set, so the wait would time out and poll the VDP against your handler | error unless the source stores into `NMI_FLAG` (`ld (NMI_FLAG),a` after the status read); `halt` needs nothing and resumes when the handler returns |
+| `vdp.status`, `if any collision` | read the `VDP_STATUS` cell, which only your handler can fill | note |
+| `print`, `put`, `fill`, `cls`, register statements, `vdp register` | guarded with the `$701F` marker in other programs; your handler is the only possible reader | if nothing in the source reads the marker (`$701F`, `VDP_GUARD_PENDING`, no `include asm`), they are compiled in their plain OS7 form and no guard is linked; the note says so. If the source does read it, they stay guarded |
+| `put char`, `vpoke`, `vpeek`, `update sprites` | they always set the marker; a status read in your handler can split their VRAM address | note; do them right after the frame starts, or honour the marker (below) |
+| spinner | needs `ei` before the handler returns | note |
+| `play pcm`, `say` | driven by the generated handler together with `wait` | error |
+| `on vblank`, scenes | called from the generated handler | error |
+
+Honouring the marker in your own handler: when `$701F` holds `$A5`, a
+statement of the main program is between two control-port bytes. Do not touch
+the VDP: store 1 in `VDP_GUARD_PENDING` and return. The statement reads the
+status itself when it has finished (and stores it in `NMI_FLAG` and
+`VDP_STATUS`); your handler's own work for that frame is skipped.
+`VDP_GUARD_PENDING` is defined only in a program that has at least one guarded
+statement.
+
+```asm
+    push af
+    ld a,($701F)
+    cp $A5
+    jr nz,MineRead
+    ld a,1
+    ld (VDP_GUARD_PENDING),a
+    pop af
+    ret
+MineRead:
+    in a,(VDP_CTRL_PORT)
+    ; ... your frame work ...
+    pop af
+```
+
+The handler must be a parameterless `sub` in the fixed part of the cartridge,
+without local variables (their set-up code would run before your register
+saving). Only one handler can own the vector.
+
+Edges and `wait`: with an owned handler the poll latches `.pressed` and
+`.released`, and `wait` does not.
+
+Start-up code for the `NO_NMI`, `VDP_STATUS` and `NMI_FLAG` cells is left out
+when nothing in the program uses them.
+
+| Same work: acknowledge and count one byte | Cycles per frame | ROM bytes |
+|---|---:|---:|
+| `on vblank` hook through the generated wrapper | 478 | 264 |
+| `on nmi ... raw` | 79 | 188 |
+
+An owned handler that saves six register pairs and calls `service vblank`
+(sound, one timer, one pad) measured 2,023 cycles per frame.
+
+A program that never turns the interrupt on can declare a one-instruction
+handler (`sub Unused:` / `end sub`) to drop the generated one from the ROM.
+
+Test: `tools/test-raw-nmi-handler.mjs`. Example: `pro-own-nmi`.
+
+### `on vblank` with a register list
+
+```basic
+on vblank Raster                    ' default: full save, re-entry guard (unchanged)
+on vblank Raster saving af, hl      ' the handler saves only what is listed
+```
+
+Names: `af`, `bc`, `de`, `hl`, `ix`, `iy`, and `alt` for the alternate set
+(AF', BC', DE', HL'). `af` is always saved, listed or not, because the handler
+reads the VDP status through A.
+
+Contract of the `saving` form:
+
+- Around the hook the handler saves the listed registers **plus those its own
+  services need**, and nothing else. Controllers need BC, DE, HL (and IX, AF'
+  with the general decoder); sound and music need BC, DE, HL, IX, IY; timers
+  DE, HL; the frame counter HL. The exact set is written as a comment above
+  `Nmi:` in the listing.
+- The hook, and everything it calls, must change no other register. The
+  compiler does not check this: compiled Amy statements use AF, BC, DE and HL
+  freely, so a short list suits a hook written in `asm { }` or one whose
+  listing you have read.
+- No re-entry guard: the hook must return before the next VBlank.
+- Without `alt` the hook runs in the normal register set. With `alt` it is
+  entered with the sets exchanged, like the default hook.
+- If the program has no other frame service, the handler does not test
+  `NO_NMI` at all. With services, `NO_NMI` still suspends the whole handler
+  (that protects `play song` and the voice queue).
+- The `$701F` VDP marker is still honoured when the program uses a statement
+  that sets it. A VBlank that arrives while the marker is set is acknowledged
+  when the statement ends, and the hook does not run for that frame (with a
+  hook the handler may write to the VDP, and the release point of a guarded
+  write lies between its address bytes and its data).
+
+| Hook-only program | Cycles from `Nmi` to the hook | Handler cycles per frame | ROM bytes |
+|---|---:|---:|---:|
+| `on vblank Raster` | 251 | 445 | 275 |
+| `on vblank Raster saving af, hl` | 54 | 121 | 226 |
+| `... saving af, bc, de, hl, ix, iy, alt` | 170 | 345 | 250 |
+
+With sound and one pad in the same program: 2,633 cycles per frame by
+default, 2,453 with `saving af, hl`.
+
+The default form still enters the hook after `exx`, with the alternate set
+selected. That is harmless (both sets are saved and restored) and it is what
+every existing ROM does, so the code was kept and the NMI contract note, which
+said otherwise, was corrected.
+
+Test: `tools/test-vblank-hook-saving.mjs`. Example: `pro-lean-vblank-hook`.
+
+### Controllers on demand
+
+```basic
+controllers manual      ' top level: the frame handler stops reading the controllers
+poll controllers        ' statement: read and decode them now
+```
+
+`poll controllers` runs the same OS7 poll and Amy decode as the frame handler
+and refreshes `joypad(N)` and `keypad(N)`. It works with the interrupt off, in
+a main loop, in an `on vblank` hook and in an owned handler.
+
+`controllers manual` removes the controller work from the generated handler.
+`controllers automatic` is the default and may be written for clarity.
+
+| Program (one pad direction read every frame) | Handler cycles per frame | ROM bytes |
+|---|---:|---:|
+| default | 466 | 345 |
+| `controllers manual` + `poll controllers` in the loop | 60 (+ 378 for the poll, when you run it) | 320 |
+
+`poll controllers` costs 378 cycles when the program reads one controller
+segment (directions and left button of one pad), and 1,015 cycles with the
+general decoder (both pads, keypads, `fire`). It changes AF, BC, DE, HL, and
+with the general decoder also IX and AF'. Inside a `sub` that has local
+variables the call site saves IX and IY itself.
+
+Edges: with the generated handler and automatic controllers, `.pressed` and
+`.released` are latched by `wait`, as before. With `controllers manual` (or an
+owned NMI handler) they are latched by the poll, so they describe the change
+between two polls, and a program may use them without `wait`.
+
+What the compiler says and refuses:
+
+- `controllers manual` with controller reads and no `poll controllers`
+  anywhere: error.
+- `controllers manual` with `wait fire`, `wait key`, `pause until press`,
+  `choose menu`, `choose keypad`, `sleep after` or `wait N frames or press`:
+  error, unless an `on vblank` hook polls. Those statements wait inside one
+  statement and nothing else could refresh the controllers.
+- A program that reads `joypad()` or `keypad()` and contains no statement that
+  can turn the interrupt on (`screen on`, `nmi on`), and no poll: warning with
+  the line. Before, this compiled silently and the read never changed.
+- `poll controllers` in a routine where an earlier statement turned the
+  interrupt on: note, because the handler may poll in the middle of yours.
+
+Not detected: a loop that keeps the interrupt off after it had been on.
+The compiler cannot tell that from the common pattern where a called `sub`
+turns the interrupt on for one frame. `joypad()` there still returns what the
+last handler run or the last poll stored.
+
+Test: `tools/test-controllers-manual-poll.mjs`. Example: `pro-manual-controllers`.
+
+### Frame services on demand
+
+```basic
+service vblank    ' everything the generated handler would run this frame
+service sound     ' only the music and sound update
+```
+
+For a program that keeps the interrupt off through a long timed section, or
+that owns the NMI handler, and wants the standard services at a moment it
+chooses.
+
+`service vblank` runs, in the handler's order and only for what the program
+uses: the 120-colour effect, the controller poll (unless `controllers
+manual`), the frame counter, named timers, the voice queue, then the music
+scheduler and the OS7 sound update. `service sound` runs the last two. Each
+call is one tick: call it once per frame to keep tempo, timers and `frame`
+true to time.
+
+It does not read the VDP status, does not call an `on vblank` hook and saves
+no register. `service vblank` changes AF, BC, DE, HL and, when sound or the
+general controller decoder is present, IX and IY (and AF' for the decoder);
+`service sound` changes AF, BC, DE, HL, IX, IY. In a `sub` with local variables
+the call site saves IX and IY. In an owned handler you save them.
+
+Measured: `service vblank` 2,355 cycles (one pad segment, frame counter, one
+timer, one playing tone); `service sound` 1,846 cycles with one tone playing.
+With the interrupt never turned on, a loop of `wait` + `service vblank` played
+the tone, advanced a 10-tick timer 10 times in 106 loops and saw the joystick;
+the same loop without it was silent with a frozen timer.
+
+The routines are separate from the generated handler: a program that has both
+carries the service code twice. A program with an owned handler carries it
+once.
+
+Do not call them while the generated handler can run: it would run the same
+OS7 service in the middle of yours. The compiler notes a call in a routine
+where an earlier statement turned the interrupt on. Inside an owned handler,
+both routines return at once while the main program is publishing a song row
+or a voice command (the `NO_NMI` cell), exactly as the generated handler does.
+
+Test: `tools/test-service-vblank.mjs`. Example: `pro-service-on-demand`.
+
+### Start-up steps
+
+```basic
+startup minimal                 ' skip all four steps
+startup skip sound, video       ' or name the steps: interrupts, sound, video, ram
+```
+
+Before the first statement Amy normally emits, in this order:
+
+| Step | Code | Bytes | Cycles | Emitted when |
+|---|---|---:|---:|---|
+| `interrupts` | `im 1` / `ei` | 3 | 15 | the program has a frame handler |
+| `sound` | `call TURN_OFF_SOUND` | 3 | 248 | always |
+| `video` | `call MODE_1` | 3 | 4,308 | always |
+| `ram` | clear every program variable (`ldir`) | 13 | about 21,100 | the program has variables |
+
+Then, not skippable because they belong to services the program asked for:
+clearing Amy's own runtime cells (the sprite count and the 32-entry sprite
+shadow table included: `update sprites` must never upload power-on RAM), the
+dummy sound table, the random seed, declared initial values, and holding the
+frame handler off (`NO_NMI`) until that is done.
+
+On the test fixture the default sequence is 49 bytes and 25,939 cycles before
+the first user instruction; with `startup minimal`, 27 bytes and 259 cycles.
+
+What each skipped step leaves to you (the compiler prints the same list):
+
+- `interrupts`: nothing, unless you use the maskable interrupt yourself. With
+  the spinner it is refused.
+- `sound`: OS7 enters a cartridge **without a title screen** 11 instructions
+  after reset and has not touched the sound chip. Silence it before the first
+  frame (`mute all` when a sound table is set, or four attenuation bytes). With
+  a `cartridge "..."` title, OS7 has already called `TURN_OFF_SOUND`.
+- `video`: `MODE_1` sets the eight VDP registers, their copies at
+  `$73C3`/`$73C4`, and the five OS7 table pointers at `$73F2`-`$73FB`. Without
+  a title screen, skipping it leaves the registers at zero and the copies and
+  pointers holding whatever was in RAM. `text screen`, `tile screen` and `load
+  default ascii` load through those pointers and are therefore **refused**
+  with `startup skip video` in a cartridge without a title (measured: blank
+  screen, scrambled registers). `mode 2 screen`, `bitmap screen` and `graphics
+  mode 1 text` set their own registers and work; statements that use the
+  pointers afterwards (`define chars`, `put ... frame`, ...) are yours to
+  check. With a title screen OS7 leaves registers `00 80 06 80 00 36 07 00`
+  (display and interrupt off), matching copies and valid pointers, and `text
+  screen` works with every step skipped.
+- `ram`: variables are not cleared. A declared non-zero initial value
+  (`u8 Lives = 3`) is still applied. `u8 Score = 0` and `u8 Score` both meant
+  "cleared at start-up" and now both mean "undefined": assign before reading.
+
+These declarations must appear at top level before the first statement.
+
+Test: `tools/test-startup-skip.mjs`. Example: `pro-startup-minimal`.
+
+### VDP register write and direct status read
+
+```basic
+vdp register 7 = $F4            ' through OS7 WRITE_REGISTER
+vdp register 1 = Mode           ' any byte expression
+vdp register 7 = Colour direct  ' two port writes, no BIOS call
+poll vdp status into Flags      ' read the status port now
+poll vdp status                 ' read and discard (acknowledge)
+```
+
+The register number is a constant 0 to 7. The value is a byte expression.
+
+| Form | Code | Bytes | Cycles |
+|---|---|---:|---:|
+| `call asm WRITE_REGISTER with b = 7, c = $F4` (the old bridge) | register shuffle + `call` | 13 | 191 |
+| `vdp register 7 = $F4`, interrupt known off | `ld bc,$07F4` / `call WRITE_REGISTER` | 6 | 145 |
+| `vdp register 7 = $F4`, interrupt possibly on | `ld bc,$07F4` / `call AMY_VDP_WRITE_REG` (guarded, 16 bytes once) | 6 | 156 |
+| `vdp register 1 = $E2`, interrupt possibly on | tests the interrupt bit of the stored copy, then the guarded or the OS7 write | 22 (25 with a variable) | not timed alone |
+| `vdp register 7 = $F4 direct` | `ld a,$F4` / `out` / `ld a,$87` / `out` | 8 | 40 |
+| `vdp register 7 = V direct` | `ld a,(V)` / `out` / `ld a,$87` / `out` | 9 | 46 |
+| `poll vdp status into Flags` | `in a,(VDP_CTRL_PORT)` / `ld (S),a` | 5 | 26 |
+| `poll vdp status` | `in a,(VDP_CTRL_PORT)` | 2 | 12 |
+
+Copies kept coherent:
+
+- Registers 0 and 1: OS7 keeps copies at `$73C3` and `$73C4`, and `display`,
+  `nmi`, `screen` and `sprites` statements start from the `$73C4` copy. Where
+  the interrupt is known off the default form lets `WRITE_REGISTER` update
+  them; where it goes through the guarded writer, and in the `direct` form, the
+  statement stores the value itself (`ld (VDP_R1_SHADOW),a`, 3 more bytes)
+  before the port writes.
+- Register 7: Amy has a copy only in programs that use `backdrop` or `sleep
+  after`. In those programs both forms also store it (3 bytes); in other
+  programs nothing is stored.
+- Registers 2 to 6 have no copy anywhere. The OS7 table pointers (`$73F2`
+  onward) describe where the tables are; if you move a table with registers 2
+  to 6, statements that use those pointers follow only after a screen-mode
+  statement or your own update of the pointers.
+- After `vdp register 1 = ...` the compiler forgets what it had deduced about
+  the display and interrupt bits (a constant value is taken as the new known
+  state).
+
+**The default form is safe with the interrupt on.** Where the compiler does
+not know the interrupt is off (the rule is the one stated under
+"Screen / Graphics / VDP": start-up code, `nmi off` / `screen off` /
+`screen on no nmi` batches, straight-line register 1 state), the two
+control-port bytes are sent under the `$701F` marker by `AMY_VDP_WRITE_REG`,
+like `backdrop` and `display off`. Measured with the statement moved one cycle
+at a time across the VBlank: 25 of 420 offsets lost the write through
+`WRITE_REGISTER`, 0 of 5,130 through the guarded writer.
+
+Register 1 holds the interrupt enable bit, and turning the interrupt on must
+not happen under the marker (a VBlank that is already pending has to fire
+right after the write, with its frame service). So `vdp register 1 = Value`
+where the interrupt may be on tests the stored copy at run time: interrupt
+off, the plain OS7 write; interrupt on, the guarded one. A register 1 write
+that can set the interrupt bit ends an `nmi off` batch for the lines that
+follow.
+
+**`direct` is never guarded: it is two bare port writes and the timing is
+yours.** With the generated handler running, 20 of 780 cycle offsets across
+`vdp register 7 = $F4 direct` lose the write and leave its second byte in the
+latch for the next VDP access. Use `direct` right after `halt` or `wait`, with
+the interrupt off, or inside a handler you own (the raster bars
+demonstration does all three).
+
+In a program with `on nmi ... raw` whose source never reads the marker, the
+default form is the plain OS7 call everywhere: no handler would look at the
+marker.
+
+What `poll vdp status` does to the chip: one read returns and **clears** the
+frame flag (bit 7), the fifth-sprite flag (bit 6) and the coincidence flag
+(bit 5); bits 0 to 4 keep the number of the fifth sprite. It also resets the
+two-byte address latch, so never place it between the two bytes of a VRAM
+address. Measured on a line of six overlapping sprites: first read `$E4`, next
+read `$04`.
+
+Interaction with the generated frame handler: that handler reads the status
+at every VBlank and stores it for `vdp.status`, `if any collision` and `wait`.
+With the interrupt on, a direct read therefore sees only what has accumulated
+since the last VBlank, and takes flags away from the next one; a read that
+lands exactly on the VBlank can clear the frame flag before the interrupt is
+raised, and that frame is then lost to the handler. Use `vdp.status` (the
+stored copy) while the generated handler runs. Use `poll vdp status` with the
+interrupt off, or inside a handler you own.
+
+`vdp.status` is unchanged: it still reads the stored copy, never the port.
+
+Tests: `tools/test-vdp-register-status.mjs`,
+`tools/test-vdp-register-statement-nmi-race.mjs`. Example: `pro-vdp-status-flags`.
+
+### A cycle-exact frame (in the emulator)
+
+`pro-raster-bars` (Studio examples) combines the forms above: an owned
+four-instruction handler, `halt` as the frame reference, a 228-cycle line loop
+that changes the backdrop on each of 160 scanlines, then `service sound` and
+`poll controllers` in the 32 lines that remain. Measured over 420 frames: 160
+writes in every frame, each 228 cycles after the previous one, the first
+always 15,848 cycles after the handler entry. The handler entry itself moves
+by at most 8 cycles from frame to frame, the length of one HALT step. The same
+bars under the generated handler, which runs the music first, start between
+19,603 and 22,500 cycles after it: 2,897 cycles of jitter, more than twelve
+scanlines.
+
+These figures are emulator figures (Gearcoleco core, NTSC, 228 cycles per
+scanline). **Exactness on real hardware is not claimed yet.** First tests on an
+NTSC console show that a loop the emulator counts as 228 cycles per line is
+slightly too long and one of 227 slightly too short, with four different
+instruction mixes alike; calibration is in progress. Until it is done, treat
+the demonstration as exact in the emulator and expect the bars to drift
+slowly on a console.
+
+The colour table of the example is written out in full: `rept ... endm`
+inside an `asm` block assembles its body once (see the known issues), and the
+first version of the example read past a 64-byte table because of it.
+
+Test: `tools/test-pro-raster-bars.mjs`.
+
 ## Inline ASM
+
+> **Which form is for you?**
+>
+> | Rung | Use | What Amy does for you |
+> |---|---|---|
+> | Beginner | not needed: every statement on the first two rungs is plain Amy | - |
+> | Game | `call asm Label with a = Value` to use a routine someone gave you | loads the registers and calls |
+> | Machine | `asm { }`, `asm relax { }`, `include asm`, `timed asm quantum N` | leaves your bytes exactly as written; `timed asm` states the cost of every line in the listing |
+
 
 ```basic
 sub wait_vblank:
@@ -4326,6 +5202,10 @@ ordinary snippets. Available memory profiles live in `tools/memory/*.json`.
 | `asset Name from "path" codec zx0` | Compressed ROM asset |
 | `include "@project/file.inc"` | Include an ASM/data file verbatim |
 | `define byte as u8` | Source-level type alias for the current file |
+| `u8 Name at $7300` | Pin a global to a RAM address (machine rung; declare after aligned data) |
+| `u8 Name[32] align 256` | Start a global on a power-of-two boundary |
+| `quiet B206, M102` | Silence coded compiler messages for the whole program; emits no code |
+| `hints off` / `notes off` | Silence every beginner hint / every machine note; emits no code |
 
 ### Assignment and arithmetic
 
@@ -4447,6 +5327,11 @@ false, and the right side of `or` is skipped when the left side is true.
 | `set screen pages A and B` | Double-buffer pages |
 | `swap screens` | Swap double-buffer pages |
 | `vpoke vram_addr, Value` | Write one VRAM `u8` |
+| `raw <statement>` | The bare VDP operation: no guard, no pacing. Vertical blank or display off, and no NMI inside. See Raw statement forms |
+| `raw <statement> paced` | Unguarded, 31 cycles a byte: safe while the picture is drawn |
+| `raw copy ... paced after N` | Unpaced for the first N bytes (constant or `u16` budget), paced after |
+| `guard off` ... `guard on` | Compile-time region: statements inside are compiled as `raw ... paced` |
+| `pump pcm N` / `pcm manual` | Play N byte pairs of the current clip now / `wait` no longer pumps |
 | `vpeek vram_addr into Var` | Read one VRAM `u8` |
 | `fill V count N to vram.* [+ Offset]` | Fill a VRAM region with one byte using the BIOS FILL_VRAM path |
 | `fill row R from Col count N with V` | Fill name table row |
@@ -4581,6 +5466,10 @@ wait count, and optional xor mask are compile-time constants. `step` must divide
 | `sound runtime on/off` | Toggle NMI sound update |
 | `enable spinner` / `disable spinner` | Spinner runtime toggle |
 | `play dsound Name [step N]` | Play 4-bit PCM DSOUND |
+| `beep [hz F \| Period] [for N frames]` | A tone with no sound table; waits for its length (default 880 Hz, 6 frames) |
+| `psg tone Channel, Period` | Write a tone period (1..1023) to PSG channel 0..2 |
+| `psg volume Channel, Attenuation` | Write PSG attenuation 0 (loud) to 15 (silent), channel 0..3 |
+| `psg noise Mode, Rate` | Periodic (0) or white noise, rate 0..3 |
 
 ### Arrays
 
@@ -4664,6 +5553,25 @@ parameters; pass an index, a ROM/RAM address in `u16`, or use a global array.
 | `appkey write Key from Buffer count N [status S]` | Write an app key |
 | `fujinet time into Clock [status S]` | Date and time |
 | `Got = fujinet hostname into Buffer [status S]` | Adapter text field (`ip`, `ssid`, `version`, `mac`) |
+
+### Machine level
+
+Opt-in forms for programmers who own the frame timing. See [Machine-Level Control](#machine-level-control).
+
+| Statement | Meaning |
+|---|---|
+| `on nmi SubName raw` | Top level: the sub is the NMI handler itself; no generated wrapper |
+| `on vblank SubName saving af, bc, hl` | Top level: VBlank hook whose handler saves only the listed registers (`af bc de hl ix iy alt`) plus what its services need |
+| `controllers manual` | Top level: the frame handler no longer polls the controllers |
+| `poll controllers` | Poll and decode the controllers now; refreshes `joypad()` / `keypad()` |
+| `service vblank` | Run this frame's controllers, frame counter, timers, music and sound now |
+| `service sound` | Run one music and sound update now |
+| `startup minimal` | Top level: emit none of the four automatic start-up steps |
+| `startup skip interrupts, sound, video, ram` | Top level: skip the named start-up steps |
+| `vdp register N = Value` | Write VDP register N (constant 0..7) through OS7, copies kept coherent |
+| `vdp register N = Value direct` | Same with two port writes and no BIOS call |
+| `poll vdp status into ByteVar` | Read the VDP status port now (clears frame, fifth-sprite and collision flags) |
+| `poll vdp status` | Read and discard the VDP status port |
 
 ### ASM interop
 

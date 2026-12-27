@@ -45,6 +45,8 @@ the switchable output, emits the usual fixed-bank occupancy report, and
 retains bank-qualified labels in `--symbols`.
 | `--report-json path` | Write the machine-readable build result and diagnostics. |
 | `--report-jr-candidates` | List in-range user-ASM `jp` instructions with their relaxation or timing status. |
+| `--guard-report` | Print, per source line, the protection the compiler inserted (kind, bytes at the statement, cycles), the routines linked for it, totals, and the raw form of the line. Adds an `; amy guard:` comment above each protected statement in the `--asm` listing. Changes no ROM byte. |
+| `--guard-report-json path` | Write the same report as JSON (`format: "amy-guard-report-v1"`). `--report-json` carries it too, as `guardReport`. |
 
 The ROM summary shows the output size, applicable capacity, and free bytes.
 In JSON, `romBytes` is the output file size and `romUsage` describes
@@ -74,6 +76,23 @@ A flat ROM assembled for an external bank packer has no inferred bank report.
 | `--define` | Compile-time symbol; repeatable | none |
 
 `--opt on` remains a compatibility alias for `--opt aggressive`.
+
+### Diagnostics
+
+Compiler messages come in two voices: `HINT` lines (codes `B...`, plain words for a first game)
+and `WARN` lines (codes `M...`, precise notes for people who know the machine). Every message ends
+with its stable code in brackets. Errors name the source line and, where the compiler recognizes
+the mistake, add a `Hint` and a `Did you mean` line.
+
+| Option | Effect |
+|---|---|
+| `--quiet CODE[,CODE]` | Silence these coded warnings; repeatable. Errors cannot be silenced |
+| `--no-hints` | Silence every beginner hint |
+| `--no-notes` | Silence every machine note |
+
+The same can be written in the source (`quiet B206`, `hints off`, or `' quiet M102` at the end of
+one line). `--report-json` carries `code`, `voice`, `level`, `line`, `example` and `detail` for each
+diagnostic. Silencing never changes the ROM. See [Compiler messages](amy-diagnostics.md).
 
 ### Optimization Profiles
 
@@ -169,3 +188,42 @@ opaque, applied by `asm relax`, or protected by `.timed`; use `safe` or a higher
 `--opt off` does not run the address-dependent analyzer.
 
 `--disable-opt-pass id` disables one named optimizer pass and may be repeated. `--experimental-record-ix` enables experimental record-array IX generation. These are compiler-development controls, not recommended release defaults.
+
+## Guard report
+
+```sh
+node tools/amyc.mjs game.alexis --rom game.rom --asm game.asm --guard-report
+```
+
+```text
+Guard report (protection the compiler inserted, per source line)
+  line 9: copy Row32 count 32 to vram.name + 64
+      wrapper: managed VRAM wrapper: VDP interrupt bit cleared and restored around the statement (two register writes) [+6 B at the site, about 503 cycles]
+      -> raw copy Row32 count 32 to vram.name + 64
+  line 11: vpoke vram.name + 5, V
+      marker: $701F marker inside the routine, trailing pad [+0 B at the site, about 90 cycles]
+      -> raw vpoke vram.name + 5, V
+  ...
+  totals: 8 guarded statement(s), 15 B at the sites, 280 B in routines linked once, about 1098 cycles of protection if each runs once; 7 line(s) have a raw form.
+```
+
+Kinds: `wrapper` (the managed VRAM wrapper), `marker` (the `$701F` marker, in a
+runtime routine or around the two address bytes), `register` (a guarded VDP
+register write), `frame-service` (`NO_NMI` held during `play song` and voice
+statements), `zero-count` (the test in front of a run-time count), `wait` (the
+safe frame wait), and `os7-route` with `guard: false` for statements that
+carry no protection but still use the OS7 loop where a raw form exists.
+
+The cycles are tabulated from measurements (GearColeco test core, real OS7,
+NTSC): the cost of the protection alone, per execution of the statement. They
+are not computed from the program, and they say nothing about how often a line
+runs; use the frame profiler for that. Two adjacent wrapped statements share
+one wrapper (the compiler drops the pair of calls between them); the totals
+count it once and say so.
+
+The listing comments come from a second transpile made on the side and are
+carried over to the real listing, so the code that is assembled is the same
+with and without the option: a comment line between two instructions would
+keep a peephole from pairing them. The line number is the statement's line in
+the source after `include` expansion. The report covers single-source builds
+through `amyc`; multi-file MegaCart manifests are not covered yet.

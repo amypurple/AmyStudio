@@ -104,6 +104,11 @@ function amyLineContextTypes(line) {
   when(/^\s*debug\s+breakpoint\b/i, ["debug", "breakpoint"]);
   when(/^\s*test\s+checkpoint\b/i, ["test", "checkpoint"]);
   when(/^\s*on\s+vblank\b/i, ["vblank"]);
+  when(/^\s*on\s+vblank\s+\w+\s+saving\b/i, ["saving", "af", "bc", "de", "hl", "ix", "iy", "alt"]);
+  when(/^\s*on\s+nmi\s+\w+\s+raw\s*$/i, ["raw"]);
+  when(/^\s*startup\s+skip\b/i, ["interrupts", "sound", "video", "ram"]);
+  when(/^\s*vdp\s+register\b.*\bdirect\s*$/i, ["direct"], "vdp");
+  when(/^\s*poll\s+vdp\s+status\s+into\b/i, ["into"]);
   when(/^\s*scene\b.*\buses\b/i, ["uses"]);
   when(/^\s*load\s+default\s+ascii\b/i, ["default", "ascii", "bold", "italic"]);
   when(/^\s*set\s+default\s+name\s+table\b/i, ["default"]);

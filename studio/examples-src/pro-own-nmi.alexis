@@ -1,0 +1,60 @@
+project "PRO OWN NMI"
+memory "colecovision_legacy_sdcc"
+
+' Machine level: this program owns the NMI vector. OnVbl is the handler: the
+' compiler generates no wrapper around it. The handler acknowledges the VDP,
+' saves what it uses and runs the standard services with one statement.
+' The main loop is paced by 'halt', which resumes when the handler returns.
+
+on nmi OnVbl raw
+
+u8 X = 15
+
+sub start:
+  text screen
+  print at 6,2, "MY OWN NMI HANDLER"
+  print at 4,20, "LEFT/RIGHT MOVE THE STAR"
+  set sound table OwnSoundTable areas 2
+  play sound 1
+  screen on
+  do
+    halt
+    put char 32 at X,10
+    if joypad(1).left then
+      if X > 2 then X = X - 1
+    end if
+    if joypad(1).right then
+      if X < 29 then X = X + 1
+    end if
+    put char 42 at X,10
+  loop
+end sub
+
+sub OnVbl:
+  asm {
+    push af
+    in a,(VDP_CTRL_PORT)      ; acknowledge: without this read no further NMI arrives
+    push bc
+    push de
+    push hl
+    push ix
+    push iy
+  }
+  service vblank              ' controllers, music and sound, as the generated handler would
+  asm {
+    pop iy
+    pop ix
+    pop hl
+    pop de
+    pop bc
+    pop af
+  }
+end sub
+
+asm {
+OwnSoundTable:
+    dw OwnLead,$702B
+OwnLead:
+    db $40,$1D,$41,15, $40,$FE,$40,15, $40,$D6,$40,15, $40,$AC,$41,30
+    db $58
+}

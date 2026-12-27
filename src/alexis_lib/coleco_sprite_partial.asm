@@ -2,9 +2,14 @@
 ; ALEXIS partial sprite upload helper
 ; -----------------------------------------------------------------------------
 
-; Upload A sprite entries from HL to VRAM sprite attribute table at DE, then write $D0 terminator.
+; Upload A sprite entries from HL to VRAM sprite attribute table at DE.
+; Skip the terminator when the range ends at the last entry.
 AMY_UPDATE_SPRITES_PARTIAL:
     ld b,a
+    add a,a
+    add a,a
+    add a,e
+    ld c,a                    ; low byte of the address after the last entry
     ld a,$A5
     ld ($701F),a
     ld a,e
@@ -36,6 +41,9 @@ AMY_UPDATE_SPRITES_PARTIAL_LOOP:
     inc hl
     djnz AMY_UPDATE_SPRITES_PARTIAL_LOOP
 AMY_UPDATE_SPRITES_PARTIAL_TERMINATOR:
+    ld a,c
+    cp $80
+    ret z
     ld a,$D0
     out (VDP_DATA_PORT),a
     ret

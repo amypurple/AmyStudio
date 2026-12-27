@@ -5,6 +5,7 @@ import { renderColecoPcmRuntime } from "./colecoPcmRuntime.js";
 import { renderColecoSampledVoiceRuntime } from "./colecoSampledVoiceRuntime.js";
 import { inferAmyMemoryCapabilities, inferControllerBackendFromSource, stripAmyCommentsForCapabilityScan } from "./compilerFrontend.js?v=20260609-show-picture-nmi1";
 import { EOS_PUBLIC_VECTORS } from "./firmwareMaps.js";
+import { sourceUsesMachineControllers } from "./compiler/machineStatementHelpers.js";
 import { normalizeCompressionIncludes } from "./compressionIncludes.js";
 import { scanAsmLine } from "../vendor/amyscvassembly/parserCore.js";
 
@@ -170,7 +171,9 @@ function withRequiredAlexisLibs(project, libs, asmBody) {
   const usesVramUpload   = /\bAMY_VRAM_(?:BEGIN|END)\b/.test(asmBody);
   const usesRawMode2     = /\bAMY_SET_GRAPHICS_MODE2_RAW\b/.test(asmBody);
   const usesSpriteUpdate = /\bAMY_UPDATE_SPRITES(?:_PARTIAL|_FLICKER)?\b/.test(asmBody)
-    || /\bupdate\s+sprites\b/i.test(sourceText);
+    // The words alone (a raw statement, a comment) must not pull the guard release routine
+    // into a program that has no guard state: the source scan decides, as for the RAM cell.
+    || (/\bupdate\s+sprites\b/i.test(sourceText) && inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound).needsVdpGuardPending);
   const usesCompareU32   = /\bAMY_CMP_U32_MEM\b/.test(asmBody);
   const usesCompareS32   = /\bAMY_CMP_S32_MEM\b/.test(asmBody);
   const usesCompareSmall = /\bAMY_(?:CMP_U8|CMP_S8|CMP_U16|CMP_S16)\b/.test(asmBody);
@@ -339,9 +342,20 @@ function buildLegacyInitInstructions(caps) {
     ...caps,
     needsSoundState: caps.needsSoundState || caps.needsSound || caps.needsMusic
   });
+  // With an owned NMI handler ('on nmi ... raw') nothing generated reads
+  // NO_NMI, VDP_STATUS or NMI_FLAG on its own: when those three cells are the
+  // whole runtime state, they need no start-up code at all.
+  const ownedNmi = !!caps.machineRuntime?.rawNmi;
   if (runtimeMap.addresses.no_nmi) {
-    const clearSize = runtimeMap.lowRuntimeEnd - runtimeMap.addresses.no_nmi;
-    if (clearSize > 0) {
+    // The sprite count and the 32-entry shadow table sit right after the low runtime state.
+    // They are cleared with it (no extra ROM byte): otherwise `update sprites` uploads power-on
+    // RAM for every entry below the count that the program has not set yet.
+    // This is runtime state, not program variables: 'startup skip ram' does not skip it.
+    const spriteShadowSize = caps.usesSpriteShadow &&
+      runtimeMap.addresses.sprite_count === runtimeMap.lowRuntimeEnd ? 0x81 : 0;
+    const clearSize = runtimeMap.lowRuntimeEnd + spriteShadowSize - runtimeMap.addresses.no_nmi;
+    // (The frame counter and Tiny Sound set-up below rely on A = 0 from this block.)
+    if (clearSize > 0 && !(ownedNmi && clearSize === 3 && !caps.needsFrameCounter && !caps.needsTinySound)) {
     lines.push("        xor a");
     lines.push("        ld hl,NO_NMI");
     lines.push("        ld de,NO_NMI+1");
@@ -387,7 +401,7 @@ function buildLegacyInitInstructions(caps) {
       lines.push("        ld a,h");
       lines.push("        ld (de),a");
     }
-    if (caps.needsNmi) {
+    if (caps.needsNmi && !ownedNmi) {
       // Keep the VBlank hook disabled until user RAM has been cleared and
       // generated initializers have run. The NMI handler still reads VDP
       // status, but it must not call user code against dirty RAM.
@@ -1505,8 +1519,13 @@ function inferRuntimeCapabilities(project, asmBody, controllerUsageText = projec
   const usesSoundApi = /\bAMY_(SET_SOUND_TABLE|PLAY_SOUND|STOP_SOUND|MUTE_ALL)\b/.test(asmBody);
   const usesMusicApi = /\bAMY_(PLAY_SONG|UPDATE_MUSIC|STOP_SONG|NEXT_SONG)\b/.test(asmBody);
   const usesTinySound = /\bsndtiny_[12]\b/.test(asmBody) || sourceHintsTinySound(sourceText);
-  const usesSprites = /\bAMY_(SET_SPRITES8X8|SET_SPRITES16X16|SET_SPRITES_SIMPLE|SET_SPRITES_DOUBLE|SET_SPRITE_COUNT|SET_SPRITE|HIDE_SPRITE|CLEAR_SPRITES|UPDATE_SPRITES)\b/.test(asmBody)
-    || /\bsprites?\b/i.test(sourceText);
+  const spriteHelper = /\bAMY_(SET_SPRITES8X8|SET_SPRITES16X16|SET_SPRITES_SIMPLE|SET_SPRITES_DOUBLE|SET_SPRITE_COUNT|SET_SPRITE|HIDE_SPRITE|CLEAR_SPRITES|UPDATE_SPRITES)\b/;
+  const usesSprites = spriteHelper.test(asmBody) || /\bsprites?\b/i.test(sourceText);
+  // Keep the existing RAM layout for programs that mention sprites in comments.
+  // Only clear the table when code uses Amy's sprite routines or shadow symbols.
+  const spriteCode = stripAmyCommentsForCapabilityScan(`${asmBody}\n${controllerUsageText}`);
+  const usesSpriteShadow = spriteHelper.test(spriteCode) ||
+    /\bAMY_(?:SPRITE_COUNT|SPRITE_TABLE|RAW_UPDATE_SPRITES|UPDATE_SPRITES_FLICKER)\b/i.test(spriteCode);
   const needsSpriteFlicker = /\bAMY_(?:SPRITE_FLICKER_(?:ON|OFF)|UPDATE_SPRITES_FLICKER)\b/.test(asmBody);
   const sourceControllerBackend = inferControllerBackendFromSource(sourceText);
   const needsGeneralControllerFallback = sourceMemoryCaps.needsControllers && !sourceControllerBackend;
@@ -1571,6 +1590,7 @@ function inferRuntimeCapabilities(project, asmBody, controllerUsageText = projec
   const needsNmiAckOnly = needsNmi && !needs120c && !needsControllers && !needsSound && !needsVoiceQueue;
   return {
     needsSprites,
+    usesSpriteShadow,
     needsSpriteFlicker,
     needsControllers,
     needsSpinner,
@@ -1943,10 +1963,10 @@ function buildLegacyGeneratedHeaders(caps, symbolText = "", options = {}) {
   return lines;
 }
 
-function emitAmyTimerUpdate(lines, timers) {
+function emitAmyTimerUpdate(lines, timers, tag = "") {
   const entries = Array.isArray(timers) ? timers : [];
   entries.forEach((timer, index) => {
-    const suffix = String(index).padStart(2, "0");
+    const suffix = `${tag}${String(index).padStart(2, "0")}`;
     lines.push(`        ld a,(${timer.activeLabel})`);
     lines.push("        or a");
     lines.push(`        jr z,AMY_TIMER_DONE_${suffix}`);
@@ -1984,7 +2004,260 @@ function emitAmyTimerUpdate(lines, timers) {
   });
 }
 
-function emitLegacyRuntime(lines, caps) {
+function emitNmiNoNmiEarlyReturn(lines, caps, continueLabel) {
+  lines.push("        ld a,(NO_NMI)");
+  lines.push("        or a");
+  lines.push(`        jr z,${continueLabel}`);
+  lines.push("        in a,(VDP_CTRL_PORT)");
+  if (caps.needsControllers || caps.needsNmiFlagShadow) {
+    lines.push("        ld (NMI_FLAG),a");
+  }
+  if (caps.needsControllers || caps.needsVdpStatusShadow) {
+    lines.push("        ld (VDP_STATUS),a");
+  }
+  if (caps.needsSpinner) {
+    const noEiLabel = `${continueLabel}_NO_EI`;
+    lines.push("        ld a,(SPINNER_ENABLED)");
+    lines.push("        or a");
+    lines.push(`        jr z,${noEiLabel}`);
+    lines.push("        ei");
+    lines.push(`${noEiLabel}:`);
+  }
+  lines.push("        pop af");
+  lines.push("        ret");
+  lines.push(`${continueLabel}:`);
+}
+
+function emitNmiVdpGuardEarlyReturn(lines, caps, continueLabel) {
+  lines.push("        ld a,($701F)");
+  lines.push("        cp $A5");
+  lines.push(`        jr nz,${continueLabel}`);
+  lines.push("        ld a,1");
+  lines.push("        ld (VDP_GUARD_PENDING),a");
+  if (caps.needsSpinner) {
+    const noEiLabel = `${continueLabel}_NO_EI`;
+    lines.push("        ld a,(SPINNER_ENABLED)");
+    lines.push("        or a");
+    lines.push(`        jr z,${noEiLabel}`);
+    lines.push("        ei");
+    lines.push(`${noEiLabel}:`);
+  }
+  lines.push("        pop af");
+  lines.push("        ret");
+  lines.push(`${continueLabel}:`);
+}
+
+function emitJoypadEdgeWaitWrapper(lines, caps) {
+  if (!caps.usesJoypadPressed1 && !caps.usesJoypadPressed2 && !caps.usesJoypadReleased1 && !caps.usesJoypadReleased2) return;
+  lines.push("AMY_WAIT_FRAMES_WITH_PRESSED:");
+  lines.push("        call AMY_WAIT_FRAMES_SAFE");
+  emitJoypadEdgeLatch(lines, caps);
+  lines.push("        ret");
+  lines.push("");
+}
+
+// pressed = now and not previous; released = previous and not now.
+function emitJoypadEdgeLatch(lines, caps) {
+  for (const pad of [1, 2]) {
+    if (!caps[`usesJoypadPressed${pad}`] && !caps[`usesJoypadReleased${pad}`]) continue;
+    lines.push(`        ld a,(JOYPAD_${pad})`);
+    lines.push("        ld b,a");
+    lines.push(`        ld a,(JOYPAD_PREVIOUS_${pad})`);
+    if (caps[`usesJoypadReleased${pad}`]) {
+      lines.push("        ld c,a");
+      lines.push("        ld a,b");
+      lines.push("        cpl");
+      lines.push("        and c");
+      lines.push(`        ld (JOYPAD_RELEASED_${pad}),a`);
+      lines.push("        ld a,c");
+    }
+    if (caps[`usesJoypadPressed${pad}`]) {
+      lines.push("        cpl");
+      lines.push("        and b");
+      lines.push(`        ld (JOYPAD_PRESSED_${pad}),a`);
+    }
+    lines.push("        ld a,b");
+    lines.push(`        ld (JOYPAD_PREVIOUS_${pad}),a`);
+  }
+}
+
+function emitBiosDecoderControllerUpdate(lines, caps, tag = "") {
+  for (const pad of [1, 2]) {
+    const mask = Number(caps[`decoderSegmentMask${pad}`] || 0);
+    if (mask & 1) {
+      lines.push("        out ($C0),a");
+      lines.push(`        ld h,${pad - 1}`);
+      lines.push("        ld l,0");
+      lines.push("        call DECODE_CONTROLLER");
+      if (caps[`decoderNeedsJoypad${pad}`]) {
+        lines.push("        ld a,h");
+        lines.push("        add a,a");
+        lines.push("        or l");
+        lines.push(`        ld (JOYPAD_${pad}),a`);
+      }
+    }
+    if (mask & 2) {
+      lines.push("        out ($80),a");
+      lines.push(`        ld h,${pad - 1}`);
+      lines.push("        ld l,1");
+      lines.push("        call DECODE_CONTROLLER");
+      lines.push("        ld d,h");
+      lines.push("        ld e,l");
+      if (caps[`decoderNeedsJoypad${pad}`]) {
+        if (mask & 1) lines.push(`        ld a,(JOYPAD_${pad})`);
+        else lines.push("        xor a");
+        lines.push("        or d");
+        lines.push(`        ld (JOYPAD_${pad}),a`);
+      }
+      if (caps[`decoderNeedsKeypad${pad}`]) {
+        const validLabel = `AMY_DECODER_KEYPAD_VALID${tag}_${pad}`;
+        lines.push("        ld a,e");
+        lines.push("        cp $0F");
+        lines.push(`        jr nz,${validLabel}`);
+        lines.push("        ld a,$FF");
+        lines.push(`${validLabel}:`);
+        lines.push(`        ld (KEYPAD_${pad}),a`);
+      }
+    }
+  }
+}
+
+
+function emitNmiControllerService(lines, caps, tag = "") {
+  if (caps.needsControllers) {
+    if (caps.controllerBackend === "bios_decoder") {
+      emitBiosDecoderControllerUpdate(lines, caps, tag);
+    } else if (caps.controllerBackend === "bios_cont_scan_compact") {
+      lines.push("        call UPDATE_CONTROLLERS");
+      lines.push("        call AMY_DECODE_CONTROLLERS");
+    } else {
+      lines.push("        call UPDATE_CONTROLLERS");
+      lines.push("        ld hl,JOYPAD_1");
+      lines.push("        ld a,($73EE)");
+      lines.push("        and $4F");
+      lines.push("        ld (hl),a");
+      lines.push("        inc hl");
+      lines.push("        ld a,($73F0)");
+      lines.push("        and $4F");
+      lines.push("        ld (hl),a");
+      lines.push("        inc hl");
+      lines.push("        ld a,($73EF)");
+      lines.push("        and $4F");
+      lines.push("        ld (hl),a");
+      lines.push("        inc hl");
+      lines.push("        ld a,($73F1)");
+      lines.push("        and $4F");
+      lines.push("        ld (hl),a");
+      lines.push("        call AMY_DECODE_CONTROLLERS");
+    }
+  }
+}
+
+function emitNmiFrameCounterService(lines, caps, tag = "") {
+  if (caps.needsFrameCounter) {
+    lines.push("        ld hl,AMY_FRAME_COUNTER");
+    lines.push("        inc (hl)");
+    lines.push(`        jr nz,AMY_FRAME_DONE${tag}`);
+    lines.push("        inc hl");
+    lines.push("        inc (hl)");
+    lines.push(`AMY_FRAME_DONE${tag}:`);
+  }
+}
+
+function emitNmiMusicSoundService(lines, caps, tag = "") {
+  if (caps.needsMusic) {
+    lines.push("        ld a,(AMY_MUSIC_ENABLED)");
+    lines.push("        or a");
+    lines.push(`        jp z,AMY_SKIP_MUSIC_UPDATE${tag}`);
+    lines.push("        call AMY_UPDATE_MUSIC");
+    lines.push(`AMY_SKIP_MUSIC_UPDATE${tag}:`);
+  }
+  if (caps.needsSound) {
+    lines.push("        ld a,(AMY_SOUND_ENABLED)");
+    lines.push("        or a");
+    lines.push(`        jr z,AMY_SKIP_SOUND_UPDATE${tag}`);
+    lines.push(`        call ${caps.needsPcm ? "AMY_PCM_PLAY_SOUNDS" : "PLAY_SOUNDS"}`);
+    lines.push("        call UPDATE_SOUND_ADDR");
+    lines.push(`AMY_SKIP_SOUND_UPDATE${tag}:`);
+  }
+}
+
+function emitControllerDecodeRoutine(lines, caps, includeKeypadTable = true) {
+  if (caps.needsControllers && caps.controllerBackend !== "bios_decoder" && caps.controllerBackend !== "bios_cont_scan_compact") {
+    lines.push("AMY_DECODE_CONTROLLERS:");
+    lines.push("        ld ix,JOYPAD_1");
+    lines.push("        call AMY_DECODE_CONTROLLER");
+    lines.push("        inc ix");
+    lines.push("        inc ix");
+    lines.push("AMY_DECODE_CONTROLLER:");
+    lines.push("        ld a,(ix+0)");
+    lines.push("        ld b,a");
+    lines.push("        and $40");
+    lines.push("        rlca");
+    lines.push("        ld c,a");
+    lines.push("        ld a,b");
+    lines.push("        and $0F");
+    lines.push("        or c");
+    lines.push("        ld b,a");
+    lines.push("        ld a,(ix+1)");
+    lines.push("        ld c,a");
+    lines.push("        and $40");
+    lines.push("        or b");
+    lines.push("        ld b,a");
+    lines.push("        ld a,c");
+    lines.push("        cpl");
+    lines.push("        and $0F");
+    lines.push("        cp 8");
+    lines.push("        jr nz,AMY_NO_BUTTON3");
+    lines.push("        ex af,af'");
+    lines.push("        ld a,b");
+    lines.push("        or $20");
+    lines.push("        ld b,a");
+    lines.push("        ex af,af'");
+    lines.push("AMY_NO_BUTTON3:");
+    lines.push("        cp 4");
+    lines.push("        jr nz,AMY_NO_BUTTON4");
+    lines.push("        ex af,af'");
+    lines.push("        ld a,b");
+    lines.push("        or $10");
+    lines.push("        ld b,a");
+    lines.push("        ex af,af'");
+    lines.push("AMY_NO_BUTTON4:");
+    lines.push("        ld (ix+0),b");
+    lines.push("        ld a,c");
+    lines.push("        cpl");
+    lines.push("        and $0F");
+    lines.push("        ld e,a");
+    lines.push("        ld d,0");
+    lines.push("        ld hl,AMY_KEYPAD_TABLE");
+    lines.push("        add hl,de");
+    lines.push("        ld a,(hl)");
+    lines.push("        ld (ix+1),a");
+    lines.push("        ret");
+    lines.push("");
+    if (includeKeypadTable) {
+      lines.push("AMY_KEYPAD_TABLE:");
+      lines.push("        db $FF,8,4,5,$FF,7,11,2,$FF,10,0,9,3,1,6,$FF");
+      lines.push("");
+    }
+  }
+}
+
+function emitSoundDummyTable(lines, caps) {
+  if (caps.needsSound) {
+    lines.push("AMY_SOUND_TABLE_DUMMY:");
+    lines.push("        dw AMY_SOUND_DUMMY,$702B");
+    lines.push("AMY_SOUND_DUMMY:");
+    lines.push("        db $FF");
+    if (caps.needsMusic) {
+      lines.push("AMY_NO_MUSIC_TRACK:");
+      lines.push("        dw 0");
+    }
+    lines.push("");
+  }
+}
+
+function emitStandardLegacyRuntime(lines, caps) {
   if (!caps.needsNmi) {
     return;
   }
@@ -2012,115 +2285,10 @@ function emitLegacyRuntime(lines, caps) {
     !caps.needsAmyTimers &&
     !caps.needs120c;
 
-  const emitNoNmiEarlyReturn = (continueLabel) => {
-    lines.push("        ld a,(NO_NMI)");
-    lines.push("        or a");
-    lines.push(`        jr z,${continueLabel}`);
-    lines.push("        in a,(VDP_CTRL_PORT)");
-    if (caps.needsControllers || caps.needsNmiFlagShadow) {
-      lines.push("        ld (NMI_FLAG),a");
-    }
-    if (caps.needsControllers || caps.needsVdpStatusShadow) {
-      lines.push("        ld (VDP_STATUS),a");
-    }
-    if (caps.needsSpinner) {
-      const noEiLabel = `${continueLabel}_NO_EI`;
-      lines.push("        ld a,(SPINNER_ENABLED)");
-      lines.push("        or a");
-      lines.push(`        jr z,${noEiLabel}`);
-      lines.push("        ei");
-      lines.push(`${noEiLabel}:`);
-    }
-    lines.push("        pop af");
-    lines.push("        ret");
-    lines.push(`${continueLabel}:`);
-  };
-  const emitVdpGuardEarlyReturn = (continueLabel) => {
-    lines.push("        ld a,($701F)");
-    lines.push("        cp $A5");
-    lines.push(`        jr nz,${continueLabel}`);
-    lines.push("        ld a,1");
-    lines.push("        ld (VDP_GUARD_PENDING),a");
-    if (caps.needsSpinner) {
-      const noEiLabel = `${continueLabel}_NO_EI`;
-      lines.push("        ld a,(SPINNER_ENABLED)");
-      lines.push("        or a");
-      lines.push(`        jr z,${noEiLabel}`);
-      lines.push("        ei");
-      lines.push(`${noEiLabel}:`);
-    }
-    lines.push("        pop af");
-    lines.push("        ret");
-    lines.push(`${continueLabel}:`);
-  };
-  const emitJoypadPressedWaitWrapper = () => {
-    if (!caps.usesJoypadPressed1 && !caps.usesJoypadPressed2 && !caps.usesJoypadReleased1 && !caps.usesJoypadReleased2) return;
-    lines.push("AMY_WAIT_FRAMES_WITH_PRESSED:");
-    lines.push("        call AMY_WAIT_FRAMES_SAFE");
-    for (const pad of [1, 2]) {
-      if (!caps[`usesJoypadPressed${pad}`] && !caps[`usesJoypadReleased${pad}`]) continue;
-      lines.push(`        ld a,(JOYPAD_${pad})`);
-      lines.push("        ld b,a");
-      lines.push(`        ld a,(JOYPAD_PREVIOUS_${pad})`);
-      if (caps[`usesJoypadReleased${pad}`]) {
-        lines.push("        ld c,a");
-        lines.push("        ld a,b");
-        lines.push("        cpl");
-        lines.push("        and c");
-        lines.push(`        ld (JOYPAD_RELEASED_${pad}),a`);
-        lines.push("        ld a,c");
-      }
-      if (caps[`usesJoypadPressed${pad}`]) {
-        lines.push("        cpl");
-        lines.push("        and b");
-        lines.push(`        ld (JOYPAD_PRESSED_${pad}),a`);
-      }
-      lines.push("        ld a,b");
-      lines.push(`        ld (JOYPAD_PREVIOUS_${pad}),a`);
-    }
-    lines.push("        ret");
-    lines.push("");
-  };
-  const emitBiosDecoderUpdate = () => {
-    for (const pad of [1, 2]) {
-      const mask = Number(caps[`decoderSegmentMask${pad}`] || 0);
-      if (mask & 1) {
-        lines.push("        out ($C0),a");
-        lines.push(`        ld h,${pad - 1}`);
-        lines.push("        ld l,0");
-        lines.push("        call DECODE_CONTROLLER");
-        if (caps[`decoderNeedsJoypad${pad}`]) {
-          lines.push("        ld a,h");
-          lines.push("        add a,a");
-          lines.push("        or l");
-          lines.push(`        ld (JOYPAD_${pad}),a`);
-        }
-      }
-      if (mask & 2) {
-        lines.push("        out ($80),a");
-        lines.push(`        ld h,${pad - 1}`);
-        lines.push("        ld l,1");
-        lines.push("        call DECODE_CONTROLLER");
-        lines.push("        ld d,h");
-        lines.push("        ld e,l");
-        if (caps[`decoderNeedsJoypad${pad}`]) {
-          if (mask & 1) lines.push(`        ld a,(JOYPAD_${pad})`);
-          else lines.push("        xor a");
-          lines.push("        or d");
-          lines.push(`        ld (JOYPAD_${pad}),a`);
-        }
-        if (caps[`decoderNeedsKeypad${pad}`]) {
-          const validLabel = `AMY_DECODER_KEYPAD_VALID_${pad}`;
-          lines.push("        ld a,e");
-          lines.push("        cp $0F");
-          lines.push(`        jr nz,${validLabel}`);
-          lines.push("        ld a,$FF");
-          lines.push(`${validLabel}:`);
-          lines.push(`        ld (KEYPAD_${pad}),a`);
-        }
-      }
-    }
-  };
+  const emitNoNmiEarlyReturn = (continueLabel) => emitNmiNoNmiEarlyReturn(lines, caps, continueLabel);
+  const emitVdpGuardEarlyReturn = (continueLabel) => emitNmiVdpGuardEarlyReturn(lines, caps, continueLabel);
+  const emitJoypadPressedWaitWrapper = () => emitJoypadEdgeWaitWrapper(lines, caps);
+  const emitBiosDecoderUpdate = () => emitBiosDecoderControllerUpdate(lines, caps);
   lines.push("; --- Runtime init / NMI ---");
   lines.push("Nmi:");
   if (caps.needsNmiAckOnly) {
@@ -2357,6 +2525,11 @@ function emitLegacyRuntime(lines, caps) {
       }
     }
 
+    // Named timers are advanced here too: this shape was chosen without
+    // looking at them, and a program with timers and compact controllers
+    // otherwise never saw a timer fire.
+    if (caps.needsAmyTimers) emitAmyTimerUpdate(lines, caps.amyTimers);
+
     lines.push("        pop hl");
     lines.push("        pop de");
     lines.push("        pop bc");
@@ -2388,50 +2561,26 @@ function emitLegacyRuntime(lines, caps) {
   lines.push("        push hl");
   lines.push("        push ix");
   lines.push("        push iy");
-  lines.push("        ex af,af'");
-  lines.push("        push af");
-  lines.push("        exx");
-  lines.push("        push bc");
-  lines.push("        push de");
-  lines.push("        push hl");
+  // The alternate set is saved for the code between here and the music and
+  // sound update: the 120-colour effect, the controller decoder, the user
+  // hook and the voice queue. The frame counter and the timers are generated
+  // right here and use only A, DE and HL. When nothing else sits in that
+  // span, saving AF', BC', DE', HL' protected nothing: skip it.
+  const needsAlternateSet = !!(caps.needs120c || caps.needsControllers
+    || (caps.needsUserFrameHook && caps.userFrameHookLabel) || caps.needsVoiceQueue);
+  if (needsAlternateSet) {
+    lines.push("        ex af,af'");
+    lines.push("        push af");
+    lines.push("        exx");
+    lines.push("        push bc");
+    lines.push("        push de");
+    lines.push("        push hl");
+  }
   if (caps.needs120c) {
     lines.push("        call AMY_120C_UPDATE");
   }
-  if (caps.needsControllers) {
-    if (caps.controllerBackend === "bios_decoder") {
-      emitBiosDecoderUpdate();
-    } else if (caps.controllerBackend === "bios_cont_scan_compact") {
-      lines.push("        call UPDATE_CONTROLLERS");
-      lines.push("        call AMY_DECODE_CONTROLLERS");
-    } else {
-      lines.push("        call UPDATE_CONTROLLERS");
-      lines.push("        ld hl,JOYPAD_1");
-      lines.push("        ld a,($73EE)");
-      lines.push("        and $4F");
-      lines.push("        ld (hl),a");
-      lines.push("        inc hl");
-      lines.push("        ld a,($73F0)");
-      lines.push("        and $4F");
-      lines.push("        ld (hl),a");
-      lines.push("        inc hl");
-      lines.push("        ld a,($73EF)");
-      lines.push("        and $4F");
-      lines.push("        ld (hl),a");
-      lines.push("        inc hl");
-      lines.push("        ld a,($73F1)");
-      lines.push("        and $4F");
-      lines.push("        ld (hl),a");
-      lines.push("        call AMY_DECODE_CONTROLLERS");
-    }
-  }
-  if (caps.needsFrameCounter) {
-    lines.push("        ld hl,AMY_FRAME_COUNTER");
-    lines.push("        inc (hl)");
-    lines.push("        jr nz,AMY_FRAME_DONE");
-    lines.push("        inc hl");
-    lines.push("        inc (hl)");
-    lines.push("AMY_FRAME_DONE:");
-  }
+  emitNmiControllerService(lines, caps);
+  emitNmiFrameCounterService(lines, caps);
   if (caps.needsAmyTimers) {
     emitAmyTimerUpdate(lines, caps.amyTimers);
   }
@@ -2449,27 +2598,15 @@ function emitLegacyRuntime(lines, caps) {
   if (caps.needsVoiceQueue) {
     lines.push("        call AMY_VOICE_UPDATE");
   }
-  lines.push("        pop hl");
-  lines.push("        pop de");
-  lines.push("        pop bc");
-  lines.push("        exx");
-  lines.push("        pop af");
-  lines.push("        ex af,af'");
-  if (caps.needsMusic) {
-    lines.push("        ld a,(AMY_MUSIC_ENABLED)");
-    lines.push("        or a");
-    lines.push("        jp z,AMY_SKIP_MUSIC_UPDATE");
-    lines.push("        call AMY_UPDATE_MUSIC");
-    lines.push("AMY_SKIP_MUSIC_UPDATE:");
+  if (needsAlternateSet) {
+    lines.push("        pop hl");
+    lines.push("        pop de");
+    lines.push("        pop bc");
+    lines.push("        exx");
+    lines.push("        pop af");
+    lines.push("        ex af,af'");
   }
-  if (caps.needsSound) {
-    lines.push("        ld a,(AMY_SOUND_ENABLED)");
-    lines.push("        or a");
-    lines.push("        jr z,AMY_SKIP_SOUND_UPDATE");
-    lines.push(`        call ${caps.needsPcm ? "AMY_PCM_PLAY_SOUNDS" : "PLAY_SOUNDS"}`);
-    lines.push("        call UPDATE_SOUND_ADDR");
-    lines.push("AMY_SKIP_SOUND_UPDATE:");
-  }
+  emitNmiMusicSoundService(lines, caps);
   lines.push("        pop iy");
   lines.push("        pop ix");
   lines.push("        pop hl");
@@ -2500,74 +2637,259 @@ function emitLegacyRuntime(lines, caps) {
 
   emitJoypadPressedWaitWrapper();
 
-  if (caps.needsControllers && caps.controllerBackend !== "bios_decoder" && caps.controllerBackend !== "bios_cont_scan_compact") {
-    lines.push("AMY_DECODE_CONTROLLERS:");
-    lines.push("        ld ix,JOYPAD_1");
-    lines.push("        call AMY_DECODE_CONTROLLER");
-    lines.push("        inc ix");
-    lines.push("        inc ix");
-    lines.push("AMY_DECODE_CONTROLLER:");
-    lines.push("        ld a,(ix+0)");
-    lines.push("        ld b,a");
-    lines.push("        and $40");
-    lines.push("        rlca");
-    lines.push("        ld c,a");
-    lines.push("        ld a,b");
-    lines.push("        and $0F");
-    lines.push("        or c");
-    lines.push("        ld b,a");
-    lines.push("        ld a,(ix+1)");
-    lines.push("        ld c,a");
-    lines.push("        and $40");
-    lines.push("        or b");
-    lines.push("        ld b,a");
-    lines.push("        ld a,c");
-    lines.push("        cpl");
-    lines.push("        and $0F");
-    lines.push("        cp 8");
-    lines.push("        jr nz,AMY_NO_BUTTON3");
+  emitControllerDecodeRoutine(lines, caps);
+
+  emitSoundDummyTable(lines, caps);
+}
+
+// ---------------------------------------------------------------------------
+// Machine-level runtime ("pro floor"). Reached only when the program uses one
+// of: on nmi ... raw, on vblank ... saving, controllers manual, poll
+// controllers, service vblank, service sound. Every other program goes
+// through emitStandardLegacyRuntime() and keeps its bytes.
+// ---------------------------------------------------------------------------
+
+// What the handler itself needs saved for the services it runs, as register
+// pairs: bc de hl ix iy, afx (AF') and exx (BC' DE' HL').
+export function frameHandlerServiceRegisters(caps) {
+  const needs = new Set();
+  const add = (...names) => names.forEach((name) => needs.add(name));
+  if (caps.needs120c || caps.needsVoiceQueue) add("bc", "de", "hl", "ix", "iy", "afx", "exx");
+  if (caps.needsControllers) {
+    add("bc", "de", "hl");
+    // The general decoder walks the pad cells with IX and parks A in AF'.
+    if (caps.controllerBackend !== "bios_decoder") add("ix", "afx");
+  }
+  if (caps.needsFrameCounter) add("hl");
+  if (caps.needsAmyTimers) add("de", "hl");
+  // OS7 PLAY_SOUNDS / UPDATE_SOUND_ADDR and the Amy music scheduler walk the
+  // sound areas with IX and IY.
+  if (caps.needsSound || caps.needsMusic) add("bc", "de", "hl", "ix", "iy");
+  return needs;
+}
+
+const MACHINE_SAVE_ORDER = ["bc", "de", "hl", "ix", "iy"];
+
+function describeSavedRegisters(set) {
+  const names = ["AF", ...MACHINE_SAVE_ORDER.filter((name) => set.has(name)).map((name) => name.toUpperCase())];
+  if (set.has("afx")) names.push("AF'");
+  if (set.has("exx")) names.push("BC'", "DE'", "HL'");
+  return names.join(" ");
+}
+
+function machineHandlerCaps(caps, machine) {
+  const manual = !!machine.controllersManual;
+  if (!manual) return caps;
+  const nmiCaps = {
+    ...caps,
+    needsControllers: false,
+    usesJoypadPressed1: false,
+    usesJoypadPressed2: false,
+    usesJoypadReleased1: false,
+    usesJoypadReleased2: false
+  };
+  nmiCaps.needsNmiAckOnly = nmiCaps.needsNmi && !nmiCaps.needs120c && !nmiCaps.needsSound && !nmiCaps.needsVoiceQueue
+    && !nmiCaps.needsUserFrameHook && !nmiCaps.needsAmyTimers;
+  return nmiCaps;
+}
+
+function emitSpinnerInterruptRoutine(lines) {
+  lines.push("AMY_SPINNER_INT:");
+  lines.push("        push af");
+  lines.push("        push hl");
+  lines.push("        call $1F88");
+  lines.push("        pop hl");
+  lines.push("        pop af");
+  lines.push("        ei");
+  lines.push("        reti");
+  lines.push("");
+}
+
+// `on vblank Hook saving ...`: one flexible handler. It saves the listed
+// registers plus what its own services need, and nothing else.
+function emitSavingFrameHandler(lines, caps, machine) {
+  const hookSet = new Set();
+  for (const name of machine.hookSaving) {
+    if (name === "alt") { hookSet.add("afx"); hookSet.add("exx"); }
+    else if (name !== "af") hookSet.add(name);
+  }
+  const serviceSet = frameHandlerServiceRegisters(caps);
+  const saved = new Set([...hookSet, ...serviceSet]);
+  const hasServices = caps.needsControllers || caps.needsSound || caps.needsMusic || caps.needsFrameCounter
+    || caps.needsAmyTimers || caps.needs120c || caps.needsVoiceQueue || caps.needsSpinner;
+  lines.push(`; amy: on vblank hook declared 'saving ${machine.hookSaving.join(", ")}'.`);
+  lines.push(`; amy: this handler saves ${describeSavedRegisters(saved)}${serviceSet.size ? ` (its own services need ${describeSavedRegisters(serviceSet)})` : ""}.`);
+  lines.push(`; amy: ${hasServices ? "NO_NMI still suspends the whole handler; " : "no NO_NMI test; "}no re-entry guard around the hook.`);
+  lines.push("Nmi:");
+  lines.push("        push af");
+  if (caps.needsVdpGuardPending) emitNmiVdpGuardEarlyReturn(lines, caps, hasServices ? "AMY_NMI_CHECK_REENTRANCY" : "AMY_NMI_READ_STATUS");
+  if (hasServices) emitNmiNoNmiEarlyReturn(lines, caps, "AMY_NMI_READ_STATUS");
+  lines.push("        in a,(VDP_CTRL_PORT)");
+  if (caps.needsControllers || caps.needsNmiFlagShadow) lines.push("        ld (NMI_FLAG),a");
+  if (caps.needsControllers || caps.needsVdpStatusShadow) lines.push("        ld (VDP_STATUS),a");
+  for (const name of MACHINE_SAVE_ORDER) if (saved.has(name)) lines.push(`        push ${name}`);
+  if (saved.has("afx")) {
     lines.push("        ex af,af'");
-    lines.push("        ld a,b");
-    lines.push("        or $20");
-    lines.push("        ld b,a");
+    lines.push("        push af");
+  }
+  if (saved.has("exx")) {
+    lines.push("        exx");
+    lines.push("        push bc");
+    lines.push("        push de");
+    lines.push("        push hl");
+  }
+  if (caps.needs120c) lines.push("        call AMY_120C_UPDATE");
+  emitNmiControllerService(lines, caps);
+  emitNmiFrameCounterService(lines, caps);
+  if (caps.needsAmyTimers) emitAmyTimerUpdate(lines, caps.amyTimers);
+  lines.push(`        call ${caps.userFrameHookLabel}`);
+  if (caps.needsVoiceQueue) lines.push("        call AMY_VOICE_UPDATE");
+  if (saved.has("exx")) {
+    lines.push("        pop hl");
+    lines.push("        pop de");
+    lines.push("        pop bc");
+    lines.push("        exx");
+  }
+  if (saved.has("afx")) {
+    lines.push("        pop af");
     lines.push("        ex af,af'");
-    lines.push("AMY_NO_BUTTON3:");
-    lines.push("        cp 4");
-    lines.push("        jr nz,AMY_NO_BUTTON4");
-    lines.push("        ex af,af'");
-    lines.push("        ld a,b");
-    lines.push("        or $10");
-    lines.push("        ld b,a");
-    lines.push("        ex af,af'");
-    lines.push("AMY_NO_BUTTON4:");
-    lines.push("        ld (ix+0),b");
-    lines.push("        ld a,c");
-    lines.push("        cpl");
-    lines.push("        and $0F");
-    lines.push("        ld e,a");
-    lines.push("        ld d,0");
-    lines.push("        ld hl,AMY_KEYPAD_TABLE");
-    lines.push("        add hl,de");
-    lines.push("        ld a,(hl)");
-    lines.push("        ld (ix+1),a");
+  }
+  emitNmiMusicSoundService(lines, caps);
+  for (const name of [...MACHINE_SAVE_ORDER].reverse()) if (saved.has(name)) lines.push(`        pop ${name}`);
+  if (caps.needsSpinner) {
+    lines.push("        ld a,(SPINNER_ENABLED)");
+    lines.push("        or a");
+    lines.push("        jr z,AMY_NMI_END");
+    lines.push("        ei");
+    lines.push("AMY_NMI_END:");
+  }
+  lines.push("        pop af");
+  lines.push("        ret");
+  lines.push("");
+}
+
+// Routines behind `poll controllers`, `service vblank` and `service sound`.
+// Each is emitted only when the program calls it.
+function emitMachineServiceRoutines(lines, caps, machine, state) {
+  const raw = !!machine.rawNmi;
+  const manual = !!machine.controllersManual;
+  const pollsInService = caps.needsControllers && !manual;
+  const needsPollRoutine = machine.usesPollControllers || (machine.usesServiceVblank && pollsInService);
+  const generalDecoder = caps.needsControllers && caps.controllerBackend !== "bios_decoder";
+  if (needsPollRoutine && generalDecoder && !state.decodeRoutineEmitted) {
+    emitControllerDecodeRoutine(lines, { ...caps, controllerBackend: null }, !state.keypadTableEmitted);
+    state.decodeRoutineEmitted = true;
+  }
+  if (needsPollRoutine) {
+    lines.push("; amy: controller poll and decode on demand. Changes AF BC DE HL"
+      + `${generalDecoder ? " IX AF'" : ""}.`);
+    lines.push("AMY_POLL_CONTROLLERS:");
+    emitNmiControllerService(lines, { ...caps, controllerBackend: generalDecoder ? null : caps.controllerBackend }, "_POLL");
+    // With the generated handler and automatic controllers, `wait` latches
+    // the edges. Otherwise the poll is the only place that can.
+    if (raw || manual) emitJoypadEdgeLatch(lines, caps);
     lines.push("        ret");
     lines.push("");
-    lines.push("AMY_KEYPAD_TABLE:");
-    lines.push("        db $FF,8,4,5,$FF,7,11,2,$FF,10,0,9,3,1,6,$FF");
-    lines.push("");
   }
-
-  if (caps.needsSound) {
-    lines.push("AMY_SOUND_TABLE_DUMMY:");
-    lines.push("        dw AMY_SOUND_DUMMY,$702B");
-    lines.push("AMY_SOUND_DUMMY:");
-    lines.push("        db $FF");
-    if (caps.needsMusic) {
-      lines.push("AMY_NO_MUSIC_TRACK:");
-      lines.push("        dw 0");
+  // Inside an owned NMI handler the services must still stand aside while
+  // the main program publishes a song row or a voice command (NO_NMI).
+  const gate = raw && (caps.needsMusic || caps.needsVoiceQueue);
+  const emitGate = () => {
+    lines.push("        ld a,(NO_NMI)");
+    lines.push("        or a");
+    lines.push("        ret nz");
+  };
+  if (machine.usesServiceVblank) {
+    const needs = frameHandlerServiceRegisters({ ...caps, needsControllers: pollsInService });
+    lines.push(`; amy: the frame services of this program, on demand. Changes AF${needs.size ? ` ${describeSavedRegisters(needs).replace(/^AF ?/, "")}` : ""}.`);
+    lines.push("AMY_SERVICE_VBLANK:");
+    if (gate) emitGate();
+    if (caps.needs120c) lines.push("        call AMY_120C_UPDATE");
+    if (pollsInService) lines.push("        call AMY_POLL_CONTROLLERS");
+    emitNmiFrameCounterService(lines, caps, "_SVC");
+    if (caps.needsAmyTimers) emitAmyTimerUpdate(lines, caps.amyTimers, "SVC_");
+    if (caps.needsVoiceQueue) lines.push("        call AMY_VOICE_UPDATE");
+    if (!machine.usesServiceSound) {
+      emitNmiMusicSoundService(lines, caps, "_SVC");
+      lines.push("        ret");
+      lines.push("");
     }
+  }
+  if (machine.usesServiceSound) {
+    if (!machine.usesServiceVblank) lines.push("; amy: music and sound update on demand. Changes AF BC DE HL IX IY.");
+    lines.push("AMY_SERVICE_SOUND:");
+    if (gate) emitGate();
+    emitNmiMusicSoundService(lines, caps, "_SVC");
+    lines.push("        ret");
     lines.push("");
   }
+}
+
+// A VBlank that arrives while the $701F marker is set is deferred: the handler
+// returns without reading the VDP status and AMY_RELEASE_VDP_GUARD acknowledges
+// it. Acknowledging alone drops that frame's service (controllers, sound,
+// timers, frame counter). Where the generated handler provably does not touch
+// the VDP beyond its status read, the release routine enters the handler
+// instead: the service runs a few cycles late rather than never. `Nmi` ends
+// with `ret` and saves every register it uses, so it can be entered from main
+// code; the marker is already clear and the VDP interrupt flag is still set, so
+// no second NMI can arrive before the handler's own status read.
+// Not done (the release keeps acknowledging only) when:
+// - there is an `on vblank` hook or the 120-colour service: they may set a VRAM
+//   address or write a register, and the release point of a guarded transfer
+//   lies between the address bytes and the data;
+// - the handler belongs to the programmer (`on nmi ... raw`) or does not exist.
+export function deferredVblankRunsFrameService(caps) {
+  return !!caps.needsNmi && !!caps.needsVdpGuardPending && !caps.machineRuntime?.rawNmi
+    && !caps.needsUserFrameHook && !caps.needs120c;
+}
+
+function routeDeferredVblankToFrameService(runtimeText, caps) {
+  if (!runtimeText || !deferredVblankRunsFrameService(caps)) return runtimeText;
+  return runtimeText.replace(
+    /(AMY_RELEASE_VDP_GUARD:[\s\S]*?ld \(VDP_GUARD_PENDING\),a\r?\n)\s*in a,\(VDP_CTRL_PORT\)\r?\n\s*ld \(NMI_FLAG\),a\r?\n\s*ld \(VDP_STATUS\),a\r?\n\s*ret\b/,
+    "$1    jp Nmi                  ; deferred VBlank: run its frame service now"
+  );
+}
+
+function emitLegacyRuntime(lines, caps) {
+  const machine = caps.machineRuntime;
+  if (!machine) {
+    emitStandardLegacyRuntime(lines, caps);
+    return;
+  }
+  if (!caps.needsNmi && !machine.usesPollControllers && !machine.usesServiceVblank && !machine.usesServiceSound) return;
+  const state = { decodeRoutineEmitted: false, keypadTableEmitted: false };
+  const nmiCaps = machineHandlerCaps(caps, machine);
+  const standardEmitsDecode = (candidate) => candidate.needsNmi && !candidate.needsNmiAckOnly
+    && candidate.needsControllers && candidate.controllerBackend !== "bios_decoder" && candidate.controllerBackend !== "bios_cont_scan_compact"
+    && (candidate.needsSound || candidate.needsMusic || candidate.needsSpinner || candidate.needsFrameCounter
+      || candidate.needsUserFrameHook || candidate.needs120c);
+  if (machine.rawNmi) {
+    lines.push("; --- Runtime init / NMI ---");
+    lines.push(`; amy: the NMI vector jumps to ${machine.rawNmi.asmLabel} ('on nmi ${machine.rawNmi.name} raw'). No handler is generated.`);
+    if (caps.needsSpinner) emitSpinnerInterruptRoutine(lines);
+    emitSoundDummyTable(lines, caps);
+  } else if (machine.hookSaving && caps.needsUserFrameHook && caps.userFrameHookLabel) {
+    lines.push("; --- Runtime init / NMI ---");
+    emitSavingFrameHandler(lines, nmiCaps, machine);
+    if (caps.needsSpinner) emitSpinnerInterruptRoutine(lines);
+    emitJoypadEdgeWaitWrapper(lines, nmiCaps);
+    if (nmiCaps.needsControllers && nmiCaps.controllerBackend !== "bios_decoder") {
+      emitControllerDecodeRoutine(lines, { ...nmiCaps, controllerBackend: null });
+      state.decodeRoutineEmitted = true;
+    }
+    emitSoundDummyTable(lines, caps);
+  } else {
+    if (nmiCaps.needsNmi) {
+      emitStandardLegacyRuntime(lines, nmiCaps);
+      state.decodeRoutineEmitted = standardEmitsDecode(nmiCaps);
+      // The compact controller handler carries its own copy of the keypad table.
+      state.keypadTableEmitted = !state.decodeRoutineEmitted && !nmiCaps.needsNmiAckOnly && nmiCaps.needsControllers
+        && nmiCaps.controllerBackend !== "bios_decoder" && Boolean(nmiCaps.usesKeypad1 || nmiCaps.usesKeypad2);
+    }
+  }
+  emitMachineServiceRoutines(lines, caps, machine, state);
 }
 
 export function analyzeLibraryResolution(project, asmBody) {
@@ -2602,7 +2924,8 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
   const alexisRuntimeForCaps = renderAlexisRuntime(asmBodyForDependencyScan, {
     forceTinySound,
     // Native EOS has no $701F guard protocol: its register writes stay on the firmware routine.
-    plainRegisterWrites: metadata?.buildTarget?.platform === "adam-native-program"
+    // An owned NMI handler that never reads the marker gets the plain writes too.
+    plainRegisterWrites: metadata?.buildTarget?.platform === "adam-native-program" || !!metadata?.machineRuntime?.vdpMarkerUnread
   });
   const runtimeCaps = inferRuntimeCapabilities(
     project,
@@ -2627,11 +2950,38 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
     runtimeCaps.needsNmi = true;
     runtimeCaps.needsNmiAckOnly = false;
   }
+  // Machine-level forms. `machineRuntime` stays undefined for every program
+  // that uses none of them, and nothing below changes.
+  {
+    const declared = metadata?.machineRuntime || null;
+    const usesPollControllers = /\bAMY_POLL_CONTROLLERS\b/.test(asmBodyForDependencyScan);
+    const usesServiceVblank = /\bAMY_SERVICE_VBLANK\b/.test(asmBodyForDependencyScan);
+    const usesServiceSound = /\bAMY_SERVICE_SOUND\b/.test(asmBodyForDependencyScan);
+    if (isColecoOs7MemoryProfile(project.memoryProfile)
+        && (declared?.rawNmi || declared?.hookSaving || declared?.controllersManual || usesPollControllers || usesServiceVblank || usesServiceSound)) {
+      runtimeCaps.machineRuntime = {
+        rawNmi: declared?.rawNmi || null,
+        hookSaving: declared?.hookSaving || null,
+        controllersManual: !!declared?.controllersManual,
+        vdpMarkerUnread: !!declared?.vdpMarkerUnread,
+        usesPollControllers,
+        usesServiceVblank,
+        usesServiceSound
+      };
+      if (declared?.rawNmi) {
+        runtimeCaps.needsNmi = true;
+        runtimeCaps.needsNmiAckOnly = false;
+      }
+    }
+  }
   const nativeEos = metadata?.buildTarget?.platform === "adam-native-program";
   const asmBodyWithRuntimeInitBase = isColecoOs7MemoryProfile(project.memoryProfile)
     ? injectSgmRamStartup(injectSystemInitInline(asmBodyBase, runtimeCaps))
     : nativeEos ? injectNativeEosInitInline(asmBodyBase, runtimeCaps) : asmBodyBase;
-  const asmBodyWithRuntimeInitRaw = routeWaitsThroughJoypadEdgeCapture(asmBodyWithRuntimeInitBase, runtimeCaps);
+  // With manual controllers or an owned NMI the poll latches the edges; `wait` must not latch them again.
+  const asmBodyWithRuntimeInitRaw = (runtimeCaps.machineRuntime?.controllersManual || runtimeCaps.machineRuntime?.rawNmi)
+    ? asmBodyWithRuntimeInitBase
+    : routeWaitsThroughJoypadEdgeCapture(asmBodyWithRuntimeInitBase, runtimeCaps);
   const asmBodyWithNativeFrameHalts = nativeEos
     ? routeNativeEosFrameHalts(asmBodyWithRuntimeInitRaw, runtimeCaps)
     : asmBodyWithRuntimeInitRaw;
@@ -2674,11 +3024,11 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
   const alexisRuntimeRaw = renderAlexisRuntime(nativeEos ? asmBodyWithRuntimeInitForDependencyScan : asmBodyForDependencyScan, {
     forceTinySound,
     excludedSourcePaths: excludedRuntimeSourcePaths,
-    plainRegisterWrites: nativeEos
+    plainRegisterWrites: nativeEos || !!metadata?.machineRuntime?.vdpMarkerUnread
   });
   const alexisRuntime = nativeEos
     ? routeNativeEosControllerReads(routeNativeEosFrameHalts(relocateNativeEosRamReferences(alexisRuntimeRaw, runtimeCaps), runtimeCaps))
-    : alexisRuntimeRaw;
+    : routeDeferredVblankToFrameService(alexisRuntimeRaw, runtimeCaps);
   // The transpiler has already removed inactive compile-time branches. Scanning the
   // original source here would resurrect codec dependencies from disabled pictures
   // or decompress statements; the generated ASM and active asset declarations are
@@ -2737,7 +3087,8 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
     lines.push("        db $C9,0,0        ; RST $30");
     if (runtimeCaps.needsSpinner) lines.push("        jp AMY_SPINNER_INT ; RST $38 / spinner");
     else lines.push("        db $C9,0,0        ; RST $38 / spinner");
-    if (runtimeCaps.needsNmi) lines.push("        jp Nmi            ; NMI vector");
+    if (runtimeCaps.machineRuntime?.rawNmi) lines.push(`        jp ${runtimeCaps.machineRuntime.rawNmi.asmLabel} ; NMI vector: on nmi ${runtimeCaps.machineRuntime.rawNmi.name} raw`);
+    else if (runtimeCaps.needsNmi) lines.push("        jp Nmi            ; NMI vector");
     else lines.push("        db $C9,0,0        ; NMI vector inactive");
     lines.push("");
     if (cartridge) {
@@ -2758,7 +3109,8 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
 
   if (alexisRuntime) {
     // Preserve the regular frame count, fallback and controller-edge wrappers.
-    const runtime = runtimeCaps.needsPcm
+    // `pcm manual`: the program pumps with `pump pcm`; `wait` keeps its plain form.
+    const runtime = runtimeCaps.needsPcm && !/\bAMY_PCM_MANUAL\b/.test(asmBodyBase)
       ? alexisRuntime.replace(/(AMY_WAIT_FRAMES_SAFE_NMI_ON:\r?\n\s*xor a\r?\n\s*ld \(NMI_FLAG\),a)/i,
           "$1\n    push de\n    push hl\n    call AMY_PCM_FRAME\n    pop hl\n    pop de\n    jr c,AMY_WAIT_FRAMES_SAFE_NMI_ON_DONE")
       : alexisRuntime;

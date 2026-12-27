@@ -17,7 +17,7 @@ export function buildHelpIndex(catalog) {
     const words = languageWords(item.snippet);
     if (!words.length) continue;
     for (const word of words) vocabulary.add(word);
-    entries.push({ snippet: item.snippet, detail: item.detail || "", words });
+    entries.push({ snippet: item.snippet, detail: item.detail || "", level: item.level || "", words });
   }
   return { entries, vocabulary };
 }
@@ -79,7 +79,7 @@ export function findContextHelp(line, index, { caretWord = "", limit = 3 } = {})
   for (const { entry } of scored) {
     if (seen.has(entry.snippet)) continue;
     seen.add(entry.snippet);
-    results.push({ syntax: entry.snippet, detail: entry.detail, docQuery: entry.words.slice(0, 2).join(" ") });
+    results.push({ syntax: entry.snippet, detail: entry.detail, level: entry.level, docQuery: entry.words.slice(0, 2).join(" ") });
     if (results.length >= limit) break;
   }
   return results;
@@ -125,6 +125,10 @@ export function createContextHelpUi({ editor, strip, catalog, openDocs }) {
     strip.dataset.empty = String(!current);
     syntax.textContent = current ? current.syntax : "";
     detail.textContent = current ? current.detail : "Put the cursor on a statement to see how it is written.";
+    // Which rung of the ladder this form belongs to (beginner / game / machine).
+    if (current?.level) strip.dataset.level = current.level;
+    else delete strip.dataset.level;
+    detail.title = current?.level ? `${current.level} form` : "";
     more.hidden = results.length < 2;
     more.textContent = results.length > 1 ? `${shown + 1} of ${results.length}` : "";
     more.title = "Show the next matching form";

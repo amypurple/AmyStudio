@@ -24,11 +24,15 @@ function packedPhases(bytes, plane) {
 export function createScrollHelpers({ reserveRam, constantValue, loadWord, dataBlocks, romData, runtimeDeclarations, makeLabel, warn, supported }) {
   const planes = new Map();
   let usedFlush = false;
+  // Raw flushes (`raw flush vram`, `raw flush vram paced after N`): their own send chain, with
+  // an unpaced writer or a writer that is unpaced while a byte budget lasts. Emitted only when used.
+  const rawKinds = new Set();
+  let budgetAddress = null;
 
   const failure = (log) => ({ handled: true, ok: false, log });
   const success = (lines = []) => ({ handled: true, ok: true, lines });
 
-  function compile(line, rawLine, nmiOff) {
+  function compile(line, rawLine, nmiOff, rawForm = null) {
     if (!/^(?:strip\s+\w+\s+from\b|shifted\s+tiles\b|scroll\s+strip\b|shift\s+tiles\b|put\s+shifted\s+(?!at\b)\w+\s+at\b|flush\s+vram\b)/i.test(line)) return { handled: false };
     if (!supported) return failure("Scrolling requires a stock ColecoVision cartridge or MegaCart fixed-bank build.");
     const strip = line.match(/^strip\s+(\w+)\s+from\s+(\w+)\s+columns\s+(\S+)\s+rows\s+(\S+)\s+at\s+(\S+)$/i);
@@ -95,6 +99,24 @@ export function createScrollHelpers({ reserveRam, constantValue, loadWord, dataB
       ]);
     }
 
+    if (/^flush\s+vram$/i.test(line) && planes.size && rawForm?.explicit && rawForm.mode !== "paced") {
+      if (rawForm.mode === "fast") {
+        rawKinds.add("_RAW");
+        return success(["    call AMY_SCROLL_FLUSH_RAW"]);
+      }
+      const load = loadWord(rawForm.after);
+      if (!load) return failure("raw flush vram paced after N needs a byte count: " + rawLine);
+      if (budgetAddress === null) {
+        try {
+          budgetAddress = reserveRam("AMY_SCROLL_BUDGET", 2, rawLine);
+        } catch (error) {
+          return failure(error.message);
+        }
+        runtimeDeclarations.push("AMY_SCROLL_BUDGET equ " + budgetAddress);
+      }
+      rawKinds.add("_BUDGET");
+      return success([...load, "    ld (AMY_SCROLL_BUDGET),hl", "    call AMY_SCROLL_FLUSH_BUDGET"]);
+    }
     if (/^flush\s+vram$/i.test(line) && planes.size) {
       usedFlush = true;
       return success(nmiOff
@@ -107,7 +129,7 @@ export function createScrollHelpers({ reserveRam, constantValue, loadWord, dataB
   function finish() {
     if (!planes.size) return null;
     const maxBytes = [...planes.values()].reduce((total, plane) => total + plane.tiles * 8, 0);
-    if (usedFlush && maxBytes > 768) warn(`Scrolling can queue ${maxBytes} bytes in one flush. Stagger updates across frames to stay within the stock VDP budget.`);
+    if ((usedFlush || rawKinds.size) && maxBytes > 768) warn(`Scrolling can queue ${maxBytes} bytes in one flush. Stagger updates across frames to stay within the stock VDP budget.`);
     for (const plane of planes.values()) {
       const { name, art, columns, rows, firstTile, tiles, symbol, shifted, placed } = plane;
       const source = [...dataBlocks].find(([key]) => key.toLowerCase() === art.toLowerCase())?.[1];
@@ -127,22 +149,22 @@ export function createScrollHelpers({ reserveRam, constantValue, loadWord, dataB
       romData.push(symbol + "_ADDRS:", "    dw " + Array.from({ length: 8 }, (_, index) => dataLabel + "+" + index * byteCount).join(","),
         dataLabel + ":");
       emitBytes(phases);
-      if (usedFlush) {
-        romData.push(symbol + "_SEND:", "    ld a,(" + symbol + "_PENDING)", "    bit 0,a", "    ret z",
+      for (const kind of [...(usedFlush ? [""] : []), ...rawKinds]) {
+        romData.push(symbol + "_SEND" + kind + ":", "    ld a,(" + symbol + "_PENDING)", "    bit 0,a", "    ret z",
           "    res 0,a", "    ld (" + symbol + "_PENDING),a", "    ld a,(" + symbol + "_POS)", "    ld c,a",
           "    and 7", "    add a,a", "    ld e,a", "    ld d,0", "    ld hl," + symbol + "_ADDRS",
           "    add hl,de", "    ld a,(hl)", "    inc hl", "    ld h,(hl)", "    ld l,a");
         const destination = firstTile * 8;
         if (shifted) {
-          romData.push("    ld de," + destination, "    ld b," + (byteCount & 255), "    jp AMY_SCROLL_WRITE");
+          romData.push("    ld de," + destination, "    ld b," + (byteCount & 255), "    jp AMY_SCROLL_WRITE" + kind);
         } else {
           romData.push("    push hl", "    ld a,c", "    and 248",
             ...Array.from({ length: Math.log2(rows) }, () => "    add a,a"),
             "    ld e,a", "    ld d,0", "    add hl,de", "    ld a," + (byteCount & 255), "    sub e",
             "    ld b,a", "    ld a,e", "    push af", "    push bc", "    ld de," + destination,
-            "    call AMY_SCROLL_WRITE", "    pop bc", "    pop af", "    pop hl", "    or a", "    ret z",
+            "    call AMY_SCROLL_WRITE" + kind, "    pop bc", "    pop af", "    pop hl", "    or a", "    ret z",
             "    ld e,b", "    ld d,0", "    push hl", "    ld hl," + destination, "    add hl,de",
-            "    ex de,hl", "    pop hl", "    ld b,a", "    jp AMY_SCROLL_WRITE");
+            "    ex de,hl", "    pop hl", "    ld b,a", "    jp AMY_SCROLL_WRITE" + kind);
         }
       }
       if (placed) {
@@ -166,6 +188,38 @@ export function createScrollHelpers({ reserveRam, constantValue, loadWord, dataB
     if (usedFlush) romData.push("AMY_SCROLL_FLUSH:", "AMY_OPTIMIZER_TIMING_BEGIN_SCROLL_FLUSH:",
       ...[...planes.values()].map(({ symbol }) => "    call " + symbol + "_SEND"),
       "AMY_OPTIMIZER_TIMING_END_SCROLL_FLUSH:", "    ret");
+    const longRuns = [...planes.values()].some((plane) => plane.tiles * 8 >= 48)
+      ? ["    ld a,b", "    dec a", "    cp 47", "    jp nc,AMY_RAW_OUTI16"]
+      : [];
+    for (const kind of rawKinds) {
+      romData.push("AMY_SCROLL_FLUSH" + kind + ":", "AMY_OPTIMIZER_TIMING_BEGIN_SCROLL_FLUSH" + kind + ":",
+        ...[...planes.values()].map(({ symbol }) => "    call " + symbol + "_SEND" + kind),
+        "AMY_OPTIMIZER_TIMING_END_SCROLL_FLUSH" + kind + ":", "    ret");
+    }
+    if (rawKinds.has("_RAW")) {
+      // No pacing: for the vertical blank or a blanked display. B = count (0 = 256).
+      romData.push("AMY_SCROLL_WRITE_RAW:", "AMY_OPTIMIZER_TIMING_BEGIN_SCROLL_WRITE_RAW:", "    ld a,e",
+        "    out ($BF),a", "    ld a,d", "    or $40", "    out ($BF),a", "    ld c,$BE",
+        // 48 bytes and more: sixteen OUTIs per pass (18.8 cycles a byte) instead of OTIR (23).
+        // The test is only emitted when a plane of this program can send such a run.
+        ...longRuns, "    otir", "    ret",
+        "AMY_OPTIMIZER_TIMING_END_SCROLL_WRITE_RAW:");
+    }
+    if (rawKinds.has("_BUDGET")) {
+      // Unpaced while AMY_SCROLL_BUDGET (bytes) lasts, then OUTI/JR like AMY_SCROLL_WRITE. A run
+      // that the budget covers only in part is split. B = count (0 = 256).
+      romData.push("AMY_SCROLL_WRITE_BUDGET:", "AMY_OPTIMIZER_TIMING_BEGIN_SCROLL_WRITE_BUDGET:", "    ld a,e",
+        "    out ($BF),a", "    ld a,d", "    or $40", "    out ($BF),a", "    ld c,$BE",
+        "    push hl", "    ld hl,(AMY_SCROLL_BUDGET)", "    ld e,b", "    dec e", "    ld d,0", "    inc de",
+        "    or a", "    sbc hl,de", "    jr c,AMY_SCROLL_WRITE_BUDGET_PART",
+        "    ld (AMY_SCROLL_BUDGET),hl", "    pop hl", ...longRuns, "    otir", "    ret",
+        "AMY_SCROLL_WRITE_BUDGET_PART:", "    add hl,de", "    ld a,b", "    sub l", "    ld d,a", "    ld b,l",
+        "    ld hl,0", "    ld (AMY_SCROLL_BUDGET),hl", "    pop hl", "    inc b", "    dec b",
+        "    jr z,AMY_SCROLL_WRITE_BUDGET_SLOW", "    otir",
+        "AMY_SCROLL_WRITE_BUDGET_SLOW:", "    ld b,d",
+        "AMY_SCROLL_WRITE_BUDGET_LOOP:", "    outi", "    jr nz,AMY_SCROLL_WRITE_BUDGET_LOOP", "    ret",
+        "AMY_OPTIMIZER_TIMING_END_SCROLL_WRITE_BUDGET:");
+    }
     if (usedFlush || [...planes.values()].some(({ placed }) => placed)) {
       // OUTI/JR keeps VRAM writes spaced during active display. The timing
       // markers also prevent optimizer profiles from changing that loop.

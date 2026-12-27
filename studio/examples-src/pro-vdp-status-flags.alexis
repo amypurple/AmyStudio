@@ -1,0 +1,64 @@
+project "PRO VDP STATUS FLAGS"
+memory "colecovision_legacy_sdcc"
+
+' Machine level: write VDP registers and read the status port yourself.
+' The VDP interrupt stays off, so nothing else reads the status register and
+' its three flags can be watched directly:
+'   bit 7  a picture has just ended (VBlank)
+'   bit 6  a fifth sprite was found on one line
+'   bit 5  two sprites overlapped
+' Reading the port clears all three. LEFT/RIGHT spread or stack the sprites.
+
+u8 Flags = 0
+u8 Seen = 0
+u8 All = 0
+u8 Gap = 4
+u8 I = 0
+data Solid bytes $FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF
+
+sub start:
+  text screen
+  print at 4,2, "VDP STATUS, READ DIRECTLY"
+  print at 4,6, "FIFTH SPRITE:"
+  print at 4,8, "SPRITES TOUCH:"
+  print at 4,20, "LEFT/RIGHT MOVE THE SPRITES"
+  sprites 8x8
+  copy Solid count 8 to vram.spr_pat
+  set sprite count 6
+  vdp register 7 = $F4            ' backdrop through OS7: 6 bytes
+  screen on no nmi
+  do
+    ' Wait for the end of the picture by polling: bit 7 of the status.
+    ' Every read clears the flags, so the ones seen on the way are kept in All.
+    All = 0
+    do
+      poll vdp status into Flags
+      All = All or Flags
+      Seen = Flags and $80
+    loop until Seen <> 0
+    vdp register 7 = $F4 direct   ' two port writes, 40 cycles
+    Seen = All and $40
+    if Seen <> 0 then
+      print at 19,6, "YES"
+    else
+      print at 19,6, "NO "
+    end if
+    Seen = All and $20
+    if Seen <> 0 then
+      print at 19,8, "YES"
+    else
+      print at 19,8, "NO "
+    end if
+    poll controllers              ' the interrupt is off: nothing else reads them
+    if joypad(1).left then
+      if Gap > 0 then Gap = Gap - 1
+    end if
+    if joypad(1).right then
+      if Gap < 30 then Gap = Gap + 1
+    end if
+    for I = 0 to 5
+      set sprite I to 112, 40 + I * Gap, 0, 15
+    next
+    update sprites
+  loop
+end sub

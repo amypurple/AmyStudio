@@ -994,6 +994,19 @@ export const exampleManifest = [
     ]
   },
   {
+    "id": "pro-raw-vblank-upload",
+    "label": "Pro: Raw VBlank Uploads",
+    "detail": "Machine level: scroll strips, the sprite table and a HUD cell are sent from the VBlank routine with raw statements (no guard, no BIOS call), after a display-off load in a 'guard off' routine.",
+    "projectName": "pro-raw-vblank-upload",
+    "sourceLang": "amy",
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "machine-level"
+    ]
+  },
+  {
     "id": "dsound-voice-minimal",
     "label": "DSound Voice Minimal",
     "detail": "Inline DSOUND smoke test plus comments for replacing the stub with a Studio-generated voice clip.",
@@ -17095,6 +17108,97 @@ export const exampleManifest = [
       "adam",
       "eos",
       "json"
+    ]
+  },
+  {
+    "id": "pro-vdp-status-flags",
+    "label": "Pro: VDP Status Flags",
+    "detail": "Machine level: writes VDP registers with 'vdp register' and reads the status port with 'poll vdp status' to show the frame, fifth-sprite and collision flags live, with the VDP interrupt off.",
+    "projectName": "pro-vdp-status-flags",
+    "sourceLang": "amy",
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "machine-level"
+    ]
+  },
+  {
+    "id": "pro-manual-controllers",
+    "label": "Pro: Manual Controllers",
+    "detail": "Machine level: 'controllers manual' removes the controller poll from the VBlank handler; the main loop reads the joystick with 'poll controllers' when it chooses.",
+    "projectName": "pro-manual-controllers",
+    "sourceLang": "amy",
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "machine-level"
+    ]
+  },
+  {
+    "id": "pro-service-on-demand",
+    "label": "Pro: Services On Demand",
+    "detail": "Machine level: the VDP interrupt is never turned on; 'service vblank' runs the music, a timer and the controllers once per picture at a moment the program chooses.",
+    "projectName": "pro-service-on-demand",
+    "sourceLang": "amy",
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "machine-level"
+    ]
+  },
+  {
+    "id": "pro-lean-vblank-hook",
+    "label": "Pro: Lean VBlank Hook",
+    "detail": "Machine level: 'on vblank ScrollRow saving af, bc, hl' makes the handler save only three register pairs around an assembly hook that scrolls a banner.",
+    "projectName": "pro-lean-vblank-hook",
+    "sourceLang": "amy",
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "machine-level"
+    ]
+  },
+  {
+    "id": "pro-own-nmi",
+    "label": "Pro: Own NMI Handler",
+    "detail": "Machine level: 'on nmi OnVbl raw' makes a sub the NMI handler itself; it acknowledges the VDP, saves its registers and calls 'service vblank'.",
+    "projectName": "pro-own-nmi",
+    "sourceLang": "amy",
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "machine-level"
+    ]
+  },
+  {
+    "id": "pro-startup-minimal",
+    "label": "Pro: Startup Minimal",
+    "detail": "Machine level: 'startup minimal' emits none of the automatic start-up work; the OS7 title screen has already prepared sound and video.",
+    "projectName": "pro-startup-minimal",
+    "sourceLang": "amy",
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "machine-level"
+    ]
+  },
+  {
+    "id": "pro-raster-bars",
+    "label": "Pro: Raster Bars",
+    "detail": "Machine-level demonstration: a different backdrop colour on each of 160 scanlines, 228 CPU cycles apart in the emulator (real-hardware calibration pending), with OS7 music and the joystick still running. Owned NMI handler, 'halt' as the picture reference, services run in the bottom band.",
+    "projectName": "pro-raster-bars",
+    "sourceLang": "amy",
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "machine-level"
     ]
   }
 ];

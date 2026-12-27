@@ -77,6 +77,8 @@ import { finalizeAmyTranspile } from "../studio/core/compiler/transpileFinalizat
 import { handleVramTextStatement } from "../studio/core/compiler/vramTextStatementHelpers.js";
 import { handleVramPixelInputStatement } from "../studio/core/compiler/vramPixelInputStatementHelpers.js";
 import { transpileAmyCore } from "../studio/core/compiler/transpileAmyCore.js";
+import { explainAssemblerError, isDiagnosticCode } from "../studio/core/compiler/diagnostics.js";
+import { annotateListing, buildGuardReport, formatGuardReport } from "../studio/core/compiler/guardReport.js";
 import { getOptimizationProfile, optimizationUsesRecordIx, sourceHintsTinySound } from "../studio/core/optimization.js";
 import { lexZ80Source, summarizeTokens } from "../studio/core/amyscvassembly.js";
 import { generateAsm } from "../studio/core/project.js";
@@ -116,6 +118,9 @@ Outputs (not written unless requested):
   --fixed-window-report    Report fixed-window occupancy for a flat ColecoVision cartridge build
   --report-json <path>     Write a machine-readable build report
   --report-jr-candidates   List user-ASM JP instructions that can become JR
+  --guard-report           List, per source line, the protection the compiler inserted, its cost
+                           and the raw form; adds an "; amy guard:" comment at each one in --asm
+  --guard-report-json <path>  Write the guard report as JSON (for tools and the IDE)
 
 Build options:
   --opt <level>            auto | off | safe | balanced | aggressive | experimental
@@ -128,6 +133,12 @@ Build options:
   --hardware <id>          Enable optional hardware; repeat for multiple devices
                            ${CLI_VALUES.hardware.join(" | ")}
   --define <symbol>        Define a compile-time symbol; repeat as needed
+
+Diagnostics (see docs/amy-diagnostics.md):
+  --quiet <code>           Silence one coded warning (B205, M102...); repeat or
+                           separate with commas. Errors cannot be silenced.
+  --no-hints               Silence every beginner hint (B codes)
+  --no-notes               Silence every machine note (M codes)
 
 Advanced:
   --disable-opt-pass <id>  Disable one named optimizer pass; repeat as needed
@@ -183,7 +194,7 @@ const DEPS = {
 };
 
 function parseArgs(argv) {
-  const opts = { file: null, help: false, asm: undefined, optimizedAsm: undefined, rom: undefined, symbols: undefined, reportJson: null, reportJrCandidates: false, opt: "balanced", projectDir: null, target: "colecovision-cartridge", targetExplicit: false, medium: null, memoryProfile: null, hardware: [], defines: [], disabledOptimizerPasses: [], experimentalRecordIx: false, fixedRomData: false };
+  const opts = { file: null, help: false, asm: undefined, optimizedAsm: undefined, rom: undefined, symbols: undefined, reportJson: null, reportJrCandidates: false, opt: "balanced", projectDir: null, target: "colecovision-cartridge", targetExplicit: false, medium: null, memoryProfile: null, hardware: [], defines: [], disabledOptimizerPasses: [], experimentalRecordIx: false, fixedRomData: false, quiet: [], hints: true, notes: true };
   const requiredValue = (index, option) => {
     const value = argv[index + 1];
     if (!value || value.startsWith("--")) throw new Error(`${option} requires a value.`);
@@ -200,6 +211,8 @@ function parseArgs(argv) {
     else if (a === "--symbols") opts.symbols = (argv[i + 1] && !argv[i + 1].startsWith("--")) ? argv[++i] : true;
     else if (a === "--report-json") opts.reportJson = requiredValue(i++, a);
     else if (a === "--report-jr-candidates") opts.reportJrCandidates = true;
+    else if (a === "--guard-report") opts.guardReport = true;
+    else if (a === "--guard-report-json") opts.guardReportJson = requiredValue(i++, a);
     else if (a === "--opt") opts.opt = requiredValue(i++, a).toLowerCase();
     else if (a === "--project-dir") opts.projectDir = requiredValue(i++, a);
     else if (a === "--target") { opts.target = requiredValue(i++, a).toLowerCase(); opts.targetExplicit = true; }
@@ -209,6 +222,14 @@ function parseArgs(argv) {
     else if (a === "--define") opts.defines.push(requiredValue(i++, a));
     else if (a === "--disable-opt-pass") opts.disabledOptimizerPasses.push(requiredValue(i++, a));
     else if (a === "--experimental-record-ix") opts.experimentalRecordIx = true;
+    else if (a === "--quiet") {
+      for (const code of requiredValue(i++, a).split(",").map((entry) => entry.trim()).filter(Boolean)) {
+        if (!isDiagnosticCode(code)) throw new Error(`--quiet expects a diagnostic code such as B205 or M102, not '${code}'`);
+        opts.quiet.push(code.toUpperCase());
+      }
+    }
+    else if (a === "--no-hints") opts.hints = false;
+    else if (a === "--no-notes") opts.notes = false;
     else if (a.startsWith("-")) throw new Error(`Unknown option: ${a}`);
     else if (!opts.file) opts.file = a;
     else throw new Error(`Unexpected argument: ${a}`);
@@ -254,6 +275,53 @@ function diagnosticFromLog(file, stage, log, severity = "error", sourceText = ""
     stage,
     message
   };
+}
+
+// Coded diagnostics from the transpiler (code, voice, exact line) when it
+// supplies them; otherwise the older text-based inference.
+function diagnosticsFromTranspile(file, stage, transpiled, sourceText) {
+  if (Array.isArray(transpiled?.diagnostics)) {
+    return transpiled.diagnostics.map((entry) => ({
+      file,
+      line: entry.line || 1,
+      column: 1,
+      severity: entry.severity || "warning",
+      stage,
+      message: entry.message,
+      code: entry.code || null,
+      voice: entry.voice || null,
+      level: entry.level || null,
+      ...(entry.hint ? { hint: entry.hint } : {}),
+      ...(entry.example ? { example: entry.example } : {}),
+      ...(entry.also ? { also: entry.also } : {}),
+      ...(entry.declare ? { declare: entry.declare } : {}),
+      ...(entry.append ? { append: entry.append } : {}),
+      ...(entry.insert ? { insert: true } : {}),
+      ...(entry.detail ? { detail: entry.detail } : {})
+    }));
+  }
+  const severity = transpiled?.ok === false ? "error" : "warning";
+  const logs = transpiled?.ok === false ? [transpiled.log] : (transpiled?.warnings || transpiled?.metadata?.warnings || []);
+  return [
+    ...logs.map((log) => diagnosticFromLog(file, stage, log, severity, sourceText)),
+    ...(transpiled?.ok === false ? [] : (transpiled?.notes || []).map((note) => diagnosticFromLog(file, stage, note, "note", sourceText)))
+  ];
+}
+
+function printDiagnostics(transpiled) {
+  if (Array.isArray(transpiled?.diagnostics)) {
+    for (const entry of transpiled.diagnostics) {
+      const where = entry.line ? `line ${entry.line}: ` : "";
+      const example = entry.example ? `\n     Did you mean:   ${entry.example}` : "";
+      // Informational notes of the machine-level forms go to stdout as NOTE; hints and
+      // warnings keep their stream and their prefixes.
+      if (entry.severity === "note") console.log(`NOTE ${where}${entry.message} [${entry.code}]`);
+      else console.warn(`${entry.voice === "hint" ? "HINT" : "WARN"} ${where}${entry.message} [${entry.code}]${example}`);
+    }
+    return;
+  }
+  for (const warning of transpiled?.warnings || []) console.warn(`WARN ${warning}`);
+  for (const note of transpiled?.notes || []) console.log(`NOTE ${note}`);
 }
 
 function writeBuildReport(opts, payload) {
@@ -416,7 +484,7 @@ function printRamUsageAndWarnings(transpiled) {
   if (transpiled.ramUsage?.overlays?.length) {
     console.log(`RAM  overlays save ${transpiled.ramUsage.overlaySavedBytes} bytes (${transpiled.ramUsage.overlayLogicalBytes} logical in ${transpiled.ramUsage.overlayPhysicalBytes} physical)`);
   }
-  for (const warning of transpiled.warnings || []) console.warn(`WARN ${warning}`);
+  printDiagnostics(transpiled);
 }
 
 async function compileMegaCartCliProject(opts, manifestPath, singleSource = null) {
@@ -445,6 +513,7 @@ async function compileMegaCartCliProject(opts, manifestPath, singleSource = null
     ...DEPS,
     resolveStaticAbiInclude,
     buildContext: context,
+    diagnosticOptions: { quiet: opts.quiet, hints: opts.hints, notes: opts.notes },
     predefinedSymbols: [...new Set([...getBuildContextDefines(context), ...opts.defines.filter(Boolean)])],
     experimentalRecordIx: opts.experimentalRecordIx || optimizationUsesRecordIx(opts.opt)
   });
@@ -592,8 +661,7 @@ async function compileMegaCartCliProject(opts, manifestPath, singleSource = null
     romUsage,
     ...(fixedBank ? { fixedBank } : {}),
     ramUsage: fixedTranspiled.ramUsage || null,
-    diagnostics: (fixedTranspiled.warnings || [])
-      .map((warning) => diagnosticFromLog(manifestPath, "transpile", warning, "warning", project.sourceText)),
+    diagnostics: diagnosticsFromTranspile(manifestPath, "transpile", fixedTranspiled, project.sourceText),
     artifacts: { rom: outputPath, asm: asmPath, optimizedAsm: optimizedAsmPath, symbols: symbolsPath }
   });
 }
@@ -753,13 +821,13 @@ async function main() {
     sourceLang: "amy",
     sourceText,
     options: { buildContext },
-    transpileAmy: (s) => transpileAmyCore(s, { ...DEPS, resolveStaticAbiInclude, buildContext, predefinedSymbols: [...new Set([...getBuildContextDefines(buildContext), ...opts.defines.filter(Boolean)])], experimentalRecordIx: opts.experimentalRecordIx || optimizationUsesRecordIx(opts.opt) }),
+    transpileAmy: (s) => transpileAmyCore(s, { ...DEPS, resolveStaticAbiInclude, buildContext, diagnosticOptions: { quiet: opts.quiet, hints: opts.hints, notes: opts.notes }, predefinedSymbols: [...new Set([...getBuildContextDefines(buildContext), ...opts.defines.filter(Boolean)])], experimentalRecordIx: opts.experimentalRecordIx || optimizationUsesRecordIx(opts.opt) }),
     lexZ80Source,
     summarizeTokens
   });
   if (!transpiled?.ok) {
     const log = transpiled?.log || "unknown error";
-    writeBuildReport(opts, { ok: false, source: srcPath, stage: "transpile", diagnostics: [diagnosticFromLog(srcPath, "transpile", log, "error", sourceText)] });
+    writeBuildReport(opts, { ok: false, source: srcPath, stage: "transpile", diagnostics: diagnosticsFromTranspile(srcPath, "transpile", { ok: false, log, diagnostics: transpiled?.diagnostics }, sourceText) });
     console.error("Transpile failed: " + log);
     process.exit(1);
   }
@@ -787,7 +855,14 @@ async function main() {
 
   if (opts.asm !== undefined) {
     const asmPath = typeof opts.asm === "string" ? path.resolve(opts.asm) : base + ".asm";
-    writeOutputFile(asmPath, generatedAsm, "utf8");
+    // --guard-report: "; amy guard:" comments in the listing. They come from a second transpile
+    // made on the side and are carried over to the real listing, which is assembled unchanged.
+    let listing = generatedAsm;
+    if (opts.guardReport) {
+      const commented = transpileAmyCore(sourceText, { ...DEPS, resolveStaticAbiInclude, buildContext, guardComments: true, predefinedSymbols: [...new Set([...getBuildContextDefines(buildContext), ...opts.defines.filter(Boolean)])], experimentalRecordIx: opts.experimentalRecordIx || optimizationUsesRecordIx(opts.opt) });
+      if (commented?.ok) listing = annotateListing(generatedAsm, generateAsm(project, commented.asmBody, commented.assets || [], { ...(commented.metadata || {}), buildTarget: buildContext }));
+    }
+    writeOutputFile(asmPath, listing, "utf8");
     console.log("ASM  -> " + asmPath + " (" + generatedAsm.length + " chars)");
   }
 
@@ -894,6 +969,14 @@ async function main() {
         break;
       }
     }
+    // A word the Amy front end let through shows up here as an assembler
+    // error on a generated line; point back at the Amy line instead.
+    const explained = /^Amy line \d+ \(inline ASM\)/.test(err || "") ? null : explainAssemblerError(err || assembled.log, sourceText);
+    if (explained) {
+      writeBuildReport(opts, { ok: false, source: srcPath, stage: "assemble", diagnostics: diagnosticsFromTranspile(srcPath, "assemble", { ok: false, log: explained.log, diagnostics: [explained.diagnostic] }, sourceText) });
+      console.error("Compile failed: " + explained.log);
+      process.exit(1);
+    }
     writeBuildReport(opts, { ok: false, source: srcPath, stage: "assemble", diagnostics: [diagnosticFromLog(srcPath, "assemble", err || assembled.log)] });
     console.error("Assemble failed (" + opts.opt + "): " + (err || "see assembler log"));
     process.exit(1);
@@ -967,8 +1050,7 @@ async function main() {
     process.exit(1);
   }
   if (opts.fixedWindowReport) fixedBank = reportFixedBank(assembled.fixedWindowUsedBytes);
-  const diagnostics = (transpiled.warnings || transpiled.metadata?.warnings || [])
-    .map((warning) => diagnosticFromLog(srcPath, "transpile", warning, "warning", sourceText));
+  const diagnostics = diagnosticsFromTranspile(srcPath, "transpile", transpiled, sourceText);
   if (opts.target === "colecovision-cartridge" && rom.length > 0x4000) {
     // The finalizer appends the unanchored pool after the user assembly.
     const poolStart = transpiled.asmBody.search(/^; --- Amy (?:text literals|ROM data) ---\s*$/m);
@@ -1007,10 +1089,17 @@ async function main() {
     writeOutputFile(symbolsPath, assembled.symbolsText || "", "utf8");
     console.log("SYM  -> " + symbolsPath);
   }
+  const guardReport = buildGuardReport(transpiled.guardReport || [], assembled.symbolsText || "", generatedAsm);
+  if (opts.guardReport) console.log(formatGuardReport(guardReport));
+  if (opts.guardReportJson) {
+    writeOutputFile(path.resolve(opts.guardReportJson), `${JSON.stringify({ source: srcPath, optimization: opts.opt, ...guardReport }, null, 2)}\n`, "utf8");
+    console.log("GUARD -> " + path.resolve(opts.guardReportJson));
+  }
   writeBuildReport(opts, {
     ok: true,
     source: srcPath,
     target: project.target,
+    guardReport,
     memoryProfile: project.memoryProfile,
     optimization: opts.opt,
     romBytes: rom.length,

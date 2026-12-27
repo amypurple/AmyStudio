@@ -1,5 +1,28 @@
 # Decision Ledger
 
+## Amy language tiers and raw forms
+
+Integrated Claude's repairs, machine-level controls and beginner diagnostics
+with raw forms patches 0001–0013. Patch 0014's display-off fast paths remain
+separate. Raw statements suppress guards for the requested operations and
+leave their timing to the caller.
+
+The supplied MUTE POINT 32K source rebuilt byte-identically on its original
+compiler base. In the integrated build, mentioning sprites in a comment
+caused startup to clear an unused Amy sprite shadow. Restricting this clear
+to generated sprite calls and shadow references preserves the established
+RAM layout and still initializes the table when Amy owns it. The resulting
+ROM matches current public Amy Studio's behavior for ten cue-following
+seeds, with matching logs for clear times, hits, stack use and dropped
+VRAM accesses. All ten runs cleared the floor, with a 68-second median
+and no dropped accesses. The older timing difference between public Amy
+Studio and the delivered game remains.
+
+The full Optimization Off catalog audit passed 908 entries and assembled
+907 ROMs totaling 10,176,816 bytes. The delegated MegaCart project's build
+and runtime test passed. The raw VBlank example reproduced the guarded
+VRAM contents with zero dropped writes, using 1,861 cycles instead of 3,047.
+
 ## GearColeco vertical overscan
 
 The optional TMS9918A view uses the same register 7 beam position as the

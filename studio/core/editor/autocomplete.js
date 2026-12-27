@@ -169,6 +169,7 @@ export function createAutocompleteController(ctx) {
       const detail = document.createElement("div");
       detail.className = "autocomplete__detail";
       detail.textContent = item.detail || "";
+      if (item.level) button.dataset.level = item.level;
       button.append(label, detail);
       button.addEventListener("mousedown", (event) => {
         event.preventDefault();

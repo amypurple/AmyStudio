@@ -1,0 +1,34 @@
+project "PRO MANUAL CONTROLLERS"
+memory "colecovision_legacy_sdcc"
+
+' Machine level: the handler that runs at every VBlank no longer reads the
+' controllers. This program reads them once per loop, when it wants to, and
+' the VBlank handler shrinks to "acknowledge and return" (60 cycles here
+' instead of 466).
+' joypad(), keypad() and .pressed/.released change only at 'poll controllers'.
+
+controllers manual
+
+u8 X = 15
+u8 Presses = 0
+
+sub start:
+  text screen
+  print at 4,2, "CONTROLLERS, READ ON DEMAND"
+  print at 2,20, "LEFT/RIGHT MOVE   FIRE COUNTS"
+  screen on
+  do
+    wait
+    poll controllers
+    put char 32 at X,10
+    if joypad(1).left then
+      if X > 2 then X = X - 1
+    end if
+    if joypad(1).right then
+      if X < 29 then X = X + 1
+    end if
+    put char 42 at X,10
+    if joypad(1).fire.pressed then Presses = Presses + 1
+    print at 4,14, "PRESSES ", Presses
+  loop
+end sub

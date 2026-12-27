@@ -1,0 +1,154 @@
+project "PRO RASTER BARS"
+memory "colecovision_legacy_sdcc"
+
+' Machine-level demonstration: one backdrop colour per scanline for 160 lines,
+' cycle-exact in the emulator, with OS7 music and the joystick still working.
+' (Measured on the Gearcoleco core. Calibration on real NTSC hardware is pending:
+' first tests show the true line length lies between this loop's 227 and 228.)
+'
+' How the frame is spent (NTSC, 228 CPU cycles per line, 262 lines):
+'   line 192  VBlank: the NMI vector jumps straight to OnVbl (4 instructions)
+'   'halt' resumes a fixed number of cycles after the interrupt, every frame
+'   blank     a counted delay down to the first picture line
+'   0..159    one 'out' pair per line, 228 emulator cycles apart
+'   160..191  music, controllers and game logic, when we choose to run them
+'
+' Nothing here could be done with the generated frame handler: it runs the
+' sound and controller services first, for a time that changes from frame to
+' frame, so the bars would start on a different cycle each time.
+
+startup skip interrupts, ram    ' no maskable interrupt used; every variable is assigned below
+controllers manual              ' no controller work unless we ask
+on nmi OnVbl raw                ' OnVbl IS the handler: no wrapper, no hidden work
+
+const BarLines = 160
+u8 Phase
+u8 Speed
+u8 Quiet
+
+sub start:
+  Phase = 0
+  Speed = 1
+  Quiet = 0
+  text screen
+  print at 9,3, "AMY STUDIO"
+  print at 6,6, "ONE COLOUR PER LINE"
+  print at 4,9, "160 LINES, 228 CYCLES EACH"
+  print at 5,12, "MUSIC AND JOYSTICK TOO"
+  print at 3,22, "UP/DOWN SPEED   FIRE QUIET"
+  set sound table BarsSoundTable areas 2
+  play sound 1
+  play sound 2
+  vdp register 7 = $01
+  screen on
+  do
+    halt
+    DrawBars
+    vdp register 7 = $01 direct     ' flat band for the last 32 lines
+    if Quiet = 0 then service sound ' one music tick, in the band, not in the bars
+    poll controllers
+    if joypad(1).up.pressed then
+      if Speed < 4 then Speed = Speed + 1
+    end if
+    if joypad(1).down.pressed then
+      if Speed > 0 then Speed = Speed - 1
+    end if
+    if joypad(1).fire.pressed then
+      if Quiet = 0 then
+        Quiet = 1
+        mute all
+      else
+        Quiet = 0
+        play sound 1
+        play sound 2
+      end if
+    end if
+    Phase = (Phase + Speed) and 63
+  loop
+end sub
+
+' The whole handler. 'halt' in the main loop is waiting for exactly this.
+sub OnVbl:
+  asm {
+    push af
+    in a,(VDP_CTRL_PORT)        ; acknowledge the frame interrupt
+    pop af
+  }
+end sub
+
+sub DrawBars:
+  asm {
+    ; From here to the first 'out' is a counted delay; BarsTopDelay was tuned
+    ; with the emulator's cycle counter so that the first write lands just
+    ; after the VDP has fetched the last blank line.
+    ld a,(amy(Phase))
+    ld e,a
+    ld d,0
+    ld hl,BarColours
+    add hl,de
+    ld bc,BarsTopDelay
+BarsWait:
+    dec bc
+    ld a,b
+    or c
+    jr nz,BarsWait
+    ld c,amy(BarLines)
+BarsLine:                       ; 228 cycles per pass, measured
+    ld a,(hl)
+    out (VDP_CTRL_PORT),a
+    ld a,$87
+    out (VDP_CTRL_PORT),a
+    inc hl
+    ld b,8
+BarsPad:
+    djnz BarsPad
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    dec c
+    jp nz,BarsLine
+  }
+end sub
+
+asm {
+BarsTopDelay equ 524
+
+; 64-line colour cycle, repeated so that Phase + 160 lines never runs off the end.
+BarColours:
+; (written out four times: `rept` inside an asm block assembles its body once)
+    db $04,$04,$04,$05,$05,$05,$07,$07,$07,$0F,$0F,$07,$07,$05,$05,$04
+    db $06,$06,$06,$08,$08,$08,$09,$09,$09,$0B,$0B,$09,$09,$08,$08,$06
+    db $0C,$0C,$0C,$02,$02,$02,$03,$03,$03,$0F,$0F,$03,$03,$02,$02,$0C
+    db $0D,$0D,$0D,$04,$04,$05,$05,$07,$07,$0F,$0F,$07,$05,$04,$0D,$0D
+    db $04,$04,$04,$05,$05,$05,$07,$07,$07,$0F,$0F,$07,$07,$05,$05,$04
+    db $06,$06,$06,$08,$08,$08,$09,$09,$09,$0B,$0B,$09,$09,$08,$08,$06
+    db $0C,$0C,$0C,$02,$02,$02,$03,$03,$03,$0F,$0F,$03,$03,$02,$02,$0C
+    db $0D,$0D,$0D,$04,$04,$05,$05,$07,$07,$0F,$0F,$07,$05,$04,$0D,$0D
+    db $04,$04,$04,$05,$05,$05,$07,$07,$07,$0F,$0F,$07,$07,$05,$05,$04
+    db $06,$06,$06,$08,$08,$08,$09,$09,$09,$0B,$0B,$09,$09,$08,$08,$06
+    db $0C,$0C,$0C,$02,$02,$02,$03,$03,$03,$0F,$0F,$03,$03,$02,$02,$0C
+    db $0D,$0D,$0D,$04,$04,$05,$05,$07,$07,$0F,$0F,$07,$05,$04,$0D,$0D
+    db $04,$04,$04,$05,$05,$05,$07,$07,$07,$0F,$0F,$07,$07,$05,$05,$04
+    db $06,$06,$06,$08,$08,$08,$09,$09,$09,$0B,$0B,$09,$09,$08,$08,$06
+    db $0C,$0C,$0C,$02,$02,$02,$03,$03,$03,$0F,$0F,$03,$03,$02,$02,$0C
+    db $0D,$0D,$0D,$04,$04,$05,$05,$07,$07,$0F,$0F,$07,$05,$04,$0D,$0D
+
+BarsSoundTable:
+    dw BarsLead,$702B
+    dw BarsBass,$7035
+BarsLead:
+    db $40,$AC,$41,12, $40,$53,$41,12, $40,$1D,$41,12, $40,$D6,$40,24
+    db $40,$1D,$41,12, $40,$53,$41,12, $40,$AC,$41,24
+    db $40,$7D,$41,12, $40,$1D,$41,12, $40,$FE,$40,12, $40,$D6,$40,36
+    db $58
+BarsBass:
+    db $80,$57,$63,48, $80,$FA,$62,48, $80,$57,$63,48, $80,$AC,$61,48
+    db $98
+}

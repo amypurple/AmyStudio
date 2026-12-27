@@ -51,7 +51,34 @@ and a permanently stalled `wait` after a deferred NMI.
 
 ### 2. Hook-only NMI
 
-Used when a program registers only `on vblank SubName` / `on frame SubName` and does not need controller polling, music, sound, frame counter, timers, or spinner support. This path preserves `AF`, `BC`, `DE`, `HL`, `IX`, and `IY`, calls the user hook in the normal register set, and intentionally avoids the alternate-register `exx` wrapper.
+Used when a program registers only `on vblank SubName` / `on frame SubName` and does not need controller polling, music, sound, frame counter, timers, or spinner support. This path preserves `AF`, `BC`, `DE`, `HL`, `IX`, `IY` and the alternate set (`AF'`, `BC'`, `DE'`, `HL'`): eleven pushes. The hook is called after `exx`, so it runs with the alternate set selected; both sets are restored on the way out. From `Nmi` to the first instruction of the hook is 251 cycles (Gearcoleco, NTSC).
+
+Correction, 2026-12-26: this paragraph used to say that the path saved six pairs, called the hook in the normal register set and avoided the `exx` wrapper. The generated code never did that. The code is safe as it is and every shipped ROM contains it, so the note was corrected and the code kept. A hook that wants fewer saves declares them: `on vblank SubName saving af, hl` (next section).
+
+### 2b. Hook with a register list
+
+`on vblank SubName saving <list>` replaces shapes 2 and 4 for that program with one handler that saves the listed pairs plus what its own services need (see `frameHandlerServiceRegisters` in `studio/core/project.js`), and writes the resulting set as a comment above `Nmi:`.
+
+```asm
+; amy: this handler saves AF HL.
+Nmi:
+        push af
+        ; VDP guard check, only if a linked helper uses $701F
+        ; NO_NMI early return, only if the program has other frame services
+        in a,(VDP_CTRL_PORT)
+        ; optional NMI_FLAG / VDP_STATUS shadow
+        push hl
+        ; optional services before the hook
+        call AMY_UPROC_SubName      ; no NO_NMI bracket: no re-entry guard
+        ; optional music / sound
+        pop hl
+        pop af
+        ret
+```
+
+### 2c. No generated handler
+
+`on nmi SubName raw` emits no `Nmi:` at all: the vector at `$8021` is `jp AMY_UPROC_SubName`. `NO_NMI`, `VDP_STATUS` and `NMI_FLAG` are then written only by the programmer's code and by the statements that bracket themselves with `NO_NMI` (`play song`, the voice queue). The on-demand routines `AMY_SERVICE_VBLANK` and `AMY_SERVICE_SOUND` test `NO_NMI` on entry in such a program when music or the voice queue is present. The `$701F` guard is not consulted by a handler the compiler did not write.
 
 ### 3. Compact controller NMI
 

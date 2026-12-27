@@ -730,6 +730,8 @@ export function finalizeAmyTranspile({
     fp5FriendlyDotName,
     fp5FriendlyLastFracName,
     compilerWarnings,
+    compilerNotes,
+    machineRuntime,
     activeSourceText
   } = state;
 
@@ -1733,6 +1735,9 @@ export function finalizeAmyTranspile({
   const warningLog = Array.isArray(compilerWarnings) && compilerWarnings.length
     ? `\n\nWarnings:\n${compilerWarnings.map((warning) => `- ${warning}`).join("\n")}`
     : "";
+  const noteLog = Array.isArray(compilerNotes) && compilerNotes.length
+    ? `\n\nNotes:\n${compilerNotes.map((note) => `- ${note}`).join("\n")}`
+    : "";
 
   const normalizedOverlayLayouts = Array.isArray(overlayLayouts) ? overlayLayouts : [];
   const overlayPhysicalBytes = normalizedOverlayLayouts.reduce((sum, overlay) => sum + overlay.reservedBytes, 0);
@@ -1746,6 +1751,7 @@ export function finalizeAmyTranspile({
     asmBody,
     assets,
     warnings: Array.isArray(compilerWarnings) ? [...compilerWarnings] : [],
+    ...(Array.isArray(compilerNotes) && compilerNotes.length ? { notes: [...compilerNotes] } : {}),
     metadata: {
       cartridge: cartridgeMeta,
       activeSourceText,
@@ -1759,6 +1765,7 @@ export function finalizeAmyTranspile({
         }
       } : {}),
       onFrameHook,
+      ...(machineRuntime ? { machineRuntime } : {}),
       amyTimers: amyTimers ? [...amyTimers.values()] : [],
       ...(normalizedOverlayLayouts.length
         ? { ramOverlays: normalizedOverlayLayouts.map((overlay) => ({ ...overlay })) }
@@ -1789,7 +1796,7 @@ export function finalizeAmyTranspile({
         totalBytes: 0
       }
     },
-    log: `${summaryLog}${warningLog}`
+    log: `${summaryLog}${warningLog}${noteLog}`
   };
 }
 

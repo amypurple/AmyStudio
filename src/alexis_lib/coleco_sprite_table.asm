@@ -38,6 +38,7 @@ AMY_CLEAR_SPRITES_LOOP:
 AMY_UPDATE_SPRITES:
     ld a,(AMY_SPRITE_COUNT)
     ld e,a
+    ld d,a                    ; count kept for the terminator test
     ld a,$A5
     ld ($701F),a
     xor a
@@ -66,6 +67,8 @@ AMY_UPDATE_SPRITES_LOOP:
     jr nz,AMY_UPDATE_SPRITES_LOOP
     pop bc
 AMY_UPDATE_SPRITES_TERMINATOR:
+    bit 5,d                   ; 32 entries leave no room for a terminator.
+    ret nz
     ld a,$D0
     out (VDP_DATA_PORT),a
     ret
@@ -166,6 +169,9 @@ AMY_UPDATE_SPRITES_FLICKER_NO_WRAP:
     jr nz,AMY_UPDATE_SPRITES_FLICKER_ELIGIBLE_LOOP
 
 AMY_UPDATE_SPRITES_FLICKER_TERMINATOR:
+    ld a,(AMY_SPRITE_COUNT)
+    cp 32
+    ret nc
     ld a,$D0
     out (VDP_DATA_PORT),a
     ret

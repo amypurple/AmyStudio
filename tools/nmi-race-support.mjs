@@ -140,8 +140,14 @@ export async function sweepStatement(spec) {
     const padOffset = symbols.RacePad - 0x8000;
     assert.deepEqual([...romBase.slice(padOffset, padOffset + PAD_BYTES)], new Array(PAD_BYTES).fill(0), `${name}: pad not found in ROM`);
 
+    // `info` is handed to spec.check as its third argument: the master clock at RaceG2 and at
+    // the last state load, and the cycles from the delay-loop entry to the first VBlank. A check
+    // can tell from it how many VBlanks the run has seen, whatever the handler did with them.
+    const info = { loadedAt: 0, atRaceG2: 0, loopToNmi: 0 };
     const final = (core) => {
       const reached = runTo(core, symbols.RaceG2, 20);
+      info.atRaceG2 = core.getMasterClockCycles();
+      info.atEnd = spec.probe ? spec.probe(core, symbols) : null;
       for (let frame = 0; frame < settleFrames; frame += 1) core.runFrame();
       const vram = core.readVram(0, 0x4000).slice();
       if (ignoreVram) for (const [from, to] of ignoreVram) vram.fill(0, from, to);
@@ -171,6 +177,7 @@ export async function sweepStatement(spec) {
           core.loadState(snapshot);
           setDelay(core, delay);
           const loaded = core.getMasterClockCycles();
+          info.loadedAt = loaded;
           assert.ok(runTo(core, symbols.RaceG0, 10), `${name}: statement not reached`);
           const now = core.getMasterClockCycles();
           return { t0: now, sinceLoop: now - loaded };
@@ -186,13 +193,14 @@ export async function sweepStatement(spec) {
           for (const [address, bytes] of spec.expectVram || []) {
             assert.deepEqual([...reference.vram.slice(address, address + bytes.length)], bytes, `${name}: undisturbed run wrote the wrong bytes at VRAM $${address.toString(16)}`);
           }
-          if (spec.check) assert.equal(spec.check(core, symbols), null, `${name}: undisturbed run failed its own check`);
+          if (spec.check) assert.equal(spec.check(core, symbols, null), null, `${name}: undisturbed run failed its own check`);
           // Where is the VBlank? Time from the delay-loop entry to the NMI with a very long delay.
           core.loadState(snapshot);
           setDelay(core, 0xFFFF);
           const tLoop = core.getMasterClockCycles();
           assert.ok(runTo(core, symbols.Nmi, 10), `${name}: no NMI seen`);
           const loopToNmi = core.getMasterClockCycles() - tLoop;
+          info.loopToNmi = loopToNmi;
           const tA = startFrom(1).sinceLoop;
           const tB = startFrom(101).sinceLoop;
           const perTurn = (tB - tA) / 100;
@@ -240,7 +248,7 @@ export async function sweepStatement(spec) {
               }
             }
           }
-          if (!problem && spec.check) problem = spec.check(core, symbols);
+          if (!problem && spec.check) problem = spec.check(core, symbols, { ...info });
           if (problem) {
             corrupted += 1;
             if (examples.length < 4) examples.push(`pad ${fine}, delay ${delay}: NMI accepted ${nmiAfter} cycles after the statement began: ${problem}`);

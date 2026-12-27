@@ -1,3 +1,5 @@
+import { sourceUsesMachineControllers, sourceDeclaresFrameHook, sourceDeclaresRawNmi } from "./compiler/machineStatementHelpers.js";
+
 export function stripAmyCommentsForCapabilityScan(sourceText) {
   let inAsm = false;
   return String(sourceText || "")
@@ -99,6 +101,7 @@ export function inferControllerBackendFromSource(sourceText) {
   );
   const controllerBackend = segmentCallCount === 1 ? "bios_decoder" : "bios_cont_scan_compact";
   if (controllerBackend === "bios_cont_scan_compact" && /\b(?:play\s+sound|play\s+song|set\s+sound\s+table|on\s+(?:vblank|frame)|spinner|120c)\b/i.test(codeText)) return null;
+  if (controllerBackend === "bios_cont_scan_compact" && sourceUsesMachineControllers(codeText)) return null;
   return {
     controllerBackend,
     decoderSegmentMask1: (ports[1].segment0 ? 1 : 0) | (ports[1].segment1 ? 2 : 0),
@@ -110,8 +113,12 @@ export function inferControllerBackendFromSource(sourceText) {
   };
 }
 
+import { restoreRawPrefix } from "./compiler/rawFormHelpers.js";
+
 export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
-  const text = sourceText || "";
+  // Raw forms (`raw vpoke ...`) are scanned as written, so they do not count as the guarded
+  // statement and link none of its guard state.
+  const text = restoreRawPrefix(sourceText || "");
   // Statements may follow "then", "else" or ":" on the same line. The scans
   // below look for statements at the start of a line, so each inline
   // statement gets its own line first; otherwise "if Ready then backdrop red"
@@ -154,7 +161,11 @@ export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
     /^\s*enlarge\s+pattern\b/im.test(codeText) ||
     /\bcall\s+(?:\$1F73\b|ENLARGE_PATTERN\b)/i.test(codeText);
   const usesHalt = /\bhalt\b/i.test(text);
-  const usesWaitVblank = /^\s*wait\s*(?:'.*)?$/im.test(text) ||
+  // `beep` waits for its own length (it is psg tone + wait N frames), unless
+  // the program uses the name beep for something of its own.
+  const usesBeepStatement = /^[ \t]*beep(?:[ \t]+[^'\r\n:=]*)?$/im.test(codeText) &&
+    !/^[ \t]*(?:(?:sub|function)[ \t]+beep\b|beep[ \t]*:)/im.test(codeText);
+  const usesWaitVblank = usesBeepStatement || /^\s*wait\s*(?:'.*)?$/im.test(text) ||
     /\bwait\s+vblanks?\b/i.test(text) ||
     /\bwait\s+(?:[A-Za-z_][A-Za-z0-9_]*|\$[0-9A-Fa-f]+|[0-9]+)\s+frames?\b/i.test(text);
   const usesScreenOnNmi = /^\s*(?:screen\s+on|nmi\s+on)\s*$/im.test(codeText);
@@ -182,7 +193,8 @@ export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
   const needsSpriteFlicker = /^\s*sprites\s+(?:flicker\s+(?:on|off)|stable\s+.+?\s+to\s+.+?)\s*(?:'.*)?$/im.test(codeText);
   const needsControllers =
     /\b(wait\s+no?\s*fire|wait\s+.+?\s+frames?\s+or\s+press|wait\s+key|pause\s+until\s+press|sleep\s+after|choose\s+(?:menu|keypad)|JOYPAD_[12]|KEYPAD_[12])\b/i.test(text) ||
-    /\b(joypad|keypad)\s*\(/i.test(text);
+    /\b(joypad|keypad)\s*\(/i.test(text) ||
+    /(?:^|\bthen[ \t]+|\belse[ \t]+)[ \t]*poll[ \t]+controllers[ \t]*$/im.test(codeText);
   const usesDynamicJoypadPressed = /\bjoypad\s*\(\s*(?![12]\s*\))[^)]+\)\s*\.\s*(?:up|right|down|left|button[1-4]|fire|action)\s*\.\s*pressed\b/i.test(codeText);
   const usesDynamicJoypadReleased = /\bjoypad\s*\(\s*(?![12]\s*\))[^)]+\)\s*\.\s*(?:up|right|down|left|button[1-4]|fire|action)\s*\.\s*released\b/i.test(codeText);
   const usesJoypadPressed1 =
@@ -199,7 +211,8 @@ export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
     usesDynamicJoypadReleased;
   const needsSpinner =
     /\b(spinner|AMY_(ENABLE_SPINNER|DISABLE_SPINNER|RESET_SPINNER1|RESET_SPINNER2|RESET_SPINNERS)|SPINNER_[12])\b/i.test(text);
-  const usesVblankHook = /^\s*on\s+(?:vblank|frame)\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:'.*)?$/im.test(codeText);
+  const usesVblankHook = sourceDeclaresFrameHook(codeText);
+  const usesRawNmi = sourceDeclaresRawNmi(codeText);
   const needsFrameCounter =
     usesTinySound ||
     needsSpriteFlicker ||
@@ -227,6 +240,7 @@ export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
     needsVdpStatusShadow ||
     needsFrameCounter ||
     usesVblankHook ||
+    usesRawNmi ||
     needsVoiceQueue ||
     needs120c;
   let controllerBackend = inferControllerBackendFromSource(codeText);

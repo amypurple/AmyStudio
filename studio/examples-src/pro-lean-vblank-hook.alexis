@@ -1,0 +1,40 @@
+project "PRO LEAN VBLANK HOOK"
+memory "colecovision_legacy_sdcc"
+
+' Machine level: a VBlank hook that declares the registers it uses.
+' 'saving af, bc, hl' makes the handler push exactly AF, BC and HL around the
+' hook: 54 cycles from the interrupt to the first instruction of the hook,
+' where the default wrapper takes 251. The hook has no re-entry guard and must
+' change no other register, so it is written in assembly.
+
+on vblank ScrollRow saving af, bc, hl
+
+u8 Offset = 0
+data Banner chars "    AMY STUDIO  -  LEAN VBLANK HOOK  -  ONLY THREE PUSHES    "
+
+sub start:
+  text screen
+  print at 5,2, "HOOK SAVES AF, BC, HL"
+  screen on
+  loop forever
+end sub
+
+sub ScrollRow:
+  asm {
+    ; set the VRAM address of row 10, then send 32 bytes of the banner
+    ld a,$40
+    out (VDP_CTRL_PORT),a
+    ld a,$59
+    out (VDP_CTRL_PORT),a
+    ld a,(amy(Offset))
+    inc a
+    and 15
+    ld (amy(Offset)),a
+    ld c,a
+    ld b,0
+    ld hl,amy(Banner)
+    add hl,bc
+    ld bc,$2000+VDP_DATA_PORT
+    otir
+  }
+end sub

@@ -18,7 +18,7 @@ const wantCatalog = args.includes("--catalog") || !args.includes("--docs");
 const wantDocs = args.includes("--docs") || !args.includes("--catalog");
 const jsonAt = args.indexOf("--json");
 
-const TOP_LEVEL = /^(?:const|u8|i8|u16|i16|u32|i32|bool|fixed|ufixed|fixed32|fp5|bcd|data|record|overlay|scene|sub|function|animation|timer|define|ifdef|ifndef|if\s+defined|project|cartridge|memory|bank\s+rom|tile\s+type|hitbox|asset|picture|include|state\s+machine|local)\b/i;
+const TOP_LEVEL = /^(?:const|u8|i8|u16|i16|u32|i32|bool|fixed|ufixed|fixed32|fp5|bcd|data|record|overlay|scene|sub|function|animation|timer|define|ifdef|ifndef|if\s+defined|project|cartridge|memory|bank\s+rom|tile\s+type|hitbox|asset|picture|include|state\s+machine|local|on\s+nmi|on\s+vblank\s+\w+\s+saving|controllers\s+(?:manual|automatic)|startup\s+(?:minimal|skip))\b/i;
 const CLOSERS = [
   [/^if\b.*\bthen\s*$/i, "end if"], [/^for\b/i, "next"], [/^while\b/i, "wend"], [/^do\b/i, "loop"],
   [/^select\s+case\b/i, "end select"], [/^with\b/i, "end with"], [/^sub\b/i, "end sub"], [/^function\b/i, "end function"],

@@ -1,4 +1,5 @@
 import { getEditorAdapter } from "./editor/editorAdapter.js";
+import { explainAssemblerError } from "./compiler/beginnerHints.js";
 import { previewColecoSoundEvents } from "./colecoSoundPreview.js?v=20260907-selection";
 import { buildPsgSoundAsm, convertSamplesToPsgSound, psgSoundToPreviewEvents } from "./wavToPsgSound.js";
 import { buildAdamBootDataPack, buildAdamBootDisk, buildAdamExpansionDataPack, buildAdamExpansionDisk, buildAdamNativeProgramDataPack, buildAdamNativeProgramDisk } from "./adamDiskImage.js?v=20261001-native-multiblock1";
@@ -1179,7 +1180,16 @@ export function bindStudioRuntimeEvents(ctx) {
         failedProject.incrementalBuildState = { ...(failedProject.incrementalBuildState || {}), failed: true };
         renderProjectFiles?.();
       }
-      setStatus(`Compile failed: ${String(e.message || e)}`);
+      // A word the Amy front end let through fails in the assembler on a
+      // generated line; show the Amy line and a beginner hint instead.
+      const failure = String(e.message || e);
+      let explained = null;
+      try {
+        explained = failedProject?.sourceText ? explainAssemblerError(failure, failedProject.sourceText) : null;
+      } catch {
+        explained = null;
+      }
+      setStatus(`Compile failed: ${explained ? explained.log : failure}`);
     }
   });
 

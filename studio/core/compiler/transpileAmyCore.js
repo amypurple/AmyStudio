@@ -4,7 +4,18 @@ import { createSampledVoiceHelpers } from "./sampledVoiceHelpers.js";
 import { lowerTimedQuanta } from "./timedQuantum.js";
 import { createRaycastHelpers } from "./raycastHelpers.js";
 import { createBoxListCollision } from "./boxListCollision.js";
+import {
+  scanMachineDeclarations,
+  machineCodeStatements,
+  handleMachineDeclaration,
+  handleMachineStatement,
+  MACHINE_STATEMENT_GATE
+} from "./machineStatementHelpers.js";
+import { checkMachineContract } from "./machineContract.js";
+import { createRawFormHelpers, markRawForms, parseRawMarker, unmarkRawText, RAW_STATEMENT } from "./rawFormHelpers.js";
+import { describeGuards, guardCommentLines } from "./guardReport.js";
 import { requiredUserRamStart } from "../project.js?v=20260804-compact-asm-comments";
+import { applyAmyDiagnostics, readQuietDirectives } from "./diagnostics.js";
 import {
   handleFujinetStatement as defaultHandleFujinetStatement,
   scanFujinetAppKeyDeclaration,
@@ -126,6 +137,16 @@ export function analyzeGlobalScratchClobbers(sourceText, stripComment = (line) =
 // generated code needs more runtime cells than predicted, compile once more
 // with user variables starting above them, so the two can never overlap.
 export function transpileAmyCore(sourceText, deps) {
+  // Diagnostics layer: `quiet`, `hints off` and `notes off` lines emit nothing
+  // and are blanked before the core sees them; afterwards every message gets
+  // its stable code, its voice and, for errors, a beginner hint.
+  const stripComment = typeof deps?.stripAmyInlineComment === "function" ? deps.stripAmyInlineComment : undefined;
+  const quietState = readQuietDirectives(sourceText, stripComment);
+  const result = transpileAmyCoreWithRuntimeCells(quietState.source, deps);
+  return applyAmyDiagnostics(sourceText, result, { stripComment, options: deps?.diagnosticOptions || {}, quietState });
+}
+
+function transpileAmyCoreWithRuntimeCells(sourceText, deps) {
   let result = transpileAmyCoreOnce(sourceText, deps);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!result || result.ok === false || typeof result.asmBody !== "string") break;
@@ -144,6 +165,9 @@ export function transpileAmyCore(sourceText, deps) {
     }
     result = transpileAmyCoreOnce(sourceText, { ...deps, minUserRamStart: needed });
   }
+  // Raw forms travel as a marker in the line's comment; diagnostics show the line without it.
+  if (result && typeof result.log === "string") result.log = unmarkRawText(result.log);
+  if (result && Array.isArray(result.warnings)) result.warnings = result.warnings.map(unmarkRawText);
   return result;
 }
 
@@ -204,6 +228,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     finalizeAmyTranspile,
     stripAmyInlineComment,
     buildContext = null,
+    guardComments: guardCommentsRequested = false,
     predefinedSymbols = [],
     semanticOptimizerOptions = {}
   } = deps;
@@ -1849,7 +1874,16 @@ function transpileAmyCoreOnce(sourceText, deps) {
   if (fixedDataNames.size && !["colecovision-cartridge", "colecovision-megacart"].includes(buildContext?.platform ?? "colecovision-cartridge")) {
     return { ok: false, asmBody: "", log: "DATA IN FIXED requires a ColecoVision cartridge or MegaCart fixed-bank source." };
   }
-  const lines = rewriteImmediateByteTempCoordinateUsesCore(dataPlacementLines, normalizeExpression);
+  // `raw <statement>`: the word and its clause move into a marker in the line's comment, so every
+  // scan and the main pass below see the ordinary statement. This is done after the lowering
+  // passes (they carry a raw line along untouched; conditional blocks and unreachable lines are
+  // already gone), so every marker written here reaches the main pass. A source without raw
+  // forms is left untouched.
+  const loweredLines = rewriteImmediateByteTempCoordinateUsesCore(dataPlacementLines, normalizeExpression);
+  const rawFormMarking = loweredLines.some((entry) => /\braw\s/i.test(entry))
+    ? markRawForms(loweredLines, stripAmyInlineComment)
+    : { lines: loweredLines, count: 0 };
+  const lines = rawFormMarking.lines;
   const fujinetCartridge = !!buildContext?.capabilities?.includes("fujinet-cartridge");
   const fujinetAppKeyConfig = scanFujinetAppKeyDeclaration(lines, stripAmyInlineComment);
   const inferredRoutineGraphicsModes = inferRoutineGraphicsModes(lines);
@@ -1919,6 +1953,13 @@ function transpileAmyCoreOnce(sourceText, deps) {
     return { ok: false, asmBody: "", log: "partial sprite upload is not allowed in a project using sprites flicker" };
   }
   const inferredMemoryCaps = inferAmyMemoryCapabilities(lines.join("\n"), sourceHintsTinySound);
+  // Machine-level declarations (own NMI handler, register-save list, manual
+  // controllers, start-up steps). Inactive for every source that uses none.
+  const machine = scanMachineDeclarations(lines.join("\n"));
+  // 'on nmi ... raw' with no reader of the $701F marker anywhere in the source:
+  // setting the marker would protect nothing, so statements are compiled in
+  // their plain OS7 form (see applyVdpRegisterGuardPolicy, finishVramGuardChunk).
+  const vdpMarkerUnread = Boolean(machine.rawNmi) && !machine.mentionsVdpGuardMarker;
   const sampledVoicePlatform = !buildContext?.platform || ["colecovision-cartridge", "colecovision-megacart"].includes(buildContext.platform);
   if (inferredMemoryCaps.needsPcm && buildContext?.platform && buildContext.platform !== "colecovision-cartridge"
     && !(inferredMemoryCaps.needsSampledVoice && sampledVoicePlatform)) {
@@ -1927,7 +1968,9 @@ function transpileAmyCoreOnce(sourceText, deps) {
   const tinySoundOnceEnabled = /^\s*play\s+song\s+[A-Za-z_][A-Za-z0-9_]*\s+once\s*(?:'.*)?$/im.test(lines.join("\n"));
   if ((inferredMemoryCaps.usesJoypadPressed1 || inferredMemoryCaps.usesJoypadPressed2
       || inferredMemoryCaps.usesJoypadReleased1 || inferredMemoryCaps.usesJoypadReleased2)
-      && !inferredMemoryCaps.usesWaitVblank) {
+      && !inferredMemoryCaps.usesWaitVblank
+      // With manual controllers or an owned NMI the edges are latched by the poll itself.
+      && !(machine.controllersManual || machine.rawNmi)) {
     return { ok: false, asmBody: "", log: "joypad edge input requires wait in the frame loop" };
   }
   const hasExternalAsmInclude = lines.some((candidateRaw) => /^include\s+asm\s+"/i.test(stripAmyInlineComment(candidateRaw).trim()));
@@ -2086,6 +2129,10 @@ function transpileAmyCoreOnce(sourceText, deps) {
     return megaCartCurrentBankLabel;
   }
   let onFrameHook = null;
+  let rawNmiHook = null;
+  let machineLexicalNmi = "unknown";
+  let machineLexicalProc = null;
+  const machineStatementSites = [];
   let sawExplicitRestore = false;
   let nextBoolBit = 8;
   let boolPackCount = 0;
@@ -2192,12 +2239,24 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let formatDataByteLiteral = null;
   let expandDataValueToken = null;
   let flushDataBlock = null;
+  // `beep` is a statement only when the program has not used the name itself.
+  // Next to the OS7 sound engine it would be silenced within one frame, so
+  // that combination is refused with the line that brought the engine in.
+  const beepContext = (() => {
+    const stripped = lines.map((candidate) => stripAmyInlineComment(candidate).trim());
+    const ownsName = stripped.some((text) => /^(?:sub|function)\s+beep\b/i.test(text) || /^beep\s*:/i.test(text)
+      || /^(?:local\s+)?(?:u8|i8|u16|i16|u32|i32|bool|boolean|fixed|ufixed|const|data)\s+(?:[^'\n]*,\s*)?beep\b/i.test(text));
+    if (ownsName) return { enabled: false };
+    const os7 = stripped.findIndex((text) => /^(?:if\b.*\bthen\s+)?(?:set\s+sound\s+table|play\s+sounds?|play\s+song)\b/i.test(text));
+    return { enabled: true, os7SoundLine: os7 >= 0 ? os7 + 1 : 0, os7SoundText: os7 >= 0 ? stripped[os7].replace(/^if\b.*\bthen\s+/i, "") : "" };
+  })();
   const compilerWarnings = [];
   if (inferredMemoryCaps.needsPcm && lines.some((line) =>
     /(?:^|\bthen\s+|\belse\s+)\s*(?:wait\s+(?:key\b|[^'\r\n]*\bor\s+press\b)|pause\s+until\s+press\b|choose\s+(?:menu|keypad)\b)/i.test(line))) {
     compilerWarnings.push("PCM advances during wait and wait N frames with NMI enabled. Input, pause and menu waits can pause the sample.");
   }
   const compilerWarningSet = new Set();
+  const compilerNotes = [];
   let vdpR1ModifierContexts = [];
   let knownVdpR1Value = null;
   let lastAuthoritativeR1Baseline = null;
@@ -2212,6 +2271,11 @@ function transpileAmyCoreOnce(sourceText, deps) {
   // in that case links no guard at all; one guarded site emits AMY_VDP_REG_GUARD, which makes the
   // runtime link the guarded AMY_VDP_WRITE_REG for every helper.
   let vdpRegisterGuardDeclared = false;
+  // Source lines compiled with the $701F guard (for the machine-level note).
+  const vdpGuardedSourceLines = [];
+  const noteVdpGuardedLine = (number = activeSourceLineNumber + 1) => {
+    if (!vdpGuardedSourceLines.includes(number)) vdpGuardedSourceLines.push(number);
+  };
   const VDP_REGISTER_STATEMENT_CALL = /^\s*(?:call|jp)\s+(?:AMY_VDP_WRITE_REG|AMY_SCREEN_ON_NMI|AMY_ENABLE_NMI|AMY_SCREEN_ON_NO_NMI|AMY_SCREEN_OFF_NO_NMI|AMY_DISABLE_NMI|AMY_SET_SPRITES(?:8X8|16X16|_SIMPLE|_DOUBLE))\b/;
   // Start-up prefix: the cartridge starts with the VDP interrupt disabled (OS7 MODE_1 leaves
   // R1 = $80). It stays disabled through the first lines of the entry code as long as each line is
@@ -2223,17 +2287,28 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let startupNmiOff = !startupStartIsCalled;
   let startupLoopDepth = 0;
   let startupNmiOffAtLine = false;
-  const STARTUP_DECLARATION = /^(?:project|memory|cartridge|const|data|record|end\s+record|type|local|u8|i8|u16|i16|u32|i32|bcd|bool|fixed|ufixed|fx16|string|on\s+(?:vblank|frame)\s+[A-Za-z_]\w*)\b/i;
+  const STARTUP_DECLARATION = /^(?:project|memory|cartridge|const|data|record|end\s+record|type|local|u8|i8|u16|i16|u32|i32|bcd|bool|boolean|fixed|ufixed|fixed32|fx16|fp5|float|string|asset\s+[A-Za-z_]\w*\s+from|on\s+(?:vblank|frame)\s+[A-Za-z_]\w*|on\s+nmi\s+[A-Za-z_]\w*\s+raw|controllers\s+(?:manual|automatic)|startup\s+(?:minimal|skip)|timer\s+[A-Za-z_]\w*\s+(?:every|after)|bank\s+rom\s+\d+)\b/i;
   const STARTUP_SAFE_STATEMENT = new RegExp(`^(?:${[
     "text\\s+screen", "tile\\s+screen(?:\\s+shared)?", "mode\\s+2\\s+screen", "picture\\s+screen", "multicolor\\s+screen",
     "bitmap\\s+screen(?:\\s+color\\s+[^()]+)?", "graphics\\s+[^()]+", "backdrop\\s+[^()]+", "print\\s+[^()]+", "cls(?:\\s+with\\s+[^()]+)?",
-    "load\\s+default\\s+ascii", "set\\s+text\\s+colors\\s+[^()]+", "define\\s+(?:chars|colors)\\s+[^()]+",
+    "load\\s+default\\s+ascii", "set\\s+text\\s+colors\\s+[^()]+", "set\\s+sound\\s+table\\s+[A-Za-z_]\\w*(?:\\s+areas\\s+[A-Za-z0-9_$]+)?", "define\\s+(?:chars|colors)\\s+[^()]+",
     "sprites\\s+(?:8x8|16x16|simple|double)", "display\\s+(?:on|off)(?:\\s+quiet)?", "screen\\s+off", "nmi\\s+off",
     "screen\\s+on\\s+no\\s+nmi", "put\\s+[^()]+", "fill\\s+[^()]+", "copy\\s+[^()]+", "clear\\s+sprites", "set\\s+sprite\\s+[^()]+",
-    "update\\s+sprites", "[A-Za-z_]\\w*(?:\\[[^\\]()]*\\])?\\s*[-+*/]?=\\s*[^()]+", "if\\s+[^()]+\\s+then", "elseif\\s+[^()]+\\s+then", "else", "end\\s+if"
+    "update\\s+sprites", "vdp\\s+register\\s+[02-7]\\s*=\\s*[^()]+", "poll\\s+vdp\\s+status(?:\\s+into\\s+[A-Za-z_]\\w*)?", "[A-Za-z_]\\w*(?:\\[[^\\]()]*\\])?\\s*[-+*/]?=\\s*[^()]+", "if\\s+[^()]+\\s+then", "elseif\\s+[^()]+\\s+then", "else", "end\\s+if"
   ].join("|")})$`, "i");
+  // Variables of a record type or of a type alias: `Enemy Foes[8]`, `Point P`.
+  const startupUserTypeNames = new Set();
+  for (const entry of lines) {
+    const declared = stripAmyInlineComment(entry).trim().match(/^(?:record\s+([A-Za-z_]\w*)\s*:?|define\s+([A-Za-z_]\w*)\s+as\s+[A-Za-z_]\w*)$/i);
+    if (declared) startupUserTypeNames.add(lowerName(declared[1] || declared[2]));
+  }
+  const startupUserTypeDeclaration = (statement) => {
+    const match = statement.match(/^([A-Za-z_]\w*)\s+[A-Za-z_]\w*(?:\[[^\]()]*\])*(?:\s*,\s*[A-Za-z_]\w*(?:\[[^\]()]*\])*)*$/);
+    return Boolean(match) && startupUserTypeNames.has(lowerName(match[1]));
+  };
   function startupLineIsSafe(statement) {
     return STARTUP_DECLARATION.test(statement)
+      || startupUserTypeDeclaration(statement)
       || STARTUP_SAFE_STATEMENT.test(statement)
       || startupSafeRoutines.has(lowerName(statement.match(/^(?:call\s+|gosub\s+)?([A-Za-z_]\w*)$/i)?.[1] || ""));
   }
@@ -2284,7 +2359,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     // provably safe ends the prefix.
     if (!startupInEntry()) return;
     if (/^(?:sub|function)\b/i.test(statement)) return;
-    if (STARTUP_DECLARATION.test(statement)) return;
+    if (STARTUP_DECLARATION.test(statement) || startupUserTypeDeclaration(statement)) return;
     const loopOpen = /^(?:for\s+[^()]+|while\s+[^()]+)$/i;
     const loopClose = /^(?:next(?:\s+[A-Za-z_]\w*)?|wend|end\s+while)$/i;
     if (loopOpen.test(statement)) {
@@ -2308,20 +2383,31 @@ function transpileAmyCoreOnce(sourceText, deps) {
     if (startupSafeRoutines.has(lowerName(statement.match(/^(?:call\s+|gosub\s+)?([A-Za-z_]\w*)$/i)?.[1] || ""))) return;
     startupNmiOff = false;
   }
+  // Raw forms and `guard off` regions: the programmer owns the window, so every statement there
+  // is compiled as if NMI were known to be off (no wrapper, no marker, plain register writes).
+  let rawFormNow = null;            // { mode: "fast" | "paced" | "after", after, explicit } for this line
+  let rawFormChunk = null;          // the same, for the lines this statement emitted
+  let rawFormError = null;
+  let rawFormHandledSpecially = false;
+  let guardOffDefault = false;      // `guard off` outside any routine: until `guard on`, routines included
+  let guardOffRoutine = false;      // `guard off` inside a routine: until `guard on` or the routine's end
+  let rawFormsSeen = 0;
+  let pcmManualDeclared = false;
   function nmiKnownOffNow() {
-    return nmiExplicitlyOff || (knownVdpR1Value !== null && (knownVdpR1Value & 0x20) === 0) || startupNmiOffAtLine;
+    return rawFormNow !== null || guardOffRoutine || nmiExplicitlyOff || (knownVdpR1Value !== null && (knownVdpR1Value & 0x20) === 0) || startupNmiOffAtLine;
   }
   function applyVdpRegisterGuardPolicy(statementLines, nmiKnownOff) {
     if (!Array.isArray(statementLines) || !statementLines.some((entry) => VDP_REGISTER_STATEMENT_CALL.test(String(entry)))) {
       return statementLines;
     }
     const nativeEosOnly = !!buildContext?.capabilities?.includes("eos") && !buildContext.capabilities.includes("os7");
-    if (nmiKnownOff || nativeEosOnly) {
+    if (nmiKnownOff || nativeEosOnly || vdpMarkerUnread) {
       return statementLines.map((entry) => String(entry).replace(/^(\s*(?:call|jp)\s+)AMY_VDP_WRITE_REG\b/, "$1WRITE_REGISTER"));
     }
     // The two statements that turn NMI on must not be guarded when it is off (a pending VBlank has
     // to fire right after the write). Their _ANY forms test the R1 shadow at run time.
     const guardedLines = statementLines.map((entry) => String(entry).replace(/^(\s*(?:call|jp)\s+)(AMY_SCREEN_ON_NMI|AMY_ENABLE_NMI)\s*$/, "$1$2_ANY"));
+    noteVdpGuardedLine();
     // `nmi on` alone never needs the guarded writer: AMY_ENABLE_NMI_ANY writes nothing when NMI is on.
     const needsGuardedWriter = statementLines.some((entry) => VDP_REGISTER_STATEMENT_CALL.test(String(entry)) && !/\bAMY_ENABLE_NMI\s*$/.test(String(entry)));
     if (needsGuardedWriter && !vdpRegisterGuardDeclared) {
@@ -2348,11 +2434,44 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let vramGuardChunkStart = 0;
   let vramGuardChunkStatement = null;
   let vramGuardChunkNmiKnownOff = true;
+  // Guard report: what each statement was given, recorded after its guards are settled. The
+  // listing comments are added only when the build asks for them.
+  const guardReportEntries = [];
+  let vramGuardChunkLine = 0;
   function finishVramGuardChunk() {
+    const statement = vramGuardChunkStatement;
+    const start = vramGuardChunkStart;
+    const lineNumber = vramGuardChunkLine;
+    settleVramGuardChunk();
+    if (!statement || start >= body.length) return;
+    const guards = describeGuards(body.slice(start), statement);
+    if (!guards.length) return;
+    guardReportEntries.push({ line: lineNumber, statement, guards });
+    if (guardCommentsRequested) {
+      body.splice(start, 0, ...guardCommentLines(lineNumber, statement, guards));
+      vramGuardChunkStart = body.length;
+    }
+  }
+  function settleVramGuardChunk() {
     const statement = vramGuardChunkStatement;
     const start = vramGuardChunkStart;
     vramGuardChunkStatement = null;
     vramGuardChunkStart = body.length;
+    if (rawFormChunk) {
+      const form = rawFormChunk;
+      const special = rawFormHandledSpecially;
+      rawFormChunk = null;
+      rawFormHandledSpecially = false;
+      if (!special && statement) {
+        const rewritten = rawForms.rewriteChunk(body.slice(start), form);
+        const written = statement.replace(/^((?:if\b.*?\bthen|else)\s+)?/i, "$1raw ");
+        if (rewritten.error && form.explicit) rawFormError = `${rewritten.error}: ${written}`;
+        else if (!rewritten.effective && form.explicit) rawFormError = `raw has no unguarded form for this statement: ${written}`;
+        else if (!rewritten.error) body.splice(start, body.length - start, ...rewritten.lines);
+        vramGuardChunkStart = body.length;
+      }
+      return;
+    }
     if (!statement || vramGuardChunkNmiKnownOff || start >= body.length) return;
     if (!!buildContext?.capabilities?.includes("eos") && !buildContext.capabilities.includes("os7")) return;
     if (!VRAM_GUARDED_STATEMENT.test(statement)) return;
@@ -2371,12 +2490,15 @@ function transpileAmyCoreOnce(sourceText, deps) {
       if (!straightLine) return;
       rewritten = ["    call AMY_VRAM_BEGIN", ...chunk, "    call AMY_VRAM_END"];
     } else {
+      // Owned NMI handler that never looks at the marker: the plain OS7 calls stay.
+      if (vdpMarkerUnread) return;
       rewritten = chunk.map((entry) => {
         const call = callTarget(entry);
         return call && VRAM_GUARDED_ENTRY.has(call[2]) ? `${call[1]}call ${VRAM_GUARDED_ENTRY.get(call[2])}` : entry;
       });
     }
     body.splice(start, chunk.length, ...rewritten);
+    if (rewritten.some((entry, index) => entry !== chunk[index]) || rewritten.length !== chunk.length) noteVdpGuardedLine(vramGuardChunkLine);
     vramGuardChunkStart = body.length;
   }
 
@@ -2389,7 +2511,21 @@ function transpileAmyCoreOnce(sourceText, deps) {
     }
     return result;
   };
-  const compileDisplayGraphicsSpriteGuarded = withVdpRegisterGuardPolicy(handleDisplayGraphicsSpriteStatement);
+  // Mode statements (`text screen`, `tile screen`, `mode 2 screen`, `picture screen`,
+  // `bitmap screen`, `multicolor screen`, `graphics mode 1 text`) write up to eight registers
+  // through OS7 and fill tables, and every one of them leaves the VDP interrupt off (R1 = $82 or
+  // $8A). Where the interrupt may be on when the statement starts, it is turned off first with
+  // one guarded register write; the rest of the statement then runs as it does in start-up code.
+  const compileDisplayGraphicsSpriteStatementBase = (statementArgs) => {
+    const result = handleDisplayGraphicsSpriteStatement(statementArgs);
+    if (!result?.handled || !result.ok || !result.lines) return result;
+    const classification = classifyVdpR1SemanticStatement(String(statementArgs?.line || "").trim());
+    if (classification?.kind !== "authoritative" || classification.label === "coleco options") return result;
+    if (nmiKnownOffNow() || vdpMarkerUnread) return result;
+    if (!!buildContext?.capabilities?.includes("eos") && !buildContext.capabilities.includes("os7")) return result;
+    return { ...result, lines: ["    call AMY_DISABLE_NMI", ...result.lines] };
+  };
+  const compileDisplayGraphicsSpriteGuarded = withVdpRegisterGuardPolicy(compileDisplayGraphicsSpriteStatementBase);
   const compileVramTextGuarded = withVdpRegisterGuardPolicy(handleVramTextStatement);
 
   function addCompilerWarning(message) {
@@ -2976,6 +3112,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
   } = createProcHelpers({
     body,
     inferredMemoryCaps,
+    startupSkip: machine.startupSkip,
+    ownedNmi: Boolean(machine.rawNmi),
     hasRuntimeRamDeclarationsRef: {
       get: () => hasRuntimeRamDeclarations
     },
@@ -5475,6 +5613,38 @@ function transpileAmyCoreOnce(sourceText, deps) {
     return null;
   }
 
+  function compileMachineStatement(statementLine, statementRawLine, lineNumber) {
+    const result = handleMachineStatement({
+      line: statementLine,
+      rawLine: statementRawLine,
+      emitLoadInt8ValueInto,
+      emitStoreInt8FromA,
+      tryEvaluateCompileTimeNumericExpression,
+      hasBackdropShadow: Boolean(inferredMemoryCaps.needsBackdropShadow),
+      preserveIndexRegisters: Boolean(currentProc && (() => {
+        const frame = procFrames.get(currentProc);
+        return frame && (frame.usesIxFrame || frame.usesIxAlias || frame.size > 0);
+      })()),
+      supportsColecoBios: !buildContext || buildContext.capabilities?.includes("os7"),
+      guardRegisterWrite: !nmiKnownOffNow() && !vdpMarkerUnread,
+      makeLabel: (tag) => makeGeneratedLabel(tag)
+    });
+    if (!result.handled || !result.ok) return result;
+    if (result.guarded) result.lines = applyVdpRegisterGuardPolicy(result.lines, false);
+    const nmiKnownOff = knownVdpR1Value !== null && (knownVdpR1Value & 0x20) === 0;
+    machineStatementSites.push({ kind: result.kind, line: lineNumber, nmiKnownOff, lexicalNmi: machineLexicalNmi, proc: currentProc || null });
+    if (result.kind === "vdp-register" && result.register === 1) {
+      // The straight-line R1 tracker must not keep a value this write replaced.
+      flushBufferedVdpR1PureModifiers();
+      resetVdpR1SemanticTracking();
+      if (result.constantValue !== null) knownVdpR1Value = result.constantValue;
+      // An explicit 'nmi off' batch ends here unless this write provably keeps the interrupt off.
+      if (result.constantValue === null || (result.constantValue & 0x20)) nmiExplicitlyOff = false;
+      machineLexicalNmi = result.constantValue === null ? "unknown" : (result.constantValue & 0x20) ? "on" : "off";
+    }
+    return result;
+  }
+
   function compileFujinetStatement(statementLine, statementRawLine) {
     return handleFujinetStatement({
       line: statementLine,
@@ -5500,6 +5670,21 @@ function transpileAmyCoreOnce(sourceText, deps) {
     });
   }
 
+  const rawForms = createRawFormHelpers({
+    constantValue: tryEvaluateCompileTimeNumericExpression,
+    loadVramAddressIntoDE: (token) => emitLoadVramAddressIntoDE(token),
+    loadVramAddressIntoHL: (token) => emitLoadVramAddressIntoHL(token),
+    loadSourceAddressIntoHL: (token) => emitLoadSourceAddressIntoHL(token),
+    loadCountIntoBC: (token) => emitLoadCountIntoBC(token),
+    loadCountIntoDE: (token) => emitLoadCountIntoDE(token),
+    loadByteIntoA: (token) => emitLoadInt8ValueInto("a", token),
+    storeByteFromA: (token) => emitStoreInt8FromA(token),
+    valueType: (token) => resolveValueType(token),
+    splitArgs: (text) => (typeof splitTopLevelArgs === "function" ? splitTopLevelArgs(text) : []),
+    makeLabel: makeGeneratedLabel,
+    normalizeExpression,
+    getRuntimeInfo
+  });
   const scroll = createScrollHelpers({
     reserveRam,
     constantValue: tryEvaluateCompileTimeNumericExpression,
@@ -5532,6 +5717,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
   for (let sourceLineNumber = 0; sourceLineNumber < lines.length; sourceLineNumber += 1) {
     activeSourceLineNumber = sourceLineNumber;
     finishVramGuardChunk();
+    if (rawFormError) return { ok: false, asmBody: "", log: `Line ${sourceLineNumber}: ${rawFormError}` };
+    rawFormNow = null;
     const overlayDefinition = overlayDefinitions.get(sourceLineNumber);
     if (overlayDefinition) {
       if (currentProc || currentFunction) {
@@ -5564,6 +5751,59 @@ function transpileAmyCoreOnce(sourceText, deps) {
       body.push(`; @amy-source-line ${internalSourceMarker[1]}`);
       continue;
     }
+    // `guard off` ... `guard on`: a compile-time region, no code. Inside a routine it ends with the
+    // routine; outside any routine it is the default for everything below, routines included.
+    if (/^guard\s+(?:on|off)$/i.test(line) && !inAsm && !inData) {
+      const off = /off$/i.test(line);
+      if (currentProc || currentFunction) guardOffRoutine = off;
+      else { guardOffDefault = off; guardOffRoutine = off; }
+      continue;
+    }
+    if (/^(?:sub|function)\b/i.test(line) || /^end\s+(?:sub|function)$/i.test(line)) guardOffRoutine = guardOffDefault;
+    // `pcm manual`: `wait` no longer pumps the playing clip; the program calls `pump pcm`.
+    if (/^pcm\s+manual$/i.test(line) && !inAsm && !inData) {
+      if (currentProc || currentFunction) return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: pcm manual is a declaration; write it at top level: ${rawLine}` };
+      if (!pcmManualDeclared) { pcmManualDeclared = true; declarations.push("AMY_PCM_MANUAL EQU 1"); }
+      continue;
+    }
+    // `pump pcm N`: play up to N byte pairs of the current clip now, ending early at the next
+    // VBlank NMI or at the end of the clip. No NO_NMI test: it works inside the VBlank hook and
+    // with NMI off. NMI_FLAG is cleared for the burst and merged back.
+    {
+      const pump = !inAsm && !inData && /^pump\s+pcm(?:\s+(.+))?$/i.exec(line);
+      if (pump) {
+        if (buildContext?.platform && buildContext.platform !== "colecovision-cartridge") {
+          return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: PCM requires a standalone ColecoVision cartridge: ${rawLine}` };
+        }
+        if (!pump[1]) {
+          return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: pump pcm needs a count of byte pairs from 1 to 255 (894 cycles each). Pumping until the next frame is what wait does without pcm manual: ${rawLine}` };
+        }
+        const pairs = tryEvaluateCompileTimeNumericExpression(pump[1]);
+        const loadPairs = Number.isInteger(pairs) ? null : emitLoadInt8ValueInto("a", pump[1]);
+        if (Number.isInteger(pairs) ? (pairs < 1 || pairs > 255) : !loadPairs) {
+          return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: pump pcm takes a count of byte pairs from 1 to 255: ${rawLine}` };
+        }
+        const done = makeGeneratedLabel("PumpPcmDone");
+        const back = makeGeneratedLabel("PumpPcmBack");
+        body.push(
+          ...(loadPairs ? [...loadPairs, "    ld b,a"] : []),
+          "    ld de,(AMY_PCM_REMAINING)", "    ld a,d", "    or e", `    jr z,${done}`,
+          "    ld hl,NMI_FLAG", "    ld a,(hl)", "    ld (hl),0", "    push af",
+          `    ld hl,${back}`, "    push hl", "    push ix",
+          loadPairs ? "    ld ixl,b" : `    ld ixl,${pairs}`,
+          "    ld hl,(AMY_PCM_POINTER)", "    jp AMY_PCM_PAIR",
+          `${back}:`, "    pop af", "    ld hl,NMI_FLAG", "    or (hl)", "    ld (hl),a", `${done}:`
+        );
+        continue;
+      }
+    }
+    {
+      const marked = parseRawMarker(rawLine);
+      if (marked) rawFormsSeen += 1;
+      rawFormNow = marked
+        || (guardOffRoutine && !inAsm && RAW_STATEMENT.test(line.replace(/^(?:if\b.*?\bthen|else)\s+/i, "")) ? { mode: "paced", after: "", explicit: false } : null);
+      rawFormChunk = rawFormNow;
+    }
     // State before this line: the line that ends the start-up prefix still runs with NMI off.
     startupNmiOffAtLine = startupNmiOff && startupLoopDepth === 0 && startupInEntry();
     trackStartupNmiPrefix(line, sourceLineNumber);
@@ -5584,6 +5824,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     // `sub` or `function`, which may be called with NMI on.
     if (/^(?:sub|function)\b/i.test(line) || /^end\s+(?:sub|function)$/i.test(line)) nmiExplicitlyOff = false;
     vramGuardChunkStatement = line;
+    vramGuardChunkLine = sourceLineNumber + 1;
     vramGuardChunkNmiKnownOff = nmiKnownOffNow();
     if (fujinetCartridge) {
       const hazard = findFujinetCartridgeHazard(line);
@@ -5620,6 +5861,23 @@ function transpileAmyCoreOnce(sourceText, deps) {
     }
 
     const currentVdpR1Classification = classifyVdpR1SemanticStatement(line);
+    // Lexical view of the VDP interrupt inside one routine, for the note about
+    // on-demand services. "unknown" until a statement of the routine says.
+    if ((currentProc || null) !== machineLexicalProc) {
+      machineLexicalProc = currentProc || null;
+      machineLexicalNmi = "unknown";
+    }
+    if (currentVdpR1Classification) {
+      const label = currentVdpR1Classification.label;
+      if (label === "nmi off" || label === "screen off" || label === "screen on no nmi") {
+        machineLexicalNmi = "off";
+        } else if (label === "nmi on" || label === "screen on" || label === "coleco options") {
+        machineLexicalNmi = "on";
+        } else if (currentVdpR1Classification.kind === "authoritative") {
+        // Screen-mode statements leave the display blank and the interrupt off.
+        machineLexicalNmi = "off";
+        }
+    }
     if (line && (!currentVdpR1Classification ||
         (currentVdpR1Classification.kind === "modifier" &&
          !isBufferableVdpR1PureModifier(currentVdpR1Classification)))) {
@@ -5628,6 +5886,34 @@ function transpileAmyCoreOnce(sourceText, deps) {
       flushBufferedVdpR1PureModifiers();
     }
     {
+      const machineDeclaration = handleMachineDeclaration({ line, rawLine, insideRoutine: Boolean(currentProc || currentFunction) });
+      if (machineDeclaration.handled) {
+        if (!machineDeclaration.ok) return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: ${machineDeclaration.log}` };
+        if (nativeEosWithoutNmi) {
+          return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: '${rawLine.trim()}' needs the OS7 cartridge runtime and is not available on native EOS.` };
+        }
+        if (machineDeclaration.kind === "hook-saving") {
+          if (onFrameHook && lowerName(onFrameHook.name) !== lowerName(machineDeclaration.name)) {
+            return { ok: false, asmBody: "", log: `Only one on vblank hook is supported. Existing hook: ${onFrameHook.name}; offending line: ${rawLine}` };
+          }
+          onFrameHook = {
+            name: machineDeclaration.name,
+            asmLabel: ensureProcAsmSymbol(machineDeclaration.name),
+            saving: machineDeclaration.registers,
+            line: sourceLineNumber + 1
+          };
+        } else if (machineDeclaration.kind === "raw-nmi") {
+          if (rawNmiHook && lowerName(rawNmiHook.name) !== lowerName(machineDeclaration.name)) {
+            return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: only one 'on nmi ... raw' handler can own the NMI vector. Existing handler: ${rawNmiHook.name}.` };
+          }
+          rawNmiHook = {
+            name: machineDeclaration.name,
+            asmLabel: ensureProcAsmSymbol(machineDeclaration.name),
+            line: sourceLineNumber + 1
+          };
+        }
+        continue;
+      }
       const removedOnFrame = line.match(/^on\s+frame\s+([A-Za-z_][A-Za-z0-9_]*)$/i);
       if (removedOnFrame) {
         return { ok: false, asmBody: "", log: `'${rawLine.trim()}' was removed at top level; use 'on vblank ${removedOnFrame[1]}'` };
@@ -6515,13 +6801,28 @@ function transpileAmyCoreOnce(sourceText, deps) {
         continue;
       }
 
-      const raycastStmt = raycast.compile(line, rawLine, currentGraphicsMode, nmiKnownOffNow());
+      if (MACHINE_STATEMENT_GATE.test(line)) {
+        const machineStmt = compileMachineStatement(line, rawLine, sourceLineNumber + 1);
+        if (!machineStmt.ok) return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: ${machineStmt.log}` };
+        body.push(...machineStmt.lines);
+        continue;
+      }
+      if (rawFormNow && !inAsm) {
+        const special = rawForms.compileSpecial(line, rawLine, rawFormNow);
+        if (special.handled) {
+          if (!special.ok) return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: ${special.log}` };
+          body.push(...special.lines);
+          rawFormHandledSpecially = true;
+          continue;
+        }
+      }
+      const raycastStmt = raycast.compile(line, rawLine, currentGraphicsMode, nmiKnownOffNow(), rawFormNow);
       if (raycastStmt.handled) {
         if (!raycastStmt.ok) return { ok: false, asmBody: "", log: raycastStmt.log };
         body.push(...raycastStmt.lines);
         continue;
       }
-      const scrollStmt = scroll.compile(line, rawLine, nmiKnownOffNow());
+      const scrollStmt = scroll.compile(line, rawLine, nmiKnownOffNow(), rawFormNow);
       if (scrollStmt.handled) {
         if (!scrollStmt.ok) return { ok: false, asmBody: "", log: scrollStmt.log };
         body.push(...scrollStmt.lines);
@@ -6658,7 +6959,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
         resolveAddressSymbol,
         emitLoadSourceAddressIntoHL,
         emitStoreInt8FromA,
-        tinySoundOnceEnabled
+        tinySoundOnceEnabled,
+        beepContext
       });
       if (soundSpinnerStmt.handled) {
         if (!soundSpinnerStmt.ok) return { ok: false, asmBody: "", log: soundSpinnerStmt.log };
@@ -7021,6 +7323,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
       makeGeneratedLabel,
       formatIxOffset,
       compileFujinetStatement,
+      compileMachineStatement: (inlineLine, inlineRawLine) => compileMachineStatement(inlineLine, inlineRawLine, activeSourceLineNumber + 1),
       compileDisplayGraphicsSpriteStatement: (inlineLine, inlineRawLine) => compileDisplayGraphicsSpriteGuarded({
         line: inlineLine,
         rawLine: inlineRawLine,
@@ -7151,7 +7454,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
           resolveAddressSymbol,
           emitLoadSourceAddressIntoHL,
           emitStoreInt8FromA,
-          tinySoundOnceEnabled
+          tinySoundOnceEnabled,
+          beepContext
         });
       }
     });
@@ -7779,13 +8083,50 @@ function transpileAmyCoreOnce(sourceText, deps) {
     addCompilerWarning(warning);
   }
 
+  if (machine.active || machine.usesReadVdpStatus || rawNmiHook || onFrameHook?.saving || inferredMemoryCaps.needsControllers) {
+    let machineAnalysis = null;
+    const subDeclarationLines = new Map();
+    for (const candidateRaw of lines) {
+      const candidate = stripAmyInlineComment(candidateRaw).trim();
+      const match = candidate.match(/^sub\s+([A-Za-z_][A-Za-z0-9_]*)\b(.*)$/i);
+      if (match && !subDeclarationLines.has(lowerName(match[1]))) subDeclarationLines.set(lowerName(match[1]), candidate);
+    }
+    const contract = checkMachineContract({
+      machine,
+      codeLines: machineCodeStatements(lines.join("\n")),
+      caps: inferredMemoryCaps,
+      onFrameHook,
+      rawNmiHook,
+      hasScenes: sceneParsing.scenes.length > 0,
+      timerCount: amyTimers ? amyTimers.size : 0,
+      procFrames,
+      subDeclarationLines,
+      analysis: () => (machineAnalysis ||= analyzeStaticAbiEligibility(lines, { resolveInclude: resolveStaticAbiInclude })),
+      sites: machineStatementSites,
+      guardedLines: vdpGuardedSourceLines,
+      userRamBytes: Math.max(0, nextRamAddress - (ramLayout?.userRamStart ?? nextRamAddress)),
+      hasTitleScreen: Boolean(cartridgeMeta)
+    });
+    if (!contract.ok) return { ok: false, asmBody: "", log: contract.log };
+    for (const warning of contract.warnings) addCompilerWarning(warning);
+    for (const note of contract.notes) if (!compilerNotes.includes(note)) compilerNotes.push(note);
+  }
+
+  if (rawFormError) return { ok: false, asmBody: "", log: rawFormError };
+  if (rawFormsSeen !== rawFormMarking.count) {
+    return { ok: false, asmBody: "", log: `Internal error: ${rawFormMarking.count} raw statement(s) were written and ${rawFormsSeen} reached the compiler. A raw form is not supported inside this construct.` };
+  }
   const scrollError = scroll.finish();
   if (scrollError) return { ok: false, asmBody: "", log: scrollError };
   const raycastError = raycast.finish();
   if (raycastError) return { ok: false, asmBody: "", log: raycastError };
   sampledVoice.finish();
   boxListCollision.finish();
-  return finalizeAmyTranspile({
+  // The raw routines go to the ordinary ROM data pool. The fixed-data section must end below
+  // $C000 (it is the MegaCart fixed window), which a large 32K program cannot promise; only a
+  // MegaCart build needs them there.
+  rawForms.finish([...body, ...romData, ...fixedRomData], buildContext?.platform === "colecovision-megacart" ? fixedRomData : romData);
+  const finalized = finalizeAmyTranspile({
     state: {
       inAsm,
       whileStack,
@@ -7839,6 +8180,14 @@ function transpileAmyCoreOnce(sourceText, deps) {
       fp5FriendlyFirstIntName,
       fp5FriendlyDotName,
       fp5FriendlyLastFracName,
+      compilerNotes,
+      machineRuntime: (machine.active || rawNmiHook || onFrameHook?.saving) ? {
+        rawNmi: rawNmiHook ? { name: rawNmiHook.name, asmLabel: rawNmiHook.asmLabel } : null,
+        hookSaving: onFrameHook?.saving ? [...onFrameHook.saving] : null,
+        controllersManual: machine.controllersManual,
+        vdpMarkerUnread,
+        startupSkip: [...machine.startupSkip]
+      } : null,
       activeSourceText: conditionalPrepass.lines.join("\n")
     },
     helpers: {
@@ -7864,4 +8213,6 @@ function transpileAmyCoreOnce(sourceText, deps) {
       optimizeRepeatedBitTestLoads
     }
   });
+  if (finalized && finalized.ok !== false) finalized.guardReport = guardReportEntries;
+  return finalized;
 }

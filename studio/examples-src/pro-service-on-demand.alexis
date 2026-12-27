@@ -1,0 +1,46 @@
+project "PRO SERVICE ON DEMAND"
+memory "colecovision_legacy_sdcc"
+
+' Machine level: the VDP interrupt is never turned on, yet the tune plays, a
+' timer runs and the joystick answers, because the program runs the standard
+' services itself with 'service vblank', once per picture, after its own
+' time-critical work.
+
+u8 Beats = 0
+u8 X = 15
+timer Beat every 30 ticks
+
+sub start:
+  text screen
+  print at 3,2, "SERVICES WHEN I SAY SO"
+  print at 3,20, "LEFT/RIGHT MOVE THE STAR"
+  set sound table DemoSoundTable areas 2
+  play sound 1
+  start timer Beat
+  screen on no nmi
+  do
+    wait                      ' with the interrupt off, wait polls the VDP itself
+    ' ... time-critical work would go here, undisturbed ...
+    put char 32 at X,10
+    if joypad(1).left then
+      if X > 2 then X = X - 1
+    end if
+    if joypad(1).right then
+      if X < 29 then X = X + 1
+    end if
+    put char 42 at X,10
+    if timer Beat then
+      Beats = Beats + 1
+      print at 3,14, "BEATS ", Beats
+    end if
+    service vblank            ' controllers, timers, music and sound: one tick
+  loop
+end sub
+
+asm {
+DemoSoundTable:
+    dw DemoLead,$702B
+DemoLead:
+    db $40,$AC,$41,15, $40,$53,$41,15, $40,$1D,$41,15, $40,$D6,$40,30
+    db $58
+}

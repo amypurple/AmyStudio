@@ -1,0 +1,78 @@
+' Pro: raw VBlank uploads
+'
+' Everything that goes to the VDP during play is sent from the VBlank routine
+' with raw statements: no guard, no marker, no BIOS call. The routine runs
+' inside the NMI, so no interrupt can split a statement, and it starts at the
+' top of the vertical blank, so the unpaced loops are legal.
+'
+'   raw flush vram        two scrolling strips (24 pattern bytes at most)
+'   raw update sprites    the sprite table as it stands
+'   raw put char          one HUD cell
+'
+' Loading is done once with the display off, in a routine marked `guard off`:
+' the caller owns the VDP there, so nothing is protected twice.
+'
+' Measured (GearColeco, NTSC): the VBlank routine takes about 1,900 cycles of
+' the 15,960-cycle blank. With `flush vram`, `update sprites` and `put char`
+' it takes about 3,100, of which 520 are the VRAM wrapper around the flush.
+
+u16 Camera = 0
+u8 Column = 0
+u8 ShipX = 40
+u8 Beat = 0
+strip Far from FarArt columns 1 rows 1 at 128
+strip Near from NearArt columns 2 rows 1 at 129
+on vblank VBlankUploads
+
+tile screen shared
+screen off
+LoadScene
+screen on
+
+GameLoop:
+  Camera = Camera + 2
+  scroll strip Far to Camera >> 2
+  scroll strip Near to Camera >> 1
+  if joypad(1).left then ShipX = ShipX - 1
+  if joypad(1).right then ShipX = ShipX + 1
+  set sprite 0 to ShipX, 96, 0, 15
+  Beat = Beat + 1
+  wait
+  goto GameLoop
+
+sub LoadScene:
+  guard off                     ' the screen is off: the caller owns the VDP
+  define chars ShipTile at 1 count 1
+  copy ShipSprite count 8 to vram.spr_pat
+  fill 128 count 32 at 0,4
+  for Column = 0 to 31
+    put char 129 + (Column & 1) at Column,8
+  next
+  print at 3,1, "RAW VBLANK UPLOADS"
+  set sprite count 1
+  set sprite 0 to ShipX, 96, 0, 15
+  scroll strip Far to 0
+  scroll strip Near to 0
+  raw flush vram
+  raw update sprites
+end sub
+
+sub VBlankUploads:
+  raw flush vram
+  raw update sprites
+  raw put char 48 + (Beat & 7) at 28,1
+end sub
+
+data FarArt bytes
+  0, 0, 8, 28, 62, 127, 255, 255
+end data
+data NearArt bytes
+  0, 0, 0, 16, 56, 124, 255, 255
+  0, 0, 0, 0, 2, 7, 255, 255
+end data
+data ShipTile bytes
+  24, 60, 126, 255, 255, 126, 60, 24
+end data
+data ShipSprite bytes
+  24, 60, 126, 255, 255, 126, 60, 24
+end data

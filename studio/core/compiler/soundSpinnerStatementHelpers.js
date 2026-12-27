@@ -32,10 +32,61 @@ export function handleSoundSpinnerStatement({
   resolveAddressSymbol,
   emitLoadSourceAddressIntoHL,
   emitStoreInt8FromA,
-  tinySoundOnceEnabled = false
+  tinySoundOnceEnabled = false,
+  beepContext = null
 }) {
   const _dep = checkSoundDeprecation(line, rawLine);
   if (_dep.handled) return _dep;
+
+  // beep [hz Frequency | Period] [for N frames]
+  // The first sound: no table, no data. It is exactly these four statements,
+  //   psg tone 0, Period / psg volume 0, 2 / wait N frames / psg volume 0, 15
+  // so it adds no runtime routine of its own. A program that already has a
+  // sub, label or variable called "beep" keeps its own meaning.
+  const beep = beepContext?.enabled ? line.match(/^beep(?:\s+(?!for\b)(.+?))?(?:\s+for\s+(.+?)\s+frames?)?$/i) : null;
+  if (beep) {
+    if (beepContext.os7SoundLine) {
+      return {
+        ok: false, handled: true,
+        log: `beep cannot be heard in a program that uses the OS7 sound engine ("${beepContext.os7SoundText}" on line ${beepContext.os7SoundLine}): the engine silences every channel it is not playing, 60 times a second. Use play sound N for effects next to music, or drive the chip yourself with sound runtime off and psg tone / psg volume: ${rawLine}`
+      };
+    }
+    let period = "127";
+    const pitch = (beep[1] || "").trim();
+    const hertz = pitch.match(/^hz\s+(.+)$/i);
+    if (hertz) {
+      const frequency = tryEvaluateCompileTimeNumericExpression(hertz[1]);
+      if (!Number.isFinite(frequency) || frequency < 110 || frequency > 20000) {
+        return { ok: false, handled: true, log: `beep hz takes a constant frequency from 110 to 20000 hertz (440 is the note A): ${rawLine}` };
+      }
+      // SN76489 at 3.579545 MHz: frequency = 111861 / period, period 1..1023.
+      period = String(Math.max(1, Math.min(1023, Math.round(111861 / frequency))));
+    } else if (pitch) {
+      const constantPeriod = tryEvaluateCompileTimeNumericExpression(pitch);
+      if (Number.isFinite(constantPeriod) && (!Number.isInteger(constantPeriod) || constantPeriod < 1 || constantPeriod > 1023)) {
+        return { ok: false, handled: true, log: `beep takes a tone period from 1 (highest) to 1023 (lowest), or "hz" and a frequency, as in beep hz 440: ${rawLine}` };
+      }
+      period = pitch;
+    }
+    const frames = (beep[2] || "6").trim();
+    const constantFrames = tryEvaluateCompileTimeNumericExpression(frames);
+    if (Number.isFinite(constantFrames) && (!Number.isInteger(constantFrames) || constantFrames < 1 || constantFrames > 65535)) {
+      return { ok: false, handled: true, log: `beep ... for N frames takes a whole number of frames from 1 to 65535 (60 frames are one second): ${rawLine}` };
+    }
+    const lines = [];
+    for (const statement of [`psg tone 0, ${period}`, "psg volume 0, 2", `wait ${frames} frames`, "psg volume 0, 15"]) {
+      const part = handleSoundSpinnerStatement({
+        line: statement, rawLine, buildContext, emitLoadInt8Into, emitLoadInt8ValueInto, emitLoadInt16IntoHL,
+        tryEvaluateCompileTimeNumericExpression, normalizeExpression, makeGeneratedLabel, resolveAddressSymbol,
+        emitLoadSourceAddressIntoHL, emitStoreInt8FromA, tinySoundOnceEnabled
+      });
+      if (!part?.handled || !part.ok) {
+        return { ok: false, handled: true, log: `beep takes a tone period or "hz" and a frequency, then optionally "for N frames", as in beep hz 440 for 12 frames: ${rawLine}` };
+      }
+      lines.push(...part.lines);
+    }
+    return { ok: true, handled: true, lines };
+  }
 
   const validateSoundIndex = (expression) => {
     const value = tryEvaluateCompileTimeNumericExpression(expression);

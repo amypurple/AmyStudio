@@ -217,10 +217,11 @@ export function createRaycastHelpers({ reserveRam, loadWord, loadByte, constantV
   let palette = null;
   const maps = new Map();
   let usedDraw = false;
+  let usedRawDraw = false;
   const failure = (log) => ({ handled: true, ok: false, log });
   const success = (lines) => ({ handled: true, ok: true, lines });
 
-  function compile(line, rawLine, mode, nmiOff) {
+  function compile(line, rawLine, mode, nmiOff, rawForm = null) {
     if (!/^(?:raycast\s+view|draw\s+columns)\b/i.test(line)) return { handled: false };
     if (!supported) return failure("Raycasting requires a ColecoVision cartridge with fixed ROM.");
     const cast = /^raycast\s+view\s+map\s+(\w+)\s+at\s+([^,]+),\s*(.+?)\s+heading\s+(.+?)\s+into\s+([a-z_]\w*)$/i.exec(line);
@@ -267,6 +268,11 @@ export function createRaycastHelpers({ reserveRam, loadWord, loadByte, constantV
     if (mode && mode !== "mode2_text") return failure("Draw columns requires mode 2 screen.");
     if (!nmiOff) return failure("Use nmi off before draw columns so the renderer owns VBlank and VDP access.");
     if (palette && palette.toLowerCase() !== draw[2].toLowerCase()) return failure("Use one wall palette per cartridge.");
+    // `raw draw columns`: the programmer owns the window, so the renderer neither reads the VDP
+    // status nor waits for a fresh vertical blank before the page flip. One renderer per cartridge.
+    const rawDraw = Boolean(rawForm?.explicit);
+    if (usedDraw && rawDraw !== usedRawDraw) return failure("Use either draw columns or raw draw columns in one cartridge, not both.");
+    usedRawDraw = rawDraw;
     palette = draw[2];
     usedDraw = true;
     return success(["    push ix", "    push iy", "    call AMY_RAY_DRAW", "    pop iy", "    pop ix"]);
@@ -290,7 +296,16 @@ export function createRaycastHelpers({ reserveRam, loadWord, loadByte, constantV
       if (!pairs || pairs.length !== 30 || !bytesIn(pairs, 15)) {
         return palette + " needs 30 color nibbles in data bytes, three two-color variants for each of five wall materials.";
       }
-      fixedData.push(...DRAW.trim().split("\n"), ...RAYCAST_ART_ASM.trim().split("\n"));
+      const drawLines = DRAW.trim().split("\n");
+      if (usedRawDraw) {
+        const wait = drawLines.findIndex((entry) => entry.trim() === "AMY_RAY_WAIT:");
+        // in a,($BF) / AMY_RAY_WAIT: / in a,($BF) / rlca / jr nc,AMY_RAY_WAIT
+        if (wait < 1 || drawLines[wait - 1].trim() !== "in a,($BF)" || drawLines[wait + 3].trim() !== "jr nc,AMY_RAY_WAIT") {
+          return "Internal error: the raycast renderer's vertical-blank wait was not found.";
+        }
+        drawLines.splice(wait - 1, 5);
+      }
+      fixedData.push(...drawLines, ...RAYCAST_ART_ASM.trim().split("\n"));
       emit(RAY + "GIPAIRS", [1, 1, ...pairs]);
       emit(RAY + "GICEIL0", [1, 1, 1, 1, 1, 1, 1, 1]);
       emit(RAY + "GICEIL1", [1, 1, 1, 1, 1, 1, 1, 1]);

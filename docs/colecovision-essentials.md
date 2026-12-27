@@ -19,7 +19,7 @@ the deeper references only when needed.
 - VRAM is not normal RAM. Reads and writes go through VDP ports and cost time.
 - Prefer bulk operations such as `decompress ... to vram.*`, `copy ... to vram.*`, `put frame`, and `get frame` instead of many tiny VRAM operations.
 - Screen modes define which tables matter. `text screen`, `tile screen`, `bitmap screen`, `picture screen`, and `multicolor screen` should set the right VDP register/table model for the programmer.
-- NMI timing matters. If a routine waits for frames, NMI must be on and the NMI code must preserve registers before using them.
+- NMI timing matters. Amy's `wait` works with NMI on or off (with NMI off it polls the VDP status instead); a bare `halt`, or hand-written code that waits for the frame flag, needs NMI on. NMI code must preserve registers before using them.
 - BIOS status reads acknowledge the VDP interrupt/status state. They are not harmless reads.
 
 ## Graphics Tables
