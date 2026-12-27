@@ -877,7 +877,7 @@ let romTestRecorderPromise = null;
 async function ensureRomTestRecorderUi() {
   if (romTestRecorderUi) return romTestRecorderUi;
   if (!romTestRecorderPromise) {
-    romTestRecorderPromise = import("./core/romTestRecorderUi.js?v=20261227-core-assets")
+    romTestRecorderPromise = import("./core/romTestRecorderUi.js?v=20261227-overscan")
       .then(({ createRomTestRecorderUi }) => createRomTestRecorderUi({
         getCompiledRom: () => compiledRom,
         getCompiledAdamDisk: () => compiledAdamDisk,

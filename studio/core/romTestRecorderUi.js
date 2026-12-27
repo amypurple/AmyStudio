@@ -5,7 +5,7 @@ import {
   GEARCOLECO_MACHINE,
   GEARCOLECO_TEST_INPUT,
   GEARCOLECO_TEST_REGION
-} from "./gearcolecoTestCore.js?v=20261227-core-assets";
+} from "./gearcolecoTestCore.js?v=20261227-overscan";
 import { colecoTvMixProfile, DEFAULT_COLECO_TV_MIX } from "./colecoTvMix.js?v=20261125";
 import { clearAdamFirmwareFromBrowser, loadAdamFirmwareFromBrowser, loadLocalAdamFirmware, saveAdamFirmwareToBrowser } from "./adamFirmwareStorage.js?v=20260925-adam-local-firmware2";
 import { RomTestRecorder } from "./romTestRecorder.js";
@@ -244,7 +244,7 @@ function ensureStyles() {
     .rom-recorder__screen-wrap.is-crt .rom-recorder__screen { position:absolute; width:1px !important; height:1px !important; opacity:0; pointer-events:none; }
     .rom-recorder__screen-wrap.is-crt .rom-recorder__crt-screen { display:block; }
     .rom-recorder__screen-wrap:fullscreen { width:100vw !important; height:100vh; max-width:none; aspect-ratio:auto; border:0; background:#000; cursor:none; }
-    .rom-recorder__screen-wrap:fullscreen .rom-recorder__screen { width:min(100vw,133.333vh) !important; height:min(100vh,75vw) !important; max-width:none; }
+    .rom-recorder__screen-wrap:fullscreen .rom-recorder__screen { width:min(100vw,var(--screen-width-vh,133.333vh)) !important; height:min(100vh,var(--screen-height-vw,75vw)) !important; max-width:none; }
     .rom-recorder__screen-wrap:fullscreen.is-crt .rom-recorder__crt-screen { width:min(100vw,142.857vh) !important; height:min(100vh,70vw) !important; max-width:none; }
     .rom-recorder__bios-missing { position:absolute; inset:0; display:grid; place-content:center; justify-items:center; gap:12px; padding:24px; box-sizing:border-box; text-align:center; color:#e8edf0; background:radial-gradient(circle at 50% 38%,#17242b 0,#090e12 58%,#030405 100%); }
     .rom-recorder__bios-missing[hidden] { display:none; }
@@ -457,6 +457,7 @@ function buildDialog() {
           <label>Keys<select data-field="keyboardTarget" title="Route the computer keyboard to the ADAM keyboard or a joystick port"><option value="adam" selected>ADAM</option><option value="joy1">JOY P1</option><option value="joy2">JOY P2</option></select></label>
           <label>Video chip<select data-field="videoChip"><option value="auto" selected>Auto</option><option value="tms9918a">TMS9918A</option><option value="f18a">F18A v1.9</option></select></label>
           <label>VDP timing<select data-field="vdpTiming" title="Model real TMS9918A VRAM access slots and expose unsafe transfers"><option value="compatible" selected>Compatible</option><option value="realistic">Realistic TMS9918A</option></select></label>
+          <label>Overscan<select data-field="overscan" title="Show the timed TMS9918A backdrop above and below the picture in the raw display"><option value="off">Off</option><option value="vertical">Top and bottom</option></select></label>
           <label>FujiNet<select data-field="fujinet" title="Enable the deterministic FujiNet mailbox and APPBANK test device, optionally with a scripted network peer."><option value="off" selected>Off</option><option value="presence">Presence only</option><option value="loopback">TCP loopback</option><option value="amy-chess">Amy Chess peer</option><option value="scripted">Scripted JSON</option></select></label>
           <label>CVOS Link UART<select data-field="cvosUart" title="Select the CVOS NET UART expansion test mode."><option value="off">Off</option><option value="disconnected">Disconnected</option><option value="loopback">Loopback</option></select></label>
           <label>Voice module<select data-field="voiceModule"><option value="lundy" selected>Lundy</option><option value="eve">EVE SS-CC</option><option value="absent">Absent</option></select></label>
@@ -1329,7 +1330,10 @@ export function createRomTestRecorderUi({
     const scale = field("scale").value;
     const baseWidth = crtViewEnabled ? 320 : 256;
     screenWrap.style.width = scale === "fit" ? "100%" : `${baseWidth * Number(scale)}px`;
-    screenWrap.style.aspectRatio = crtViewEnabled ? "10 / 7" : "4 / 3";
+    const { width, height } = canvas;
+    screenWrap.style.aspectRatio = crtViewEnabled ? "10 / 7" : `${width} / ${height}`;
+    screenWrap.style.setProperty("--screen-width-vh", `${100 * width / height}vh`);
+    screenWrap.style.setProperty("--screen-height-vw", `${100 * height / width}vw`);
     canvas.style.width = "100%";
     canvas.style.height = "100%";
   }
@@ -1401,7 +1405,12 @@ export function createRomTestRecorderUi({
 
   function render({ forceInspector = false } = {}) {
     const screenCanvas = dialog.querySelector("canvas.rom-recorder__screen");
-    renderRgb565(screenCanvas, core.getFramebufferView());
+    const overscan = !crtViewEnabled && field("overscan").value === "vertical"
+      ? core.getVerticalOverscanView() : null;
+    const framebuffer = overscan || core.getFramebufferView();
+    const resized = screenCanvas.width !== framebuffer.width || screenCanvas.height !== framebuffer.height;
+    renderRgb565(screenCanvas, framebuffer);
+    if (resized) applyScale();
     if (crtViewEnabled) renderCrtDisplay();
     const timeline = recorder.getTimeline();
     const slider = field("timeline");
@@ -2142,6 +2151,13 @@ export function createRomTestRecorderUi({
       } catch (error) {
         setRecorderStatus(error.message || String(error));
       }
+    });
+    field("overscan").addEventListener("change", () => {
+      if (crtViewEnabled && field("overscan").value === "vertical") {
+        action("crtView").click();
+        return;
+      }
+      if (core && recorder) render();
     });
     field("vdpTiming").addEventListener("change", async () => {
       const timing = field("vdpTiming").selectedOptions[0]?.textContent || field("vdpTiming").value;

@@ -3,7 +3,7 @@ import { FujiNetTestServer } from "./fujinetTestServer.js";
 import { createColecoTvMix } from "./colecoTvMix.js?v=20261125";
 
 const DEFAULT_MODULE_URL = new URL(
-  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261227-core-assets",
+  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261227-overscan",
   import.meta.url
 );
 
@@ -678,6 +678,18 @@ export class GearcolecoTestCore {
       (pointer >>> 1) + width * height
     );
     return { width, height, format: "rgb565", pixels };
+  }
+
+  getVerticalOverscanView() {
+    this.assertAlive();
+    const height = this.module._gcw_get_vertical_overscan_height?.() | 0;
+    if (!height) return null;
+    const width = this.module._gcw_get_framebuffer_width() | 0;
+    const offset = this.module._gcw_get_vertical_overscan() >>> 1;
+    return {
+      width, height, format: "rgb565",
+      pixels: this.module.HEAPU16.subarray(offset, offset + width * height)
+    };
   }
 
   getAudioFrame() {

@@ -145,6 +145,8 @@ $exported = @(
     "_gcw_get_framebuffer",
     "_gcw_get_framebuffer_width",
     "_gcw_get_framebuffer_height",
+    "_gcw_get_vertical_overscan",
+    "_gcw_get_vertical_overscan_height",
     "_gcw_get_audio_buffer",
     "_gcw_get_audio_sample_count",
     "_gcw_get_audio_sample_rate",
@@ -224,7 +226,7 @@ $versionFile = Join-Path $OutputDir "BUILD.txt"
     "video_chips=tms9918a,f18a_v1.9"
     "video_timing=stock_228,f18a_v1.9_227.3727x262.5,custom_line_length"
     "vdp_register7=mid_line,offset_calibration"
-    "vdp_state=raster_phase_and_pending_register7,savestate_v113"
+    "vdp_state=raster_phase_and_pending_register7,vertical_overscan,savestate_v114"
     "psg_model=sn76489_2db_table_full_noise_periods_6_8_flat_treble,blargg_original"
     "adam=firmware,adamnet,keyboard,ddp,disk,media_export,printer,64k_expansion_ram"
     "adam_serial=adamlink,eve_orphanware,microinnovations,offline,loopback,hayes,scripted_rx,tx_capture,debug_inspector,selectable_8n1_timing,scn2651_txrdy_txemt,savestate_v112"

@@ -794,6 +794,20 @@ extern "C"
     {
         return g_frame_buffer;
     }
+
+    GCW_EXPORT int gcw_get_vertical_overscan_height()
+    {
+        return IsReady() ? g_core->GetVideo()->GetVerticalOverscanHeight() : 0;
+    }
+
+    GCW_EXPORT const u16* gcw_get_vertical_overscan()
+    {
+        static u16 pixels[GC_RESOLUTION_WIDTH * GC_RESOLUTION_HEIGHT_WITH_OVERSCAN];
+        if (!gcw_get_vertical_overscan_height())
+            return nullptr;
+        g_core->GetVideo()->RenderVerticalOverscan(pixels);
+        return pixels;
+    }
     GCW_EXPORT const s16* gcw_get_audio_buffer()
     {
         return g_audio_buffer;

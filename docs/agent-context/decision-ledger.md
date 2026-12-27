@@ -1,5 +1,14 @@
 # Decision Ledger
 
+## GearColeco vertical overscan
+
+The optional TMS9918A view uses the same register 7 beam position as the
+active picture, with 24 border rows per side in NTSC and 48 in PAL, above
+and below the picture. It presents the most recent picture with a complete
+lower border. Normal framebuffer reads and emulator frame boundaries stay
+on the active picture. Save-state version 114 preserves the displayed
+overscan and the frame in progress. See `tools/test-gearcoleco-overscan.mjs`.
+
 ## GearColeco raster and PSG rebuild
 
 - 2026-12-27. Rebuilt the GearColeco 1.7.0 WASM core with Emscripten 4.0.10

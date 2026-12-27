@@ -1,0 +1,186 @@
+--- a/src/Video.h
++++ b/src/Video.h
+@@ -53,6 +53,8 @@
+     virtual u8* GetVRAM() = 0;
+     virtual u8* GetRegisters() = 0;
+     virtual u16* GetFrameBuffer() = 0;
++    virtual int GetVerticalOverscanHeight() const { return 0; }
++    virtual void RenderVerticalOverscan(u16*) const {}
+     virtual int GetMode() = 0;
+     virtual void Render32bit(u16* source, u8* destination, GC_Color_Format pixel_format,
+         int size, bool overscan = false) = 0;
+--- a/src/TMS9918A.h
++++ b/src/TMS9918A.h
+@@ -77,6 +77,12 @@
+     void LogVDPEvent(u8 event, u8 reg, u8 raw, int sprite, int auxiliary);
+     void ScanLine(int line);
+     void ScanLineWithRegisterChanges(int line);
++    void ScanVerticalBorder(int line);
++    int RegisterChangePixel(int index) const;
++    int GetVerticalOverscanHeight() const override;
++    void RenderVerticalOverscan(u16* output) const override;
++    u8 m_VerticalBorder[2 * GC_RESOLUTION_OVERSCAN_V_PAL * GC_RESOLUTION_WIDTH];
++    u8 m_VerticalOverscan[GC_RESOLUTION_HEIGHT_WITH_OVERSCAN * GC_RESOLUTION_WIDTH];
+     void ApplyTimingProfile();
+     int NextLineLength();
+     void LatchSpriteAttributes();
+--- a/src/TMS9918A.cpp
++++ b/src/TMS9918A.cpp
+@@ -43,6 +43,8 @@
+     m_LineEvents.render = false;
+     m_LineEvents.display = false;
+     m_iRenderLine = 0;
++    memset(m_VerticalBorder, 1, sizeof(m_VerticalBorder));
++    memset(m_VerticalOverscan, 1, sizeof(m_VerticalOverscan));
+     m_iMode = 0;
+     m_bDisplayEnabled = false;
+     m_bSpriteOvrRequest = false;
+@@ -183,6 +185,8 @@
+ 
+     for (int i = 0; i < (GC_RESOLUTION_WIDTH_WITH_OVERSCAN * GC_RESOLUTION_HEIGHT_WITH_OVERSCAN); i++)
+         m_pFrameBuffer[i] = 1;
++    memset(m_VerticalBorder, 1, sizeof(m_VerticalBorder));
++    memset(m_VerticalOverscan, 1, sizeof(m_VerticalOverscan));
+     for (int i = 0; i < (GC_RESOLUTION_WIDTH * GC_LINES_PER_FRAME_PAL); i++)
+         m_pInfoBuffer[i] = 0;
+     for (int i = 0; i < 0x4000; i++)
+@@ -271,6 +275,8 @@
+     if (!m_LineEvents.render && (m_iCycleCounter >= m_Timing[TIMING_RENDER]))
+     {
+         m_LineEvents.render = true;
++        if (m_iRenderLine >= GC_RESOLUTION_HEIGHT)
++            ScanVerticalBorder(m_iRenderLine);
+         if (m_iRegisterChangeCount > 0)
+             ScanLineWithRegisterChanges(m_iRenderLine);
+         else
+@@ -570,6 +576,66 @@
+ // and the picture starts 2 pixel clocks after the cycle counter wraps (the
+ // same line phase as the VRAM access slot table above: tick = cycle * 6 + 250,
+ // picture from tick 258 on, 4 ticks to a pixel).
++int TMS9918A::RegisterChangePixel(int index) const
++{
++    const RegisterChange& change = m_RegisterChanges[index];
++    const int cycle = change.placed ? change.cycle : m_iCycleCounter;
++    const long long x = ((long long)cycle * 342 * 65536) / m_iLineCyclesQ16 - 2 + m_iMidLineOffset;
++    return (x < 0) ? 0 : ((x > GC_RESOLUTION_WIDTH) ? GC_RESOLUTION_WIDTH : (int)x);
++}
++
++int TMS9918A::GetVerticalOverscanHeight() const
++{
++    return GC_RESOLUTION_HEIGHT + 2 * (m_bPAL ? GC_RESOLUTION_OVERSCAN_V_PAL : GC_RESOLUTION_OVERSCAN_V);
++}
++
++void TMS9918A::RenderVerticalOverscan(u16* output) const
++{
++    const int size = GetVerticalOverscanHeight() * GC_RESOLUTION_WIDTH;
++    for (int pixel = 0; pixel < size; ++pixel)
++        output[pixel] = m_palette_565_rgb[m_VerticalOverscan[pixel] & 15];
++}
++
++void TMS9918A::ScanVerticalBorder(int line)
++{
++    const int width = GC_RESOLUTION_WIDTH;
++    const int height = GC_RESOLUTION_HEIGHT;
++    const int border = (GetVerticalOverscanHeight() - height) / 2;
++    int row;
++    if (line < height + border)
++        row = border + line - height;
++    else if (line >= m_iLinesPerFrame - border)
++        row = line - (m_iLinesPerFrame - border);
++    else
++        return;
++
++    u8* output = m_VerticalBorder + row * width;
++    const u8 final_value = m_VdpRegister[7];
++    int from = 0;
++    for (int i = 0; i <= m_iRegisterChangeCount; ++i)
++    {
++        const bool final = i == m_iRegisterChangeCount;
++        const int to = final ? width : RegisterChangePixel(i);
++        if (to > from)
++        {
++            m_VdpRegister[7] = final ? final_value : m_RegisterChanges[i].old_value;
++            memset(output + from, ResolveBackdropColor(), to - from);
++            from = to;
++        }
++    }
++    m_VdpRegister[7] = final_value;
++
++    // Publish a coherent frame only once its lower border has been scanned.
++    if (line == height + border - 1)
++    {
++        memcpy(m_VerticalOverscan, m_VerticalBorder, border * width);
++        for (int pixel = 0; pixel < height * width; ++pixel)
++            m_VerticalOverscan[border * width + pixel] = (u8)m_pFrameBuffer[pixel];
++        memcpy(m_VerticalOverscan + (border + height) * width,
++            m_VerticalBorder + border * width, border * width);
++    }
++}
++
+ void TMS9918A::ScanLineWithRegisterChanges(int line)
+ {
+     if (line >= GC_RESOLUTION_HEIGHT)
+@@ -591,9 +657,7 @@
+         if (i < m_iRegisterChangeCount)
+         {
+             const RegisterChange& change = m_RegisterChanges[i];
+-            int cycle = change.placed ? change.cycle : m_iCycleCounter;
+-            long long x = ((long long)cycle * 342 * 65536) / m_iLineCyclesQ16 - 2 + m_iMidLineOffset;
+-            to = (x < 0) ? 0 : ((x > GC_RESOLUTION_WIDTH) ? GC_RESOLUTION_WIDTH : (int)x);
++            to = RegisterChangePixel(i);
+             value = change.old_value;
+         }
+ 
+@@ -1235,6 +1299,16 @@
+         stream.write(reinterpret_cast<const char*> (&change.cycle), sizeof(change.cycle));
+         stream.write(reinterpret_cast<const char*> (&change.old_value), sizeof(change.old_value));
+         stream.write(reinterpret_cast<const char*> (&change.placed), sizeof(change.placed));
++    }
++    stream.write(reinterpret_cast<const char*>(m_VerticalBorder), sizeof(m_VerticalBorder));
++    stream.write(reinterpret_cast<const char*>(m_VerticalOverscan), sizeof(m_VerticalOverscan));
++    u8 active[GC_RESOLUTION_WIDTH];
++    for (int row = 0; row < GC_RESOLUTION_HEIGHT; ++row)
++    {
++        const u16* source = m_pFrameBuffer + row * GC_RESOLUTION_WIDTH;
++        for (int x = 0; x < GC_RESOLUTION_WIDTH; ++x)
++            active[x] = (u8)source[x];
++        stream.write(reinterpret_cast<const char*>(active), sizeof(active));
+     }
+ }
+ 
+@@ -1292,6 +1366,24 @@
+                 m_iRegisterChangeCount = count;
+         }
+     }
++    if (version >= 114)
++    {
++        stream.read(reinterpret_cast<char*>(m_VerticalBorder), sizeof(m_VerticalBorder));
++        stream.read(reinterpret_cast<char*>(m_VerticalOverscan), sizeof(m_VerticalOverscan));
++        for (int row = 0; row < GC_RESOLUTION_HEIGHT; ++row)
++        {
++            u8 active[GC_RESOLUTION_WIDTH] = {};
++            stream.read(reinterpret_cast<char*>(active), sizeof(active));
++            u16* target = m_pFrameBuffer + row * GC_RESOLUTION_WIDTH;
++            for (int x = 0; x < GC_RESOLUTION_WIDTH; ++x)
++                target[x] = active[x] & 15;
++        }
++    }
++    else
++    {
++        memset(m_VerticalBorder, 1, sizeof(m_VerticalBorder));
++        memset(m_VerticalOverscan, 1, sizeof(m_VerticalOverscan));
++    }
+ }
+ 
+ bool TMS9918A::IsF18AHardware() const
+--- a/src/definitions.h
++++ b/src/definitions.h
+@@ -142,7 +142,7 @@
+ #define GC_AUDIO_QUEUE_SIZE 1792
+ 
+ #define GC_SAVESTATE_MAGIC 0x09200902
+-#define GC_SAVESTATE_VERSION 113
++#define GC_SAVESTATE_VERSION 114
+ #define GC_SAVESTATE_MIN_VERSION 100
+ #define GC_SAVESTATE_VERSION_V1 1
+ #define GC_LIBRETRO_SAVESTATE_SIZE_COLECOVISION 0x3A000

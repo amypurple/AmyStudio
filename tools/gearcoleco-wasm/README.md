@@ -28,7 +28,9 @@ To reproduce the core with realistic TMS9918A timing, FujiNet and CVOS UART:
 The current build uses Amy Studio's prepared 1.7.0 source tree, including its
 ADAM, speech, FujiNet, and CVOS changes. Apply
 `gearcoleco-1.7.0-raster-psg.patch` from the root of the prepared source
-snapshot that predates the raster and PSG update, then run the build script.
+snapshot that predates the raster and PSG update, followed by
+`gearcoleco-1.7.0-vertical-overscan.patch` from that same root. Then run the
+build script.
 The patch covers the emulator source. Amy Studio's build script and WASM
 bridge in this directory already expose the timing and PSG controls.
 
@@ -37,6 +39,13 @@ profile uses about 227.3727 cycles per line with a half-line frame extension.
 Register 7 writes can change the active picture partway through a scanline.
 Version 113 snapshots preserve raster phase and pending register changes
 when replaying with the same timing and offset settings.
+
+**Overscan → Top and bottom** shows a 256×240 NTSC or 256×288 PAL image
+using the TMS9918A's timed register 7 backdrop. The emulator presents the
+latest frame whose lower border is finished, while the normal framebuffer
+and frame checkpoints retain the existing VBlank timing. Version 114 saves
+the overscan view and its in-progress picture for rewind. Run
+`node tools/test-gearcoleco-overscan.mjs` for both regions.
 
 The default SN76489 model uses 2 dB attenuation steps, full-level noise and
 the original hardware's short tone periods 6 through 8. The `blargg` model
