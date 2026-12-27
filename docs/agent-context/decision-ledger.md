@@ -1,5 +1,12 @@
 # Decision Ledger
 
+## Inline ASM EQU conditionals
+
+Amy leaves inline assembler conditionals for the assembler to resolve.
+An `EQU` can be recognized before its value is available, and a definition
+in a skipped branch does not count. Amy compile-time flags remain available
+inside inline ASM. See `tools/test-inline-asm-equ-conditionals.mjs`.
+
 ## Tiers and raw forms follow-up
 
 The VRAM table fill keeps the destination in HL when loading a 16-bit count

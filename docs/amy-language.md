@@ -4965,6 +4965,11 @@ Rules:
   the Z80 rule that every callable block must end in `ret` or an intentional jump.
 - Write macros as `macro Name parameters` ... `endm`. The alternate
   `Name macro parameters` spelling is rejected at its source line.
+- Inside `asm { }`, `ifdef Name` and `ifndef Name` can test an assembler
+  `EQU` name, including an unconditional definition later in the listing.
+  The comparison ignores case and works even if the value requires a later
+  assembly pass. Use `else` and `endif` for the branches. Amy compile-time
+  flags are also available to these tests.
 - Repeat blocks: `rept N` ... `endm` (or `endr`) and `repeat N` ... `endr`
   assemble their body N times and may be nested; N is a number or an
   expression the assembler can evaluate before the first pass. A label inside

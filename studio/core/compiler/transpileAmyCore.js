@@ -412,9 +412,32 @@ function transpileAmyCoreOnce(sourceText, deps) {
       return inside;
     });
 
+    let asmConditionalDepth = 0;
     for (let index = 0; index < rawLines.length; index += 1) {
       const line = strippedLine(index);
       if (!line) continue;
+
+      if (asmLineMask[index]) {
+        if (/^asm(?:\s+relax)?\s*\{$/i.test(line)) asmConditionalDepth = 0;
+        const asmLine = line.replace(/;.*$/, "").trim();
+        const defined = asmLine.match(/^\.?if(n?)def\s+([A-Za-z_][A-Za-z0-9_]*)$/i);
+        if (defined || /^\.?if\s/i.test(asmLine)) {
+          asmConditionalDepth++;
+          // Amy flags still work in ASM, while EQU names are resolved by the assembler.
+          if (!isActive()) result[index] = "";
+          else if (defined && symbolIsDefined(defined[2])) result[index] = defined[1] ? "if 0" : "if 1";
+          continue;
+        }
+        if (asmConditionalDepth && /^(?:\.?endif|end\s+ifn?def)$/i.test(asmLine)) {
+          asmConditionalDepth--;
+          result[index] = isActive() ? "endif" : "";
+          continue;
+        }
+        if (asmConditionalDepth && /^(?:\.?else|else\s+ifn?def)$/i.test(asmLine)) {
+          result[index] = isActive() ? "else" : "";
+          continue;
+        }
+      }
 
       const defineFlag = line.match(/^(?:#define|define)\s+([A-Za-z_][A-Za-z0-9_]*)$/i);
       if (defineFlag) {

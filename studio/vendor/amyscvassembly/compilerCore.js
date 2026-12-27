@@ -847,7 +847,7 @@ function isIxIyDisplacementOperandText(value) {
                 }
             }
             
-            async expandMacrosAndConditionals(filename, visited = new Set()) {
+            async expandMacrosAndConditionals(filename, visited = new Set(), definedEqus = new Set()) {
                 if (visited.has(filename)) throw new Error(`Circular include detected: ${filename}`);
                 visited.add(filename);
 
@@ -867,6 +867,11 @@ function isIxIyDisplacementOperandText(value) {
                 if (!this.constantTable) this.constantTable = {};
                 // Also pre-collect LET variables
                 if (!this.variableTable) this.variableTable = {};
+                const matchEqu = (line) => line.match(/^\.?equ\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*,\s*(.+)$/i) ||
+                    line.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*:?\s+\.?equ\s+(.+)$/i);
+                // Definition tests do not need an EQU's value. Discover unconditional
+                // forward declarations, and register conditional declarations only as emitted.
+                let declarationDepth = 0;
 
                 for (let i = 0; i < lines.length; i++) {
                     const trimmed = lines[i].trim();
@@ -876,11 +881,13 @@ function isIxIyDisplacementOperandText(value) {
                     // LABEL EQU value
                     // LABEL: EQU value
                     // .equ LABEL, value (TASM style)
-                    const equMatch = trimmed.match(/^\.?equ\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*,\s*(.+)$/i) ||
-                                     trimmed.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*:?\s+\.?equ\s+(.+)$/i);
+                    const equMatch = matchEqu(trimmed);
+                    if (/^\.?(?:if|ifdef|ifndef|macro|rept|repeat|while|switch)\b/i.test(trimmed)) declarationDepth++;
+                    if (/^\.?(?:endif|endm|endr|rend|wend|endswitch)\b/i.test(trimmed)) declarationDepth = Math.max(0, declarationDepth - 1);
 
                     if (equMatch) {
                         const constName = equMatch[1];
+                        if (!declarationDepth) definedEqus.add(constName.toLowerCase());
                         const constExpr = equMatch[2].trim().replace(/;.*$/, '').trim();
                         try {
                             const constValue = this.evaluateExpressionSimple(constExpr);
@@ -953,7 +960,7 @@ function isIxIyDisplacementOperandText(value) {
 
                     // Skip lines if we're in a false conditional branch
                     // BUT don't skip if it's a user-defined macro (check macroTable first)
-                    const isBuiltInDirective = ['if', 'else', 'elif', 'endif'].includes(mnemonic) && !this.macroTable[mnemonic];
+                    const isBuiltInDirective = ['if', 'ifdef', 'ifndef', 'else', 'elif', 'endif'].includes(mnemonic) && !this.macroTable[mnemonic];
                     if (!currentConditionState && !isBuiltInDirective && mnemonic !== 'macro') {
                         continue;
                     }
@@ -1146,24 +1153,12 @@ function isIxIyDisplacementOperandText(value) {
                             line: lineIdx + 1
                         });
                         currentConditionState = this.calculateCurrentConditionState(conditionalStack);
-                    } else if (mnemonic === 'ifdef') {
-                        // IFDEF: Check if symbol is defined
-                        const symbolName = parts.slice(1).join(' ').trim();
-                        const isDefined = this.constantTable.hasOwnProperty(symbolName) ||
-                                         this.symbolTable.hasOwnProperty(symbolName);
+                    } else if (mnemonic === 'ifdef' || mnemonic === 'ifndef') {
+                        const symbolName = parts.slice(1).join(' ').split(';', 1)[0].trim();
+                        const isDefined = definedEqus.has(symbolName.toLowerCase()) ||
+                                         Object.hasOwn(this.symbolTable, symbolName);
                         conditionalStack.push({
-                            condition: isDefined,
-                            hasElse: false,
-                            line: lineIdx + 1
-                        });
-                        currentConditionState = this.calculateCurrentConditionState(conditionalStack);
-                    } else if (mnemonic === 'ifndef') {
-                        // IFNDEF: Check if symbol is NOT defined
-                        const symbolName = parts.slice(1).join(' ').trim();
-                        const isDefined = this.constantTable.hasOwnProperty(symbolName) ||
-                                         this.symbolTable.hasOwnProperty(symbolName);
-                        conditionalStack.push({
-                            condition: !isDefined,
+                            condition: mnemonic === 'ifdef' ? isDefined : !isDefined,
                             hasElse: false,
                             line: lineIdx + 1
                         });
@@ -1201,13 +1196,15 @@ function isIxIyDisplacementOperandText(value) {
                     } else if (mnemonic === 'include') {
                         const preservedInclude = /^include\s+"([^"]+)"\s*; @amy-preserve-include$/i.exec(trimmed);
                         const includeFile = preservedInclude?.[1] ?? parts.slice(1).join(' ').replace(/"/g, '');
-                        const includedContent = await this.expandMacrosAndConditionals(includeFile, new Set(visited));
+                        const includedContent = await this.expandMacrosAndConditionals(includeFile, new Set(visited), definedEqus);
                         expandedSource += `; === INCLUDED FILE: ${includeFile} ===\n`;
                         if (preservedInclude) expandedSource += '; @amy-preserve-include-begin\n';
                         expandedSource += includedContent + '\n';
                         if (preservedInclude) expandedSource += '; @amy-preserve-include-end\n';
                         expandedSource += `; === END OF ${includeFile} ===\n`;
                     } else {
+                        const equMatch = matchEqu(trimmed);
+                        if (equMatch) definedEqus.add(equMatch[1].toLowerCase());
                         // Check if this is a structure instance declaration
                         // Case 1: "label: StructType" or "label StructType" (with label)
                         // Case 2: "StructType" (unlabeled instance)
