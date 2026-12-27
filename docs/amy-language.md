@@ -1977,12 +1977,28 @@ and is omitted from release ASM; debug builds retain explicitly marked commands
 as breakpoint locations.
 In normal Amy code, prefer `screen on/off`.
 
-An explicit `nmi off` also begins a programmer-owned VRAM batch. Until the next
-`nmi on` or `screen on`, generated bulk VRAM commands omit their otherwise
-automatic `AMY_VRAM_BEGIN` / `AMY_VRAM_END` wrappers. This is an optimization
-contract, not weaker default safety: outside that lexical region every managed
-upload remains protected. The region must not contain `wait`, a blocking menu,
-or code that depends on VBlank music, timers, controller refresh, or callbacks.
+Amy guards supported VDP register writes and VRAM statements where VBlank NMI
+can be enabled. Change graphics modes in start-up code or with NMI disabled.
+A statement is compiled without its guard (no `AMY_VRAM_BEGIN` / `AMY_VRAM_END`
+wrapper, no `$701F` marker, plain OS7 register write) when the compiler knows
+NMI is off at that line, which is the case in three situations: (1) inside a
+programmer-owned batch, from `nmi off`, `screen off` or `screen on no nmi` to
+the next `nmi on` or `screen on` in the same routine; (2) in start-up code,
+from the first line of the program until the first line that could turn NMI on
+or leave straight-line code (`screen on`, `nmi on`, a label, a call, inline
+ASM); (3) where the straight-line VDP register 1 state after a mode statement
+shows the interrupt bit clear. The
+batch is lexical: it follows the order of the lines, not the calls. It ends at
+`end sub`, so it never carries into the next routine in the file, and a `sub`
+called from inside a batch is compiled on its own and keeps its guards unless
+it opens its own batch. This is an optimization contract, not weaker default
+safety. A batch must not contain `wait`, a blocking menu, or code that depends
+on VBlank music, timers, controller refresh, or callbacks.
+
+When a VBlank hook or the 120-color effect can access the VDP, guarded
+straight-line VRAM statements keep NMI disabled for the whole transfer.
+Place inline conditionals that perform bulk VRAM work in a multiline
+conditional or an explicit NMI-off batch.
 
 When calling the low-level wrappers from inline assembly, always use paired
 `call AMY_VRAM_BEGIN` and `call AMY_VRAM_END` instructions. `AMY_VRAM_BEGIN`

@@ -4,10 +4,24 @@
 
 AMY_BUFFER32    EQU $7000
 
-; Write one VDP register.
-; Input: B = register number, C = value
+; Write one VDP register while the VBlank NMI may be enabled.
+; Input: B = register number, C = value. Clobbers A.
+; The register write is two control-port bytes. An NMI between them would read
+; the VDP status, reset the control latch, lose this write, and leave the second
+; byte to be taken as the first byte of the next VDP access. The $701F marker
+; makes the NMI defer its status read until AMY_RELEASE_VDP_GUARD.
+; The two bytes are sent directly (OS7 WRITE_REGISTER costs 106 cycles more):
+; the caller keeps the OS7 shadows ($73C3 for R0, $73C4 for R1) up to date.
+; Do not call from code that already holds the $701F marker.
 AMY_VDP_WRITE_REG:
-    jp WRITE_REGISTER
+    ld a,$A5
+    ld ($701F),a
+    ld a,c
+    out (VDP_CTRL_PORT),a
+    ld a,b
+    or $80
+    out (VDP_CTRL_PORT),a
+    jp AMY_RELEASE_VDP_GUARD
 
 
 ; Fill the 32x24 name table with tile numbers $00..$FF repeated D times.

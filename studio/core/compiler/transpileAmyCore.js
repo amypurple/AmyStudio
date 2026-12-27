@@ -2206,6 +2206,192 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let bufferedVdpR1PureModifiers = [];
   let bufferedVdpR1StartValue = null;
 
+  // VDP register statements (R1, R6, R7) are two control-port bytes that the VBlank NMI must not
+  // split. Where NMI is known to be off (inside an explicit `nmi off` batch, or by the
+  // straight-line R1 state) the plain OS7 write is kept. A program whose register writes are all
+  // in that case links no guard at all; one guarded site emits AMY_VDP_REG_GUARD, which makes the
+  // runtime link the guarded AMY_VDP_WRITE_REG for every helper.
+  let vdpRegisterGuardDeclared = false;
+  const VDP_REGISTER_STATEMENT_CALL = /^\s*(?:call|jp)\s+(?:AMY_VDP_WRITE_REG|AMY_SCREEN_ON_NMI|AMY_ENABLE_NMI|AMY_SCREEN_ON_NO_NMI|AMY_SCREEN_OFF_NO_NMI|AMY_DISABLE_NMI|AMY_SET_SPRITES(?:8X8|16X16|_SIMPLE|_DOUBLE))\b/;
+  // Start-up prefix: the cartridge starts with the VDP interrupt disabled (OS7 MODE_1 leaves
+  // R1 = $80). It stays disabled through the first lines of the entry code as long as each line is
+  // one of the statements below, none of which can enable it or transfer control. Anything else
+  // (a label, a call, inline ASM, `screen on`, an expression with parentheses...) ends the prefix
+  // for good. Lines inside a loop never count, because a later line of the same loop could be the
+  // one that ends the prefix.
+  const startupStartIsCalled = lines.some((entry) => /^\s*(?:call\s+|gosub\s+|goto\s+)?start\s*(?:\(\s*\))?\s*$/i.test(stripAmyInlineComment(entry)));
+  let startupNmiOff = !startupStartIsCalled;
+  let startupLoopDepth = 0;
+  let startupNmiOffAtLine = false;
+  const STARTUP_DECLARATION = /^(?:project|memory|cartridge|const|data|record|end\s+record|type|local|u8|i8|u16|i16|u32|i32|bcd|bool|fixed|ufixed|fx16|string|on\s+(?:vblank|frame)\s+[A-Za-z_]\w*)\b/i;
+  const STARTUP_SAFE_STATEMENT = new RegExp(`^(?:${[
+    "text\\s+screen", "tile\\s+screen(?:\\s+shared)?", "mode\\s+2\\s+screen", "picture\\s+screen", "multicolor\\s+screen",
+    "bitmap\\s+screen(?:\\s+color\\s+[^()]+)?", "graphics\\s+[^()]+", "backdrop\\s+[^()]+", "print\\s+[^()]+", "cls(?:\\s+with\\s+[^()]+)?",
+    "load\\s+default\\s+ascii", "set\\s+text\\s+colors\\s+[^()]+", "define\\s+(?:chars|colors)\\s+[^()]+",
+    "sprites\\s+(?:8x8|16x16|simple|double)", "display\\s+(?:on|off)(?:\\s+quiet)?", "screen\\s+off", "nmi\\s+off",
+    "screen\\s+on\\s+no\\s+nmi", "put\\s+[^()]+", "fill\\s+[^()]+", "copy\\s+[^()]+", "clear\\s+sprites", "set\\s+sprite\\s+[^()]+",
+    "update\\s+sprites", "[A-Za-z_]\\w*(?:\\[[^\\]()]*\\])?\\s*[-+*/]?=\\s*[^()]+", "if\\s+[^()]+\\s+then", "elseif\\s+[^()]+\\s+then", "else", "end\\s+if"
+  ].join("|")})$`, "i");
+  function startupLineIsSafe(statement) {
+    return STARTUP_DECLARATION.test(statement)
+      || STARTUP_SAFE_STATEMENT.test(statement)
+      || startupSafeRoutines.has(lowerName(statement.match(/^(?:call\s+|gosub\s+)?([A-Za-z_]\w*)$/i)?.[1] || ""));
+  }
+  // Routines that cannot turn NMI on: every line is a safe statement, a loop line, `return`, or
+  // a call to another such routine. Calling one of them does not end the start-up prefix.
+  const startupSafeRoutines = new Set();
+  {
+    const routineLines = new Map();
+    let routineName = null;
+    for (const entry of lines) {
+      const statement = stripAmyInlineComment(entry).trim();
+      const opening = statement.match(/^sub\s+([A-Za-z_]\w*)\s*:?$/i);
+      if (opening) { routineName = lowerName(opening[1]); routineLines.set(routineName, []); continue; }
+      if (/^(?:function)\b/i.test(statement)) { routineName = null; continue; }
+      if (/^end\s+(?:sub|function)$/i.test(statement)) { routineName = null; continue; }
+      if (routineName && statement) routineLines.get(routineName).push(statement);
+    }
+    const lineIsSafe = (statement) => startupLineIsSafe(statement)
+      || /^(?:for\s+[^()]+|while\s+[^()]+|next(?:\s+[A-Za-z_]\w*)?|wend|end\s+while|return)$/i.test(statement);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const [name, body] of routineLines) {
+        if (name === "start" || startupSafeRoutines.has(name) || !body.every(lineIsSafe)) continue;
+        startupSafeRoutines.add(name);
+        changed = true;
+      }
+    }
+  }
+  function startupInEntry() {
+    // Top-level code is compiled as the implicit routine Start; `sub start:` is the explicit form.
+    return !currentFunction && (!currentProc || lowerName(currentProc) === "start");
+  }
+  let startupDeclarationBlock = false;
+  function trackStartupNmiPrefix(statement, lineIndex) {
+    if (!startupNmiOff || !statement) return;
+    // Multi-line declarations (`data Name bytes` ... `end data`, `picture Name:` ... `end picture`,
+    // `record` ... `end record`) hold no executable line.
+    if (startupDeclarationBlock) {
+      if (/^end\s+(?:data|picture|record)$/i.test(statement)) startupDeclarationBlock = false;
+      return;
+    }
+    if (/^(?:data\s+[A-Za-z_]\w*\s+[A-Za-z_]\w*|picture\s+[A-Za-z_]\w*\s*:|record\s+[A-Za-z_]\w*\s*:?)$/i.test(statement)) {
+      startupDeclarationBlock = true;
+      return;
+    }
+    if (/^sub\s+start\s*:?$/i.test(statement)) return;
+    // Other routines are skipped: they only run when called, and a call to a routine that is not
+    // provably safe ends the prefix.
+    if (!startupInEntry()) return;
+    if (/^(?:sub|function)\b/i.test(statement)) return;
+    if (STARTUP_DECLARATION.test(statement)) return;
+    const loopOpen = /^(?:for\s+[^()]+|while\s+[^()]+)$/i;
+    const loopClose = /^(?:next(?:\s+[A-Za-z_]\w*)?|wend|end\s+while)$/i;
+    if (loopOpen.test(statement)) {
+      if (startupLoopDepth > 0) { startupLoopDepth += 1; return; }
+      // A loop whose whole body is safe is transparent. Otherwise its lines do not count:
+      // a later line of the same loop could be the one that ends the prefix.
+      let depth = 1;
+      let bodySafe = true;
+      for (let index = lineIndex + 1; index < lines.length && depth > 0; index += 1) {
+        const bodyLine = stripAmyInlineComment(lines[index]).trim();
+        if (!bodyLine) continue;
+        if (loopOpen.test(bodyLine)) depth += 1;
+        else if (loopClose.test(bodyLine)) depth -= 1;
+        else if (!startupLineIsSafe(bodyLine)) { bodySafe = false; break; }
+      }
+      if (!bodySafe || depth !== 0) startupLoopDepth = 1;
+      return;
+    }
+    if (loopClose.test(statement)) { if (startupLoopDepth > 0) startupLoopDepth -= 1; return; }
+    if (STARTUP_SAFE_STATEMENT.test(statement)) return;
+    if (startupSafeRoutines.has(lowerName(statement.match(/^(?:call\s+|gosub\s+)?([A-Za-z_]\w*)$/i)?.[1] || ""))) return;
+    startupNmiOff = false;
+  }
+  function nmiKnownOffNow() {
+    return nmiExplicitlyOff || (knownVdpR1Value !== null && (knownVdpR1Value & 0x20) === 0) || startupNmiOffAtLine;
+  }
+  function applyVdpRegisterGuardPolicy(statementLines, nmiKnownOff) {
+    if (!Array.isArray(statementLines) || !statementLines.some((entry) => VDP_REGISTER_STATEMENT_CALL.test(String(entry)))) {
+      return statementLines;
+    }
+    const nativeEosOnly = !!buildContext?.capabilities?.includes("eos") && !buildContext.capabilities.includes("os7");
+    if (nmiKnownOff || nativeEosOnly) {
+      return statementLines.map((entry) => String(entry).replace(/^(\s*(?:call|jp)\s+)AMY_VDP_WRITE_REG\b/, "$1WRITE_REGISTER"));
+    }
+    // The two statements that turn NMI on must not be guarded when it is off (a pending VBlank has
+    // to fire right after the write). Their _ANY forms test the R1 shadow at run time.
+    const guardedLines = statementLines.map((entry) => String(entry).replace(/^(\s*(?:call|jp)\s+)(AMY_SCREEN_ON_NMI|AMY_ENABLE_NMI)\s*$/, "$1$2_ANY"));
+    // `nmi on` alone never needs the guarded writer: AMY_ENABLE_NMI_ANY writes nothing when NMI is on.
+    const needsGuardedWriter = statementLines.some((entry) => VDP_REGISTER_STATEMENT_CALL.test(String(entry)) && !/\bAMY_ENABLE_NMI\s*$/.test(String(entry)));
+    if (needsGuardedWriter && !vdpRegisterGuardDeclared) {
+      vdpRegisterGuardDeclared = true;
+      declarations.push("AMY_VDP_REG_GUARD EQU 1");
+    }
+    return guardedLines;
+  }
+  // VRAM statements that go straight to OS7 (`print at`, `put ... count`, `put ... frame`,
+  // `fill row`, `cls`, `define chars/colors`, `set text colors`, `get ... count`, `copy vram ... to`,
+  // `load default ascii`) send two address bytes that the NMI must not split. Where NMI is not
+  // known to be off, the lines a statement emitted are re-pointed at the guarded runtime entries;
+  // where it is known off (same rule as for register writes) the plain OS7 calls stay.
+  const VRAM_GUARDED_STATEMENT = /(?:^|\bthen\s+|\belse\s+|=\s*)(?:print|put|fill\s+row|cls|define\s+(?:chars|colors)|set\s+text\s+colors|load\s+default\s+ascii|get|copy\s+vram)\b/i;
+  const VRAM_GUARDED_ENTRY = new Map([
+    ["WRITE_VRAM", "AMY_VRAM_WRITE"], ["FILL_VRAM", "AMY_VRAM_FILL"], ["READ_VRAM", "AMY_VRAM_READ"],
+    ["PUT_FRAME", "AMY_PUT_FRAME"], ["AMY_PUT_AT", "AMY_PUT_AT_NMI"], ["AMY_GET_VRAM", "AMY_GET_VRAM_NMI"]
+  ]);
+  const VRAM_WRAPPED_ENTRY = new Set(["AMY_LOAD_DEFAULT_ASCII", "LOAD_ASCII", "AMY_DEFINE_MODE2_THIRDS", "AMY_FILL_MODE2_COLOR_THIRDS"]);
+  // A user hook can change the VRAM address after setup and before the transfer ends.
+  const vblankMayAccessVram = lines.some((line) =>
+    /^\s*(?:on\s+vblank\s+[A-Za-z_]\w*|120\s+colors\s+on)\s*$/i.test(stripAmyInlineComment(line))
+  );
+  let vramGuardChunkStart = 0;
+  let vramGuardChunkStatement = null;
+  let vramGuardChunkNmiKnownOff = true;
+  function finishVramGuardChunk() {
+    const statement = vramGuardChunkStatement;
+    const start = vramGuardChunkStart;
+    vramGuardChunkStatement = null;
+    vramGuardChunkStart = body.length;
+    if (!statement || vramGuardChunkNmiKnownOff || start >= body.length) return;
+    if (!!buildContext?.capabilities?.includes("eos") && !buildContext.capabilities.includes("os7")) return;
+    if (!VRAM_GUARDED_STATEMENT.test(statement)) return;
+    const chunk = body.slice(start);
+    // Already inside the managed wrapper or a marker section: nothing to add.
+    if (chunk.some((entry) => /\bAMY_VRAM_BEGIN\b|\(\$701F\)|\(NO_NMI\)/.test(String(entry)))) return;
+    const callTarget = (entry) => String(entry).match(/^(\s*)call\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/);
+    let rewritten;
+    const straightLine = !chunk.some((entry) => /^\s*[A-Za-z_.][A-Za-z0-9_.]*:|^\s*(?:jr|jp|djnz|ret)\b/.test(String(entry)));
+    const needsWholeTransfer = vblankMayAccessVram && straightLine
+      && chunk.some((entry) => VRAM_GUARDED_ENTRY.has(callTarget(entry)?.[2]));
+    if (needsWholeTransfer || chunk.some((entry) => VRAM_WRAPPED_ENTRY.has(callTarget(entry)?.[2]))) {
+      // Several address set-ups inside one routine: same managed wrapper as `copy ... to vram`,
+      // around the whole statement because AMY_VRAM_BEGIN clobbers the argument registers.
+      // Only for straight-line code; an inline `if ... then define chars ...` stays as it was.
+      if (!straightLine) return;
+      rewritten = ["    call AMY_VRAM_BEGIN", ...chunk, "    call AMY_VRAM_END"];
+    } else {
+      rewritten = chunk.map((entry) => {
+        const call = callTarget(entry);
+        return call && VRAM_GUARDED_ENTRY.has(call[2]) ? `${call[1]}call ${VRAM_GUARDED_ENTRY.get(call[2])}` : entry;
+      });
+    }
+    body.splice(start, chunk.length, ...rewritten);
+    vramGuardChunkStart = body.length;
+  }
+
+  // Statement compilers that can emit a register write go through these wrappers. The NMI state is
+  // read when the statement has been compiled and before its own effect is recorded.
+  const withVdpRegisterGuardPolicy = (compileStatement) => (statementArgs) => {
+    const result = compileStatement(statementArgs);
+    if (result?.handled && result.ok && result.lines) {
+      result.lines = applyVdpRegisterGuardPolicy(result.lines, nmiKnownOffNow());
+    }
+    return result;
+  };
+  const compileDisplayGraphicsSpriteGuarded = withVdpRegisterGuardPolicy(handleDisplayGraphicsSpriteStatement);
+  const compileVramTextGuarded = withVdpRegisterGuardPolicy(handleVramTextStatement);
+
   function addCompilerWarning(message) {
     const text = String(message || "").trim();
     if (!text || compilerWarningSet.has(text)) return;
@@ -3446,48 +3632,13 @@ function transpileAmyCoreOnce(sourceText, deps) {
 
   precomputeSprite16DataLengths();
 
+  // Pictures and banked uploads use the same managed wrapper as `copy ... to vram`. The former
+  // inline form (50 bytes per use) set NO_NMI and read the VDP status after re-enabling the
+  // interrupt, so a VBlank that became pending during the upload was acknowledged without its
+  // frame service. Where NMI is known off no wrapper is needed at all.
   function wrapVramUploadLines(lines) {
-    const clearLabel = makeGeneratedLabel("VramUploadClearNoNmi");
-    const doneLabel = makeGeneratedLabel("VramUploadDone");
-    return [
-      "    ld a,1",
-      "    ld (NO_NMI),a",
-      "    ld a,(VDP_R1_SHADOW)",
-      "    push af",
-      "    and $DF",
-      "    ld (VDP_R1_SHADOW),a",
-      "    ld c,a",
-      "    ld b,1",
-      "    call WRITE_REGISTER",
-      ...lines,
-      "    pop af",
-      "    ld (VDP_R1_SHADOW),a",
-      "    push af",
-      "    ld c,a",
-      "    ld b,1",
-      "    call WRITE_REGISTER",
-      "    pop af",
-      "    and $20",
-      `    jp z,${clearLabel}`,
-      "    call READ_REGISTER",
-      "    xor a",
-      "    ld (NO_NMI),a",
-      "    ei",
-      `    jp ${doneLabel}`,
-      `${clearLabel}:`,
-      "    xor a",
-      "    ld (NO_NMI),a",
-      `${doneLabel}:`
-    ];
-  }
-  function wrapVramUploadLinesOwnedByMain(lines) {
-    return [
-      "    ld a,1",
-      "    ld (NO_NMI),a",
-      ...lines,
-      "    xor a",
-      "    ld (NO_NMI),a"
-    ];
+    if (nmiKnownOffNow()) return lines;
+    return ["    call AMY_VRAM_BEGIN", ...lines, "    call AMY_VRAM_END"];
   }
   function emitPictureComponentToVram(component, target, byteCount) {
     const assetLabel = `Asset_${component.assetName}`;
@@ -3510,10 +3661,9 @@ function transpileAmyCoreOnce(sourceText, deps) {
 
   function emitUploadPicture(name, rawLine, options = {}) {
     const picture = pictureDefinitions.get(name);
-    const nmiKnownOff = knownVdpR1Value !== null && (knownVdpR1Value & 0x20) === 0;
     const wrapUpload = options.keepNmi
       ? (lines) => lines
-      : (nmiKnownOff ? wrapVramUploadLinesOwnedByMain : wrapVramUploadLines);
+      : wrapVramUploadLines;
     if (!picture) return { ok: false, lines: [], log: `Unknown picture '${name}': ${rawLine}` };
     const pc = picture.components.get("pattern_color");
     if (pc) {
@@ -3550,12 +3700,12 @@ function transpileAmyCoreOnce(sourceText, deps) {
     if (!uploaded.ok) return uploaded;
     return {
       ok: true,
-      lines: [
+      lines: applyVdpRegisterGuardPolicy([
         "    call AMY_SCREEN_OFF_NO_NMI",
         "    call AMY_SET_BITMAP_GRAPHICS_MODE",
         ...uploaded.lines,
         "    call AMY_SCREEN_ON_NMI"
-      ]
+      ], nmiKnownOffNow())
     };
   }
 
@@ -5381,6 +5531,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
   });
   for (let sourceLineNumber = 0; sourceLineNumber < lines.length; sourceLineNumber += 1) {
     activeSourceLineNumber = sourceLineNumber;
+    finishVramGuardChunk();
     const overlayDefinition = overlayDefinitions.get(sourceLineNumber);
     if (overlayDefinition) {
       if (currentProc || currentFunction) {
@@ -5413,6 +5564,27 @@ function transpileAmyCoreOnce(sourceText, deps) {
       body.push(`; @amy-source-line ${internalSourceMarker[1]}`);
       continue;
     }
+    // State before this line: the line that ends the start-up prefix still runs with NMI off.
+    startupNmiOffAtLine = startupNmiOff && startupLoopDepth === 0 && startupInEntry();
+    trackStartupNmiPrefix(line, sourceLineNumber);
+    // Inline ASM, `call asm` and included ASM can change VDP register 1 behind the compiler's
+    // back: what was known about NMI is forgotten (the explicit `nmi off` batch stays, it is the
+    // programmer's contract). A block that holds only labels and data cannot execute anything.
+    if (/^(?:call\s+asm|include\s+asm|timed\s+asm)\b/i.test(line)) resetKnownVdpR1Value();
+    else if (/^asm(?:\s+relax)?\s*\{$/i.test(line)) {
+      let executable = false;
+      for (let index = sourceLineNumber + 1; index < lines.length; index += 1) {
+        const asmLine = String(lines[index]).replace(/;.*$/, "").trim();
+        if (asmLine === "}") break;
+        if (asmLine && !/^(?:[A-Za-z_.][A-Za-z0-9_.]*:\s*)?(?:(?:db|dw|ds|defb|defw|defs|defm|dm|equ|org|align|incbin)\b.*)?$/i.test(asmLine)) { executable = true; break; }
+      }
+      if (executable) resetKnownVdpR1Value();
+    }
+    // The `nmi off` batch is lexical and belongs to one routine: it never carries into the next
+    // `sub` or `function`, which may be called with NMI on.
+    if (/^(?:sub|function)\b/i.test(line) || /^end\s+(?:sub|function)$/i.test(line)) nmiExplicitlyOff = false;
+    vramGuardChunkStatement = line;
+    vramGuardChunkNmiKnownOff = nmiKnownOffNow();
     if (fujinetCartridge) {
       const hazard = findFujinetCartridgeHazard(line);
       if (hazard) return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: ${hazard}: ${rawLine}` };
@@ -5633,7 +5805,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
       }
       if (/^(?:strip\s+\w+\s+from\b|shifted\s+tiles\b)/i.test(line) && !inData) {
         if (currentProc || currentFunction) return { ok: false, asmBody: "", log: `Scroll declarations must appear at top level: ${rawLine}` };
-        const declaration = scroll.compile(line, rawLine, nmiExplicitlyOff);
+        const declaration = scroll.compile(line, rawLine, nmiKnownOffNow());
         if (!declaration.ok) return { ok: false, asmBody: "", log: declaration.log };
         continue;
       }
@@ -6343,19 +6515,19 @@ function transpileAmyCoreOnce(sourceText, deps) {
         continue;
       }
 
-      const raycastStmt = raycast.compile(line, rawLine, currentGraphicsMode, nmiExplicitlyOff);
+      const raycastStmt = raycast.compile(line, rawLine, currentGraphicsMode, nmiKnownOffNow());
       if (raycastStmt.handled) {
         if (!raycastStmt.ok) return { ok: false, asmBody: "", log: raycastStmt.log };
         body.push(...raycastStmt.lines);
         continue;
       }
-      const scrollStmt = scroll.compile(line, rawLine, nmiExplicitlyOff);
+      const scrollStmt = scroll.compile(line, rawLine, nmiKnownOffNow());
       if (scrollStmt.handled) {
         if (!scrollStmt.ok) return { ok: false, asmBody: "", log: scrollStmt.log };
         body.push(...scrollStmt.lines);
         continue;
       }
-      const displayGraphicsSpriteStmt = handleDisplayGraphicsSpriteStatement({
+      const displayGraphicsSpriteStmt = compileDisplayGraphicsSpriteGuarded({
         line,
         rawLine,
         preferScreenOnNoNmi,
@@ -6399,7 +6571,9 @@ function transpileAmyCoreOnce(sourceText, deps) {
         }
         // Preserve the programmer's explicit critical-section intent even when
         // the R1 optimizer later proves this particular write redundant.
-        if (/^(?:nmi\s+off|disable\s+nmi)$/i.test(line)) nmiExplicitlyOff = true;
+        // The batch is opened by every statement that turns NMI off and closed by every statement
+        // that turns it on.
+        if (/^(?:nmi\s+off|disable\s+nmi|screen\s+off(?:\s+no\s+nmi)?|screen\s+on\s+no\s+nmi)$/i.test(line)) nmiExplicitlyOff = true;
         if (/^(?:nmi\s+on|enable\s+nmi)$/i.test(line)) nmiExplicitlyOff = false;
         if (/^screen\s+on$/i.test(line)) nmiExplicitlyOff = false;
         const vdpR1WarningResult = trackVdpR1SemanticWarning(line, sourceLineNumber + 1);
@@ -6494,7 +6668,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     }
 
     {
-      const vramTextStmt = handleVramTextStatement({
+      const vramTextStmt = compileVramTextGuarded({
         line,
         rawLine,
         normalizeExpression,
@@ -6530,7 +6704,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
         currentGraphicsMode,
         getTileTypeInfo,
         makeGeneratedLabel,
-        nmiExplicitlyOff
+        nmiExplicitlyOff: nmiKnownOffNow()
       });
       if (vramTextStmt.handled) {
         if (!vramTextStmt.ok) return { ok: false, asmBody: "", log: vramTextStmt.log };
@@ -6847,7 +7021,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
       makeGeneratedLabel,
       formatIxOffset,
       compileFujinetStatement,
-      compileDisplayGraphicsSpriteStatement: (inlineLine, inlineRawLine) => handleDisplayGraphicsSpriteStatement({
+      compileDisplayGraphicsSpriteStatement: (inlineLine, inlineRawLine) => compileDisplayGraphicsSpriteGuarded({
         line: inlineLine,
         rawLine: inlineRawLine,
         preferScreenOnNoNmi,
@@ -6867,7 +7041,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
         supportsNmi: !buildContext || ["os7", "eos"].some((capability) => buildContext.capabilities?.includes(capability)),
         supportsColecoBios: !buildContext || buildContext.capabilities?.includes("os7")
       }),
-      compileVramTextStatement: (inlineLine, inlineRawLine) => handleVramTextStatement({
+      compileVramTextStatement: (inlineLine, inlineRawLine) => compileVramTextGuarded({
         line: inlineLine,
         rawLine: inlineRawLine,
         normalizeExpression,
@@ -6903,7 +7077,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
         currentGraphicsMode,
         getTileTypeInfo,
         makeGeneratedLabel,
-        nmiExplicitlyOff
+        nmiExplicitlyOff: nmiKnownOffNow()
       }),
       compileVramPixelInputStatement: (inlineLine, inlineRawLine) => {
         const inlineBody = [];
@@ -7324,6 +7498,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
 
     return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: unknown statement: ${rawLine}` };
   }
+  finishVramGuardChunk();
 
   if (recordAliasStack.length) {
     return { ok: false, asmBody: "", log: `with ${recordAliasStack[recordAliasStack.length - 1].name} is missing end with` };

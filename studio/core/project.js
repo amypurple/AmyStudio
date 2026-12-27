@@ -2600,7 +2600,9 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
   const romCodeStart = cartridge ? romTitleStart + cartridge.bytes.length + 1 : romTitleStart;
   const forceTinySound = sourceHintsTinySound(asmBodyForDependencyScan);
   const alexisRuntimeForCaps = renderAlexisRuntime(asmBodyForDependencyScan, {
-    forceTinySound
+    forceTinySound,
+    // Native EOS has no $701F guard protocol: its register writes stay on the firmware routine.
+    plainRegisterWrites: metadata?.buildTarget?.platform === "adam-native-program"
   });
   const runtimeCaps = inferRuntimeCapabilities(
     project,
@@ -2671,7 +2673,8 @@ export function generateAsm(project, asmBody, assetDeclarations = [], metadata =
   // sourced from that same file. This avoids duplicate symbol bodies and silent address drift.
   const alexisRuntimeRaw = renderAlexisRuntime(nativeEos ? asmBodyWithRuntimeInitForDependencyScan : asmBodyForDependencyScan, {
     forceTinySound,
-    excludedSourcePaths: excludedRuntimeSourcePaths
+    excludedSourcePaths: excludedRuntimeSourcePaths,
+    plainRegisterWrites: nativeEos
   });
   const alexisRuntime = nativeEos
     ? routeNativeEosControllerReads(routeNativeEosFrameHalts(relocateNativeEosRamReferences(alexisRuntimeRaw, runtimeCaps), runtimeCaps))

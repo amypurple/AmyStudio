@@ -23,7 +23,7 @@ assert.match(bindStudioEventsSource, /transpileSource:\s*helpers\.transpileSourc
   "Studio shell binding must forward the bank-local Amy transpiler");
 assert.match(uiEventsSource, /downloadText,\s*transpileSource,\s*transpileAmy,\s*STUDIO_SOURCE_LANG/,
   "MegaCart compilation must destructure the injected Amy transpiler");
-const fixedSource = fs.readFileSync(path.join(examples, "megacart-bank-demo-fixed.asm"), "utf8");
+const fixedSource = fs.readFileSync(path.join(examples, "megacart-bank-demo-fixed.asm"), "utf8").replace(/\r\n/g, "\n");
 const mdkrleSource = fs.readFileSync(path.join(root, "src", "compression", "mdkrle_vram.asm"), "utf8");
 const vdpRwSource = fs.readFileSync(path.join(root, "src", "alexis_lib", "coleco_vdp_rw.asm"), "utf8");
 const vdpGuardSource = fs.readFileSync(path.join(root, "src", "alexis_lib", "coleco_vdp_guard.asm"), "utf8");

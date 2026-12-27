@@ -19,7 +19,8 @@ assert.deepEqual(result.lines, [
   "    ld (AMY_VDP_R7_SHADOW),a",
   "    ld c,a",
   "    ld b,7",
-  "    call WRITE_REGISTER"
+  // Guarded register writer; the compiler core restores OS7 WRITE_REGISTER where NMI is known off.
+  "    call AMY_VDP_WRITE_REG"
 ]);
 
 const runtime = readFileSync(new URL("../src/alexis_lib/coleco_pause.asm", import.meta.url), "utf8");

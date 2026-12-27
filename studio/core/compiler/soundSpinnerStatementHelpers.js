@@ -458,43 +458,17 @@ export function handleSoundSpinnerStatement({
     if (!Number.isInteger(step) || step < 0 || step > 255) {
       return { ok: false, handled: true, log: `play dsound step requires a compile-time byte constant: ${rawLine}` };
     }
-    const nmiOffLabel = makeGeneratedLabel("DsoundNmiWasOff");
-    const doneLabel = makeGeneratedLabel("DsoundDone");
     return {
       ok: true,
       handled: true,
       lines: [
-        "    ld a,1",
-        "    ld (NO_NMI),a",
-        "    ld a,(VDP_R1_SHADOW)",
-        "    push af",
-        "    and $DF",
-        "    ld (VDP_R1_SHADOW),a",
-        "    ld c,a",
-        "    ld b,1",
-        "    call WRITE_REGISTER",
-        "    call READ_REGISTER",
+        // Managed wrapper: NMI off at the VDP for the timed playback, previous state restored
+        // afterwards without reading the status, so a pending VBlank is served.
+        "    call AMY_VRAM_BEGIN",
         `    ld hl,${resolveAddressSymbol(playDSound[1])}`,
         `    ld c,${step}`,
         "    call AMY_PLAY_DSOUND",
-        "    pop af",
-        "    ld (VDP_R1_SHADOW),a",
-        "    push af",
-        "    ld c,a",
-        "    ld b,1",
-        "    call WRITE_REGISTER",
-        "    pop af",
-        "    and $20",
-        `    jp z,${nmiOffLabel}`,
-        "    call READ_REGISTER",
-        "    xor a",
-        "    ld (NO_NMI),a",
-        "    ei",
-        `    jp ${doneLabel}`,
-        `${nmiOffLabel}:`,
-        "    xor a",
-        "    ld (NO_NMI),a",
-        `${doneLabel}:`
+        "    call AMY_VRAM_END"
       ]
     };
   }
@@ -507,8 +481,6 @@ export function handleSoundSpinnerStatement({
     const player = playVoxPcm || playVoxPcmIndexed
       ? "AMY_PLAY_TRIPCM_SEQUENCE"
       : "AMY_PLAY_TRIPCM";
-    const nmiOffLabel = makeGeneratedLabel("TriPcmNmiWasOff");
-    const doneLabel = makeGeneratedLabel("TriPcmDone");
     const indexedLoad = playVoxPcmIndexed
       ? emitLoadInt8Into("a", playVoxPcmIndexed[2])
       : null;
@@ -546,36 +518,12 @@ export function handleSoundSpinnerStatement({
       ok: true,
       handled: true,
       lines: [
-        "    ld a,1",
-        "    ld (NO_NMI),a",
-        "    ld a,(VDP_R1_SHADOW)",
-        "    push af",
-        "    and $DF",
-        "    ld (VDP_R1_SHADOW),a",
-        "    ld c,a",
-        "    ld b,1",
-        "    call WRITE_REGISTER",
-        "    call READ_REGISTER",
+        // Managed wrapper: NMI off at the VDP for the timed playback, previous state restored
+        // afterwards without reading the status, so a pending VBlank is served.
+        "    call AMY_VRAM_BEGIN",
         ...loadSequence,
         `    call ${player}`,
-        "    pop af",
-        "    ld (VDP_R1_SHADOW),a",
-        "    push af",
-        "    ld c,a",
-        "    ld b,1",
-        "    call WRITE_REGISTER",
-        "    pop af",
-        "    and $20",
-        `    jp z,${nmiOffLabel}`,
-        "    call READ_REGISTER",
-        "    xor a",
-        "    ld (NO_NMI),a",
-        "    ei",
-        `    jp ${doneLabel}`,
-        `${nmiOffLabel}:`,
-        "    xor a",
-        "    ld (NO_NMI),a",
-        `${doneLabel}:`
+        "    call AMY_VRAM_END"
       ]
     };
   }

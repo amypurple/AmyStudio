@@ -24,9 +24,22 @@ function renderTinySoundOnceVariant(asm) {
   return `${asm.replace(loopBlock, onceBlock)}\n\nAMY_TINY_SOUND_ONCE_MODE:\n    ld a,$01\n    jr AMY_TINY_SOUND_SET_MODE\nAMY_TINY_SOUND_LOOP_MODE:\n    xor a\nAMY_TINY_SOUND_SET_MODE:\n    ld (AMY_TINYSOUND_SLOT_1+6),a\n    ld (AMY_TINYSOUND_SLOT_2+6),a\n    ret`;
 }
 
-function resolveDependencies(initialSymbols) {
+// VDP register writes are guarded against the VBlank NMI only when something asks for it:
+// the compiler's AMY_VDP_REG_GUARD marker (a register statement where NMI is not known to be
+// off), the managed VRAM wrapper, or a direct reference to AMY_VDP_WRITE_REG. Otherwise the
+// R1/R6/R7 helpers keep the plain OS7 WRITE_REGISTER and no guard code is linked, so a
+// program that owns its NMI state pays nothing.
+function needsGuardedRegisterWrites(asmBody, initialSymbols, options = {}) {
+  if (options.plainRegisterWrites) return false;
+  return /\bAMY_VDP_REG_GUARD\b/.test(asmBody)
+    || /\bAMY_VDP_WRITE_REG\b/.test(asmBody)
+    || resolveDependencies(initialSymbols).has("AMY_VRAM_BEGIN");
+}
+
+function resolveDependencies(initialSymbols, skipped = new Set()) {
   const resolved = new Set();
   const visit = (symbol) => {
+    if (skipped.has(symbol)) return;
     if (resolved.has(symbol)) return;
     const entry = alexisRuntimeCatalog[symbol];
     if (!entry) return;
@@ -54,6 +67,12 @@ const runtimeOrder = [
   "AMY_SET_DEFAULT_NAME_TABLE",
   "AMY_COPY_BYTES_TO_VRAM",
   "AMY_RELEASE_VDP_GUARD",
+  "AMY_VRAM_SET_WRITE_ADDR",
+  "AMY_VRAM_WRITE",
+  "AMY_VRAM_FILL",
+  "AMY_VRAM_READ",
+  "AMY_GET_VRAM_NMI",
+  "AMY_PUT_FRAME",
   "AMY_VPOKE",
   "AMY_VPEEK",
   "AMY_MERGE_BYTES_TO_VRAM",
@@ -96,8 +115,10 @@ const runtimeOrder = [
   "AMY_SCREEN_OFF_NO_NMI",
   "AMY_DISABLE_NMI",
   "AMY_SCREEN_ON_NMI",
+  "AMY_SCREEN_ON_NMI_ANY",
   "AMY_SCREEN_ON_NO_NMI",
   "AMY_ENABLE_NMI",
+  "AMY_ENABLE_NMI_ANY",
   "AMY_120C_ON",
   "AMY_120C_OFF",
   "AMY_120C_UPDATE",
@@ -225,6 +246,7 @@ const runtimeOrder = [
   "AMY_FILL_AT",
   "AMY_PRINT_AT",
   "AMY_PUT_AT",
+  "AMY_PUT_AT_NMI",
   "AMY_PRINT_FP5_AT",
   "AMY_CHOICE_KEYPAD_RANGE",
   "AMY_TEXT_CALC_NAME_ADDRESS"
@@ -234,7 +256,12 @@ export function renderAlexisRuntime(asmBody, options = {}) {
   const excludedSourcePaths = new Set(
     [...(options.excludedSourcePaths || [])].map((path) => String(path).replace(/\\/g, "/"))
   );
-  const used = resolveDependencies(collectUsedAlexisSymbols(asmBody, options));
+  const initialSymbols = collectUsedAlexisSymbols(asmBody, options);
+  const guardRegisterWrites = needsGuardedRegisterWrites(asmBody, initialSymbols, options);
+  const used = resolveDependencies(initialSymbols, guardRegisterWrites ? new Set() : new Set(["AMY_VDP_WRITE_REG"]));
+  const renderEntryAsm = (entryAsm) => guardRegisterWrites
+    ? entryAsm
+    : entryAsm.replace(/\bAMY_VDP_WRITE_REG\b/g, "WRITE_REGISTER");
   const needsTinySoundOnce = /\bAMY_TINY_SOUND_ONCE_MODE\b/.test(asmBody);
   if (!used.size) return "";
 
@@ -262,7 +289,7 @@ export function renderAlexisRuntime(asmBody, options = {}) {
     grouped.push(`; from ${entry.sourcePath}`);
     grouped.push(symbol === "AMY_TINY_SOUND" && needsTinySoundOnce
       ? renderTinySoundOnceVariant(entry.asm)
-      : entry.asm, "");
+      : renderEntryAsm(entry.asm), "");
   }
   lines.push(...grouped);
   return lines.join("\n").trimEnd();

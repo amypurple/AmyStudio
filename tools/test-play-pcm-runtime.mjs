@@ -96,14 +96,14 @@ try {
       assert.ok(uninterrupted.length >= 5, profile + ": measured consecutive writes");
       assert.ok(uninterrupted.every((span) => span === 447), profile + ": PCM cadence " + uninterrupted.join(","));
       reach(core, address("PLAY_SOUNDS"));
-      assert.equal(word(0x7026), address("AMY_PCM_CARRIER"), profile + ": PCM supplies tone 3 during OS7 output");
+      assert.equal(word(0x7028), address("AMY_PCM_CARRIER"), profile + ": PCM supplies tone 3 during OS7 output");
       assert.deepEqual([core.readRam(0x702b, 1)[0], core.readRam(0x7035, 1)[0]], [0x41, 0x82],
         profile + ": both music voices remain active");
       reach(core, address("AfterTwo"));
       const afterTwo = remaining();
       assert.ok(afterTwo < pcmSize && afterTwo > 0, profile + ": sample advances during frame waits");
       assert.equal(core.readRam(address("AMY_UVAR_Pressed"), 1)[0], 1, profile + ": wait updates input edges");
-      assert.notEqual(word(0x7026), address("AMY_PCM_CARRIER"), profile + ": BIOS pointer restored");
+      assert.notEqual(word(0x7028), address("AMY_PCM_CARRIER"), profile + ": BIOS pointer restored");
       reach(core, address("AfterDisabled"));
       assert.equal(remaining(), afterTwo, profile + ": NMI-off wait returns and pauses PCM");
       reach(core, address("AfterReplace"));

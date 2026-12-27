@@ -41,7 +41,9 @@ assert.deepEqual(compile("set text colors cyan at 6 count 2").lines, ["    ld hl
 assert.deepEqual(compile("set text colors cyan on dark blue at 6 count 2").lines, ["    ld hl,VRAM_COLOR + 6", "    ld de,2", "    ld a,$74", "    call FILL_VRAM"]);
 assert.deepEqual(unwrapProtectedUpload(compile("fill $20 count 8 to vram.name + $00EC").lines), ["    ld hl,VRAM_NAME + $00EC", "    ld de,8", "    ld a,$20", "    call FILL_VRAM"]);
 assert.deepEqual(compile("fill $20 count 10 at 5,8").lines, ["    ld d,8", "    ld e,5", "    ld b,10", "    ld a,$20", "    call AMY_FILL_AT"]);
-assert.deepEqual(compile("backdrop sky blue").lines, ["    ld a,$05", "    ld (AMY_VDP_R7_SHADOW),a", "    ld c,a", "    ld b,7", "    call WRITE_REGISTER"]);
+// The statement helper emits the guarded register writer; the compiler core turns it back into
+// OS7 WRITE_REGISTER where NMI is known to be off.
+assert.deepEqual(compile("backdrop sky blue").lines, ["    ld a,$05", "    ld (AMY_VDP_R7_SHADOW),a", "    ld c,a", "    ld b,7", "    call AMY_VDP_WRITE_REG"]);
 assert.deepEqual(unwrapProtectedUpload(compile("decompress TestPattern to vram.pattern").lines), ["    ld de,vram.pattern", "    push de", "    ld hl,Asset_TestPattern", "    pop de", "    call zx0_decompress"]);
 assert.equal(compile("paper black").handled, false);
 console.log("text color codegen: PASS");

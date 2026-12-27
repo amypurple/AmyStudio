@@ -10,7 +10,7 @@ AMY_SCREEN_OFF_NO_NMI:
     ld ($73C4),a
     ld c,a
     ld b,1
-    jp WRITE_REGISTER
+    jp AMY_VDP_WRITE_REG
 
 AMY_SCREEN_ON_NMI:
     ld a,($73C4)

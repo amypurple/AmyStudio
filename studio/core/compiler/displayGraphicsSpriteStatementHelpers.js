@@ -63,7 +63,7 @@ export function handleDisplayGraphicsSpriteStatement({
       handled: true,
       lines: [
         ...(quiet ? ["    call AMY_MUTE_ALL"] : []),
-        "    ld a,(VDP_R1_SHADOW)", "    and $BF", "    ld (VDP_R1_SHADOW),a", "    ld c,a", "    ld b,1", "    call WRITE_REGISTER"
+        "    ld a,(VDP_R1_SHADOW)", "    and $BF", "    ld (VDP_R1_SHADOW),a", "    ld c,a", "    ld b,1", "    call AMY_VDP_WRITE_REG"
       ]
     };
   }
@@ -72,7 +72,7 @@ export function handleDisplayGraphicsSpriteStatement({
     return {
       ok: true,
       handled: true,
-      lines: ["    ld a,(VDP_R1_SHADOW)", "    or $40", "    ld (VDP_R1_SHADOW),a", "    ld c,a", "    ld b,1", "    call WRITE_REGISTER"]
+      lines: ["    ld a,(VDP_R1_SHADOW)", "    or $40", "    ld (VDP_R1_SHADOW),a", "    ld c,a", "    ld b,1", "    call AMY_VDP_WRITE_REG"]
     };
   }
 
@@ -168,7 +168,7 @@ export function handleDisplayGraphicsSpriteStatement({
   const setSpritePatternTable = line.match(/^set\s+sprite\s+pattern\s+table\s+vram\.(pattern|spr_pat)$/i);
   if (setSpritePatternTable) {
     const registerValue = setSpritePatternTable[1].toLowerCase() === "pattern" ? "$0600" : "$0607";
-    return { ok: true, handled: true, lines: [`    ld bc,${registerValue}`, "    call WRITE_REGISTER"] };
+    return { ok: true, handled: true, lines: [`    ld bc,${registerValue}`, "    call AMY_VDP_WRITE_REG"] };
   }
 
   if (/^nmi\s+off$/i.test(line)) {

@@ -9,7 +9,7 @@ AMY_SET_SPRITES8X8:
     ld ($73C4),a
     ld c,a
     ld b,1
-    jp WRITE_REGISTER
+    jp AMY_VDP_WRITE_REG
 
 ; Select 16x16 sprites by setting the size bit in VDP R1.
 AMY_SET_SPRITES16X16:
@@ -18,7 +18,7 @@ AMY_SET_SPRITES16X16:
     ld ($73C4),a
     ld c,a
     ld b,1
-    jp WRITE_REGISTER
+    jp AMY_VDP_WRITE_REG
 
 ; Disable sprite zoom.
 AMY_SET_SPRITES_SIMPLE:
@@ -27,7 +27,7 @@ AMY_SET_SPRITES_SIMPLE:
     ld ($73C4),a
     ld c,a
     ld b,1
-    jp WRITE_REGISTER
+    jp AMY_VDP_WRITE_REG
 
 ; Enable sprite zoom (double-sized rendering).
 AMY_SET_SPRITES_DOUBLE:
@@ -36,4 +36,4 @@ AMY_SET_SPRITES_DOUBLE:
     ld ($73C4),a
     ld c,a
     ld b,1
-    jp WRITE_REGISTER
+    jp AMY_VDP_WRITE_REG

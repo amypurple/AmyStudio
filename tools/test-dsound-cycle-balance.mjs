@@ -7,7 +7,7 @@ import { alexisLibrarySources } from "../studio/core/alexisLibrarySources.genera
 
 const source = fs.readFileSync(new URL("../src/alexis_lib/coleco_dsound.asm", import.meta.url), "utf8");
 const bundledSource = alexisLibrarySources["src/alexis_lib/coleco_dsound.asm"];
-assert.equal(bundledSource, source, "embedded Studio DSOUND runtime must match its source file");
+assert.equal(bundledSource, source.replace(/\r\n/g, "\n"), "embedded Studio DSOUND runtime must match its source file");
 const profiles = ["off", "safe", "balanced", "aggressive", "experimental"];
 
 function containsSequence(bytes, sequence) {

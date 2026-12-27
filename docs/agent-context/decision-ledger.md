@@ -1,5 +1,23 @@
 # Decision Ledger
 
+## VDP and VRAM races
+
+- 2026-12-26. The guarded VDP and VRAM runtime passed the
+  [register sweep](../../tools/test-vdp-register-write-nmi-race.mjs) and
+  [bulk VRAM sweep](../../tools/test-vram-bulk-statement-nmi-race.mjs).
+  A VBlank hook that writes VRAM also requires protection after address setup.
+  The [text sweep](../../tools/test-vram-statement-nmi-race.mjs) confirms the
+  whole-transfer guard at 1,110 Off and 1,140 Balanced offsets.
+- The [PCM PSG probe](../../tools/test-play-pcm-carrier-channel.mjs) verifies that
+  the carrier uses tone 3 while OS7 keeps the two music voices active. The
+  [runtime test](../../tools/test-play-pcm-runtime.mjs) verifies normal waits and
+  447 cycles per sample across five NTSC profiles and PAL Off.
+- Whitewater's Off ROM still fits 32 KiB with its reversal table at `$FF00`.
+  The sample makes the NMI-off screen batches explicit and shares the four-byte
+  reversal body. GearColeco verified all 256 input values, unchanged write
+  bounds, and the first section with paddle and turn input. The reversal takes
+  804 emulator clock cycles per 16 bytes, up from 717 in the same test.
+
 ## 2026-11-08 - Claude toolbox lessons are contracts plus risk-selected QA
 
 The Claude toolbox is not only a set of coding recipes. Its durable value includes

@@ -322,7 +322,7 @@ export function handleVramTextStatement({
     const color = parseColecoColorNibble(backdrop[1]);
     if (color !== null) {
       const value = `$${color.toString(16).toUpperCase().padStart(2, "0")}`;
-      return { ok: true, handled: true, lines: [`    ld a,${value}`, "    ld (AMY_VDP_R7_SHADOW),a", "    ld c,a", "    ld b,7", "    call WRITE_REGISTER"] };
+      return { ok: true, handled: true, lines: [`    ld a,${value}`, "    ld (AMY_VDP_R7_SHADOW),a", "    ld c,a", "    ld b,7", "    call AMY_VDP_WRITE_REG"] };
     }
     const loadColor = emitLoadInt8ValueInto?.("a", backdrop[1]);
     if (!loadColor) {
@@ -331,7 +331,7 @@ export function handleVramTextStatement({
     return {
       ok: true,
       handled: true,
-      lines: [...loadColor, "    and $0F", "    ld (AMY_VDP_R7_SHADOW),a", "    ld c,a", "    ld b,7", "    call WRITE_REGISTER"]
+      lines: [...loadColor, "    and $0F", "    ld (AMY_VDP_R7_SHADOW),a", "    ld c,a", "    ld b,7", "    call AMY_VDP_WRITE_REG"]
     };
   }
 
@@ -452,15 +452,13 @@ export function handleVramTextStatement({
     return {
       ok: true,
       handled: true,
-      lines: [
-        "    call AMY_VRAM_BEGIN",
+      lines: wrapVramUploadLines([
         ...loadSource,
         "    ex de,hl",
         ...loadDest,
         ...loadCount,
-        `    call ${routine}`,
-        "    call AMY_VRAM_END"
-      ]
+        `    call ${routine}`
+      ])
     };
   }
 
@@ -475,15 +473,13 @@ export function handleVramTextStatement({
     return {
       ok: true,
       handled: true,
-      lines: [
-        "    call AMY_VRAM_BEGIN",
+      lines: wrapVramUploadLines([
         ...loadSource,
         "    ex de,hl",
         ...loadDest,
         ...loadCount,
-        "    call AMY_ROTATE_PATTERN_90",
-        "    call AMY_VRAM_END"
-      ]
+        "    call AMY_ROTATE_PATTERN_90"
+      ])
     };
   }
 
@@ -498,15 +494,13 @@ export function handleVramTextStatement({
     return {
       ok: true,
       handled: true,
-      lines: [
-        "    call AMY_VRAM_BEGIN",
+      lines: wrapVramUploadLines([
         ...loadSource,
         "    ex de,hl",
         ...loadDest,
         ...loadCount,
-        "    call AMY_ENLARGE_PATTERN",
-        "    call AMY_VRAM_END"
-      ]
+        "    call AMY_ENLARGE_PATTERN"
+      ])
     };
   }
 

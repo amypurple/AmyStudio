@@ -16,6 +16,8 @@ for (const [path, label] of cases) {
   const text = read(path);
   const body = text.match(new RegExp(`^${label}:\\s*([\\s\\S]*?)(?=^AMY_[A-Z0-9_]+:|(?![\\s\\S]))`, "m"))?.[1] || "";
   assert.ok(body, `${path}: missing ${label}`);
+  // The off -> on transition must use the plain OS7 write: a guarded write would defer the
+  // pending VBlank to AMY_RELEASE_VDP_GUARD, which acknowledges it without running the frame service.
   assert.match(body, /(?:call|jp)\s+WRITE_REGISTER/i, `${path}: ${label} no longer enables the VDP interrupt`);
   assert.doesNotMatch(body, /(?:call|jp)\s+READ_REGISTER/i,
     `${path}: ${label} clears a pending VBlank after enabling the interrupt`);

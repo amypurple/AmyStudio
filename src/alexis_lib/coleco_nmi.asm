@@ -10,8 +10,7 @@ AMY_DISABLE_NMI:
     ld ($73C4),a
     ld c,a
     ld b,1
-    call WRITE_REGISTER
-    ret
+    jp AMY_VDP_WRITE_REG
 
 ; Set VDP R1 interrupt-enable bit. A pending VBlank must remain latched so the
 ; VDP can deliver it immediately after interrupt enable is restored.

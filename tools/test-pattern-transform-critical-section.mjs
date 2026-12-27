@@ -6,12 +6,19 @@ import { inferAmyMemoryCapabilities } from "../studio/core/compilerFrontend.js";
 import { getRamLayout } from "../studio/ramLayouts.js";
 import { renderAlexisRuntime } from "../studio/core/alexisRuntime.js";
 
+// The transforms run after `screen on` and a label, where NMI may be on: that is where the
+// critical section is required. (At start-up, before anything can enable NMI, the compiler no
+// longer emits the wrapper.)
 const source = `
 cartridge "PATTERN CRITICAL/AMY/2026"
+text screen
+screen on
+Again:
 reflect pattern 0 to 16 count 1 vertical
 reflect pattern 16 to 17 count 1 horizontal
 rotate pattern 17 to 18 count 1 90
 enlarge pattern 18 to 32 count 1
+goto Again
 `;
 
 const result = transpileAmyForTest(source);

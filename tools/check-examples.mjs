@@ -342,8 +342,9 @@ function validateExampleAsm(ex, result) {
       { ok: firstMazePattern >= 0 && secondMazePattern > firstMazePattern, message: "Pletter slideshow did not emit both timed and clean Maze Maniac uploads" },
       { ok: !/NO_NMI/.test(timedPrefix), message: "upload picture ... with nmi was incorrectly guarded by NO_NMI before the timed upload" },
       { ok: cleanUploadStart >= 0 && cleanUploadStart < secondMazePattern, message: "clean Maze Maniac upload did not preserve explicit nmi off before upload" },
-      { ok: /ld a,1\s+ld \(NO_NMI\),a/.test(cleanSegment), message: "clean Maze Maniac upload did not raise NO_NMI before owning VDP" },
-      { ok: /xor a\s+ld \(NO_NMI\),a/.test(cleanSegment), message: "clean Maze Maniac upload did not clear NO_NMI after VDP upload" },
+      // Inside the explicit nmi off batch the VDP interrupt is disabled, so the upload needs no
+      // bracket at all: the former NO_NMI store pair guarded against an NMI that cannot occur.
+      { ok: !/NO_NMI|AMY_VRAM_BEGIN/.test(cleanSegment), message: "clean Maze Maniac upload inside nmi off still carries a guard" },
       { ok: !/call WRITE_REGISTER|call READ_REGISTER/.test(cleanSegment), message: "clean Maze Maniac upload used the heavy VDP wrapper instead of the nmi-off ownership wrapper" }
     ];
     for (const check of checks) {

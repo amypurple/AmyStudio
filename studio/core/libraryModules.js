@@ -253,6 +253,10 @@ const splitLibraryCatalog = {
     { path: "src/alexis_lib/coleco_vdp_screen_ext.asm", symbols: ["AMY_SCREEN_ON_NO_NMI"] },
     { path: "src/alexis_lib/coleco_nmi.asm", symbols: ["AMY_DISABLE_NMI", "AMY_ENABLE_NMI"] },
     { path: "src/alexis_lib/coleco_vdp_rw.asm", symbols: ["AMY_COPY_BYTES_TO_VRAM", "AMY_VPOKE", "AMY_VPEEK"] },
+    {
+      path: "src/alexis_lib/coleco_vram_guarded.asm",
+      symbols: ["AMY_VRAM_SET_WRITE_ADDR", "AMY_VRAM_WRITE", "AMY_VRAM_FILL", "AMY_VRAM_READ", "AMY_GET_VRAM_NMI", "AMY_PUT_FRAME", "AMY_PUT_AT_NMI", "AMY_SCREEN_ON_NMI_ANY", "AMY_ENABLE_NMI_ANY"]
+    },
     { path: "src/alexis_lib/coleco_vram_upload.asm", symbols: ["AMY_VRAM_BEGIN", "AMY_VRAM_END"] },
     { path: "src/alexis_lib/coleco_vdp_merge.asm", symbols: ["AMY_MERGE_BYTES_TO_VRAM"] },
     {

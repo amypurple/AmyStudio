@@ -13,4 +13,4 @@ AMY_SCREEN_ON_NO_NMI:
     ld ($73C4),a
     ld c,a
     ld b,1
-    jp WRITE_REGISTER
+    jp AMY_VDP_WRITE_REG

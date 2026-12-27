@@ -3,6 +3,9 @@ export const alexisRuntimeCatalog = {
   "AMY_VDP_WRITE_REG": {
     "group": "vdp",
     "sourcePath": "src/alexis_lib/coleco_vdp.asm",
+    "deps": [
+      "AMY_RELEASE_VDP_GUARD"
+    ],
     "asm": "AMY_VDP_WRITE_REG:\n    jp WRITE_REGISTER\n\n; Fill a VRAM range.\n; Input: HL = VRAM offset, DE = byte count, A = fill value"
   },
   "AMY_SET_BITMAP_GRAPHICS_MODE": {
@@ -113,6 +116,63 @@ export const alexisRuntimeCatalog = {
     "group": "vdp",
     "sourcePath": "src/alexis_lib/coleco_vdp_guard.asm",
     "asm": "AMY_RELEASE_VDP_GUARD:\n    ld a,($701F)\n    cp $5A\n    jr nz,AMY_RELEASE_VDP_GUARD_CLEAR\n    in a,(VDP_CTRL_PORT)\n    ld (NMI_FLAG),a\n    ld (VDP_STATUS),a\nAMY_RELEASE_VDP_GUARD_CLEAR:\n    xor a\n    ld ($701F),a\n    ret"
+  },
+  "AMY_VRAM_SET_WRITE_ADDR": {
+    "group": "vdp",
+    "sourcePath": "src/alexis_lib/coleco_vram_guarded.asm",
+    "deps": [
+      "AMY_RELEASE_VDP_GUARD"
+    ],
+    "asm": "AMY_VRAM_SET_WRITE_ADDR:\n    ret"
+  },
+  "AMY_VRAM_WRITE": {
+    "group": "vdp",
+    "sourcePath": "src/alexis_lib/coleco_vram_guarded.asm",
+    "deps": [
+      "AMY_VRAM_SET_WRITE_ADDR"
+    ],
+    "asm": "AMY_VRAM_WRITE:\n    ret"
+  },
+  "AMY_VRAM_FILL": {
+    "group": "vdp",
+    "sourcePath": "src/alexis_lib/coleco_vram_guarded.asm",
+    "deps": [
+      "AMY_VRAM_SET_WRITE_ADDR"
+    ],
+    "asm": "AMY_VRAM_FILL:\n    ret"
+  },
+  "AMY_VRAM_READ": {
+    "group": "vdp",
+    "sourcePath": "src/alexis_lib/coleco_vram_guarded.asm",
+    "deps": [
+      "AMY_RELEASE_VDP_GUARD"
+    ],
+    "asm": "AMY_VRAM_READ:\n    ret"
+  },
+  "AMY_GET_VRAM_NMI": {
+    "group": "vdp",
+    "sourcePath": "src/alexis_lib/coleco_vram_guarded.asm",
+    "deps": [
+      "AMY_VRAM_READ"
+    ],
+    "asm": "AMY_GET_VRAM_NMI:\n    ret"
+  },
+  "AMY_PUT_FRAME": {
+    "group": "vdp",
+    "sourcePath": "src/alexis_lib/coleco_vram_guarded.asm",
+    "deps": [
+      "AMY_RELEASE_VDP_GUARD"
+    ],
+    "asm": "AMY_PUT_FRAME:\n    ret"
+  },
+  "AMY_PUT_AT_NMI": {
+    "group": "text",
+    "sourcePath": "src/alexis_lib/coleco_vram_guarded.asm",
+    "deps": [
+      "AMY_TEXT_CALC_NAME_ADDRESS",
+      "AMY_VRAM_SET_WRITE_ADDR"
+    ],
+    "asm": "AMY_PUT_AT_NMI:\n    ret"
   },
   "AMY_VPOKE": {
     "group": "vdp",
@@ -303,12 +363,35 @@ export const alexisRuntimeCatalog = {
   "AMY_SCREEN_OFF_NO_NMI": {
     "group": "vdp",
     "sourcePath": "src/alexis_lib/coleco_vdp.asm",
+    "deps": [
+      "AMY_VDP_WRITE_REG"
+    ],
     "asm": "AMY_SCREEN_OFF_NO_NMI:\n    ld bc,$0182\n    jp WRITE_REGISTER"
   },
   "AMY_DISABLE_NMI": {
     "group": "vdp",
     "sourcePath": "src/vendor/cvdevkit_sdcc/lib4ksa",
+    "deps": [
+      "AMY_VDP_WRITE_REG"
+    ],
     "asm": "; Match lib4ksa disable_nmi: clear the VDP interrupt-enable bit in R1.\nAMY_DISABLE_NMI:\n    ld a,($73C4)\n    and $DF\n    ld ($73C4),a\n    ld c,a\n    ld b,1\n    call WRITE_REGISTER\n    ret"
+  },
+  "AMY_SCREEN_ON_NMI_ANY": {
+    "group": "vdp",
+    "sourcePath": "src/alexis_lib/coleco_vram_guarded.asm",
+    "deps": [
+      "AMY_SCREEN_ON_NMI",
+      "AMY_VDP_WRITE_REG"
+    ],
+    "asm": "AMY_SCREEN_ON_NMI_ANY:\n    jp AMY_SCREEN_ON_NMI"
+  },
+  "AMY_ENABLE_NMI_ANY": {
+    "group": "vdp",
+    "sourcePath": "src/alexis_lib/coleco_vram_guarded.asm",
+    "deps": [
+      "AMY_ENABLE_NMI"
+    ],
+    "asm": "AMY_ENABLE_NMI_ANY:\n    jp AMY_ENABLE_NMI"
   },
   "AMY_SCREEN_ON_NMI": {
     "group": "vdp",
@@ -318,6 +401,9 @@ export const alexisRuntimeCatalog = {
   "AMY_SCREEN_ON_NO_NMI": {
     "group": "vdp",
     "sourcePath": "src/alexis_lib/coleco_vdp.asm",
+    "deps": [
+      "AMY_VDP_WRITE_REG"
+    ],
     "asm": "AMY_SCREEN_ON_NO_NMI:\n    ld a,($73C4)\n    or $40\n    and $DF\n    ld ($73C4),a\n    ld c,a\n    ld b,1\n    jp WRITE_REGISTER"
   },
   "AMY_ENABLE_NMI": {
@@ -328,21 +414,33 @@ export const alexisRuntimeCatalog = {
   "AMY_SET_SPRITES8X8": {
     "group": "sprites",
     "sourcePath": "src/alexis_lib/coleco_sprite.asm",
+    "deps": [
+      "AMY_VDP_WRITE_REG"
+    ],
     "asm": "AMY_SET_SPRITES8X8:\n    ld a,($73C4)\n    and $FD\n    ld ($73C4),a\n    ld c,a\n    ld b,1\n    jp WRITE_REGISTER\n\n; Select 16x16 sprites by setting the size bit in VDP R1."
   },
   "AMY_SET_SPRITES16X16": {
     "group": "sprites",
     "sourcePath": "src/alexis_lib/coleco_sprite.asm",
+    "deps": [
+      "AMY_VDP_WRITE_REG"
+    ],
     "asm": "AMY_SET_SPRITES16X16:\n    ld a,($73C4)\n    or $02\n    ld ($73C4),a\n    ld c,a\n    ld b,1\n    jp WRITE_REGISTER\n\n; Disable sprite zoom."
   },
   "AMY_SET_SPRITES_SIMPLE": {
     "group": "sprites",
     "sourcePath": "src/alexis_lib/coleco_sprite.asm",
+    "deps": [
+      "AMY_VDP_WRITE_REG"
+    ],
     "asm": "AMY_SET_SPRITES_SIMPLE:\n    ld a,($73C4)\n    and $FE\n    ld ($73C4),a\n    ld c,a\n    ld b,1\n    jp WRITE_REGISTER\n\n; Enable sprite zoom (double-sized rendering)."
   },
   "AMY_SET_SPRITES_DOUBLE": {
     "group": "sprites",
     "sourcePath": "src/alexis_lib/coleco_sprite.asm",
+    "deps": [
+      "AMY_VDP_WRITE_REG"
+    ],
     "asm": "AMY_SET_SPRITES_DOUBLE:\n    ld a,($73C4)\n    or $01\n    ld ($73C4),a\n    ld c,a\n    ld b,1\n    jp WRITE_REGISTER"
   },
   "AMY_SET_SPRITE_COUNT": {
@@ -910,6 +1008,9 @@ export const alexisRuntimeCatalog = {
   "AMY_VRAM_BEGIN": {
     "group": "vdp",
     "sourcePath": "src/alexis_lib/coleco_vram_upload.asm",
+    "deps": [
+      "AMY_VDP_WRITE_REG"
+    ],
     "asm": "AMY_VRAM_BEGIN:\n    pop hl\n    ld a,($73C4)\n    push af\n    push hl\n    and $DF\n    ld ($73C4),a\n    ld c,a\n    ld b,1\n    call WRITE_REGISTER\n    ret"
   },
   "AMY_VRAM_END": {

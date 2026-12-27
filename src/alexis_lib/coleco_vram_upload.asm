@@ -21,8 +21,7 @@ AMY_VRAM_BEGIN:
     ld ($73C4),a
     ld c,a
     ld b,1
-    call WRITE_REGISTER
-    ret
+    jp AMY_VDP_WRITE_REG    ; guarded: an NMI must not split this register write
 
 AMY_VRAM_END:
     pop hl                  ; caller return address
@@ -30,7 +29,7 @@ AMY_VRAM_END:
     ld ($73C4),a
     ld c,a
     ld b,1
-    call WRITE_REGISTER
+    call WRITE_REGISTER     ; NMI is disabled at the VDP here: no guard needed
     ld a,($73C4)
     and $20
     jr z,AMY_VRAM_END_DONE

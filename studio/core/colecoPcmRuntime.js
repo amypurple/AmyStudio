@@ -48,20 +48,20 @@ AMY_PCM_COMPLETE:
     out ($FF),a
     ret
 
-${hasOs7Sound ? `; The BIOS reads the current tone-3 area via $7026. Supply the carrier
+${hasOs7Sound ? `; The BIOS reads the current tone-3 area via $7028. Supply the carrier
 ; only during output. Restore the BIOS pointer before updating schedules.
 AMY_PCM_PLAY_SOUNDS:
     ld hl,(AMY_PCM_REMAINING)
     ld a,h
     or l
     jp z,PLAY_SOUNDS
-    ld hl,($7026)
+    ld hl,($7028)
     push hl
     ld hl,AMY_PCM_CARRIER
-    ld ($7026),hl
+    ld ($7028),hl
     call PLAY_SOUNDS
     pop hl
-    ld ($7026),hl
+    ld ($7028),hl
     ret` : ""}
 
 ; Called with the new frame's NMI_FLAG cleared. C indicates a frame

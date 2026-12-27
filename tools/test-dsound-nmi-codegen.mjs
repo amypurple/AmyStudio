@@ -18,21 +18,17 @@ const result = handleSoundSpinnerStatement({
 assert.equal(result.ok, true);
 assert.equal(result.handled, true);
 const asm = result.lines.join("\n");
-assert.match(asm, /ld \(NO_NMI\),a/);
-assert.match(asm, /ld a,\(VDP_R1_SHADOW\)/);
-assert.match(asm, /and \$DF/);
-assert.match(asm, /call WRITE_REGISTER/);
-assert.match(asm, /call READ_REGISTER/);
+// The playback runs inside the managed wrapper (formerly a 50-byte inline copy that read the VDP
+// status after re-enabling the interrupt and so dropped a pending VBlank's frame service).
+assert.match(asm, /call AMY_VRAM_BEGIN/);
 assert.match(asm, /ld hl,AMY_UDATA_VoiceData/);
 assert.match(asm, /ld c,6/);
 assert.match(asm, /call AMY_PLAY_DSOUND/);
-assert.match(asm, /pop af\n    ld \(VDP_R1_SHADOW\),a/);
-assert.match(asm, /and \$20\n    jp z,AMY_DsoundNmiWasOff_0/);
-assert.match(asm, /ei/);
-assert.match(asm, /AMY_DsoundDone_1:/);
+assert.match(asm, /call AMY_VRAM_END/);
+assert.doesNotMatch(asm, /READ_REGISTER/, "the VDP status must not be read around the playback");
 
 const playIndex = asm.indexOf("call AMY_PLAY_DSOUND");
-assert.ok(asm.indexOf("and $DF") < playIndex, "NMI disable must happen before playback");
-assert.ok(asm.indexOf("pop af", playIndex) > playIndex, "NMI state restore must happen after playback");
+assert.ok(asm.indexOf("call AMY_VRAM_BEGIN") < playIndex, "NMI disable must happen before playback");
+assert.ok(asm.indexOf("call AMY_VRAM_END", playIndex) > playIndex, "NMI state restore must happen after playback");
 
 console.log("dsound NMI protection codegen: PASS");
