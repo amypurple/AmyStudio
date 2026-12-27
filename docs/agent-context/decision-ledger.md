@@ -7,7 +7,10 @@ active picture, with 24 border rows per side in NTSC and 48 in PAL, above
 and below the picture. It presents the most recent picture with a complete
 lower border. Normal framebuffer reads and emulator frame boundaries stay
 on the active picture. Save-state version 114 preserves the displayed
-overscan and the frame in progress. See `tools/test-gearcoleco-overscan.mjs`.
+overscan and the frame in progress. CRT mode uses the same timed frame and
+applies its calibrated tube crop after aligning the active picture. See
+`tools/test-gearcoleco-overscan.mjs` and
+`tools/test-crt-television-geometry.mjs`.
 
 ## GearColeco raster and PSG rebuild
 

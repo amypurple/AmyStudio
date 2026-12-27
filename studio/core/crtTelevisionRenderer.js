@@ -249,8 +249,16 @@ function virtualTmsRaster(target, source, { backdropIndex = 1, region = "ntsc" }
   context.fillStyle = TMS9918_COLORS[backdropIndex & 0x0F];
   context.fillRect(0, 0, raster.width, raster.height);
   context.imageSmoothingEnabled = false;
-  context.drawImage(source, geometry.horizontalBorder, geometry.verticalBorderTop,
-    geometry.activeWidth, geometry.activeHeight);
+  const borderRows = (source.height - geometry.activeHeight) / 2;
+  if (source.width === geometry.activeWidth && Number.isInteger(borderRows)
+      && borderRows > 0 && borderRows <= geometry.verticalBorderBottom) {
+    // Align the active picture with the tube geometry, preserving the timed
+    // border rows at their original height before applying the CRT crop.
+    context.drawImage(source, geometry.horizontalBorder, geometry.verticalBorderTop - borderRows);
+  } else {
+    context.drawImage(source, geometry.horizontalBorder, geometry.verticalBorderTop,
+      geometry.activeWidth, geometry.activeHeight);
+  }
   return raster;
 }
 

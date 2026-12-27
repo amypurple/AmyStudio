@@ -49,7 +49,7 @@ import {
 } from "./routineCycleProfiler.js?v=20260801-profile-readable";
 import { createControllerSetupUi } from "./controllerSetupUi.js?v=20261004-keyboard-port-routing1";
 import { detectEmulatorMedia, EMULATOR_MEDIA_KIND, isKnownEmulatorMediaName } from "./emulatorMediaDetection.js?v=20261002-adam-media-autodetect1";
-import { DEFAULT_CRT_EFFECTS, renderCrtTelevision, resetCrtTelevisionPersistence } from "./crtTelevisionRenderer.js?v=20261024-crt-effects";
+import { DEFAULT_CRT_EFFECTS, renderCrtTelevision, resetCrtTelevisionPersistence } from "./crtTelevisionRenderer.js?v=20261227-crt-overscan";
 
 const SEED = 0x19770527;
 const PLAYBACK_MAX_CATCHUP_FRAMES = 4;
@@ -1405,7 +1405,7 @@ export function createRomTestRecorderUi({
 
   function render({ forceInspector = false } = {}) {
     const screenCanvas = dialog.querySelector("canvas.rom-recorder__screen");
-    const overscan = !crtViewEnabled && field("overscan").value === "vertical"
+    const overscan = crtViewEnabled || field("overscan").value === "vertical"
       ? core.getVerticalOverscanView() : null;
     const framebuffer = overscan || core.getFramebufferView();
     const resized = screenCanvas.width !== framebuffer.width || screenCanvas.height !== framebuffer.height;
@@ -2153,10 +2153,6 @@ export function createRomTestRecorderUi({
       }
     });
     field("overscan").addEventListener("change", () => {
-      if (crtViewEnabled && field("overscan").value === "vertical") {
-        action("crtView").click();
-        return;
-      }
       if (core && recorder) render();
     });
     field("vdpTiming").addEventListener("change", async () => {
@@ -2241,7 +2237,6 @@ export function createRomTestRecorderUi({
       resetCrtTelevisionPersistence(dialog.querySelector("canvas.rom-recorder__crt-screen"));
       renderCrtViewButton();
       applyScale();
-      if (crtViewEnabled) renderCrtDisplay();
       if (core && recorder) render();
       focusGameCanvas();
       setRecorderStatus(crtViewEnabled

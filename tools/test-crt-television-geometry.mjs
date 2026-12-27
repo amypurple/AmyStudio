@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { getCrtTelevisionGeometry } from "../studio/core/crtTelevisionRenderer.js";
+import { getCrtTelevisionGeometry, renderCrtTelevision } from "../studio/core/crtTelevisionRenderer.js";
 
 const ntsc = getCrtTelevisionGeometry("ntsc");
 assert.equal(ntsc.activeWidth, 256);
@@ -52,4 +52,44 @@ assert.equal(adamPal.cropY, 43);
 assert.equal(adamPal.cropBottom, 37);
 assert.equal(adamPal.sourceHeight, 214);
 
-console.log("CRT television geometry: PASS");
+const draws = [];
+function canvas(width = 0, height = 0) {
+  const surface = { width, height };
+  const context = new Proxy({
+    canvas: surface,
+    drawImage: (...args) => draws.push({ surface, args }),
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} })
+  }, { get: (target, name) => target[name] ?? (() => {}) });
+  surface.getContext = () => context;
+  return surface;
+}
+globalThis.document = { createElement: () => canvas() };
+
+for (const [region, borderRows] of [["ntsc", 24], ["pal", 48]]) {
+  const target = canvas();
+  const geometry = getCrtTelevisionGeometry(region, "adam");
+  const source = canvas(256, 192 + 2 * borderRows);
+  renderCrtTelevision(target, source, { region, cabinet: "adam" });
+  const composite = draws.find(({ args }) => args[0] === source);
+  const rasterY = geometry.verticalBorderTop - borderRows;
+  assert.deepEqual(composite.args, [source, geometry.horizontalBorder, rasterY],
+    "draw timed borders at native size before the CRT crop");
+  const firstWarpRow = draws.find(({ surface, args }) =>
+    surface !== target && args[0] === composite.surface);
+  assert.equal(firstWarpRow.args[2] - rasterY, borderRows - 11,
+    "the CRT's first visible row must come from the timed upper border");
+  const lastWarpRow = draws.findLast(({ surface, args }) =>
+    surface === firstWarpRow.surface && args[0] === composite.surface);
+  assert.equal(lastWarpRow.args[2] - rasterY, borderRows + 192 + 10,
+    "the CRT's last visible row must come from the timed lower border");
+
+  draws.length = 0;
+  const activeOnly = canvas(256, 192);
+  renderCrtTelevision(target, activeOnly, { region, cabinet: "adam" });
+  assert.deepEqual(draws.find(({ args }) => args[0] === activeOnly).args,
+    [activeOnly, geometry.horizontalBorder, geometry.verticalBorderTop, 256, 192]);
+  draws.length = 0;
+}
+
+console.log("CRT television geometry and timed overscan: PASS");
