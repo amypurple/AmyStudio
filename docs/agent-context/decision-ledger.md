@@ -1,5 +1,20 @@
 # Decision Ledger
 
+## Repeat keywords used as EQU names
+
+The preprocessor distinguishes repeat blocks from declarations such as
+`RepT EQU $727A` and `Repeat EQU 2`. The lexer also keeps those names
+as operands where applicable. Inline ASM and the standalone CLI share
+the repeat opener check. See `tools/test-inline-asm-rept.mjs`.
+
+BRAWL ROW v0.9.11 rebuilt its 512 KiB MegaCart with `RepT` in bank 3.
+Its build checked 361 relative jumps and 99 cycle-counted tasks. All 36
+fighter pairings reached the fight with the expected fighters in each
+of NTSC and PAL.
+The Off audit passed all 908 examples with unchanged sizes and assembly
+hashes. All 20 catalogue self-tests passed in Off and Balanced, and all
+four registered ROM runtime tests passed.
+
 ## CRT persistence and the Graphics II pattern mask
 
 The emulator dialog applies optional linear-light frame persistence after

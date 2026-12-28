@@ -35,6 +35,13 @@ function startsSingleQuotedLiteral(line, index) {
     return false;
 }
 
+// A repeat keyword may also be the name on the left of an EQU.
+export function asmRepeatOpener(line) {
+    const match = /^\s*(\.?rept|repeat)(?=\s|$)\s*(.*)$/i.exec(line);
+    if (!match || /^\.?equ(?:\s|$)/i.test(match[2])) return null;
+    return match[1].replace(/^\./, '').toUpperCase();
+}
+
 // Alternate spellings that other Z80 assemblers accept and that old sources
 // use. They are rewritten to the canonical form before tokenizing:
 //   sub a,b / and a,n / xor a,(hl) / or a,c / cp a,n   ->  sub b ...
@@ -436,7 +443,9 @@ export class Lexer {
                 if (checkMnemonic.startsWith('.')) {
                     checkMnemonic = checkMnemonic.substring(1);
                 }
-                if (this.directives.includes(checkMnemonic)) {
+                // Repeat blocks are handled before lexing. In operand position these
+                // names can be EQU references, as in `DW RepT` or `JP Repeat`.
+                if (checkMnemonic !== 'REPT' && checkMnemonic !== 'REPEAT' && this.directives.includes(checkMnemonic)) {
                     label = parts[0];
                     mnemonic = parts[1];
                     operands_str = parts.slice(2).join(' ');

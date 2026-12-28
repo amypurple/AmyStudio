@@ -1,4 +1,4 @@
-import { Directive, Instruction, Lexer, NumberParser, Operand } from "./parserCore.js";
+import { asmRepeatOpener, Directive, Instruction, Lexer, NumberParser, Operand } from "./parserCore.js";
 import { Z80Optimizer } from "./optimizerCore.js?v=20260712-optimizer-sync";
 
 let compiledBinary = null;
@@ -882,7 +882,7 @@ function isIxIyDisplacementOperandText(value) {
                     // LABEL: EQU value
                     // .equ LABEL, value (TASM style)
                     const equMatch = matchEqu(trimmed);
-                    if (/^\.?(?:if|ifdef|ifndef|macro|rept|repeat|while|switch)\b/i.test(trimmed)) declarationDepth++;
+                    if (!equMatch && (asmRepeatOpener(trimmed) || /^\.?(?:if|ifdef|ifndef|macro|while|switch)\b/i.test(trimmed))) declarationDepth++;
                     if (/^\.?(?:endif|endm|endr|rend|wend|endswitch)\b/i.test(trimmed)) declarationDepth = Math.max(0, declarationDepth - 1);
 
                     if (equMatch) {
@@ -909,11 +909,11 @@ function isIxIyDisplacementOperandText(value) {
                 for (const line of lines) {
                     const upperTrimmed = line.trim().toUpperCase();
                     // Track block nesting
-                    const reptOpensHere = /^\.?REPT(?:\s|$)/.test(upperTrimmed);
-                    if (upperTrimmed.startsWith('REPEAT ') || upperTrimmed === 'REPEAT' || reptOpensHere ||
+                    const repeatOpener = asmRepeatOpener(upperTrimmed);
+                    if (repeatOpener ||
                         upperTrimmed.startsWith('WHILE ')) {
                         blockDepth++;
-                        if (reptOpensHere) reptLetDepth++;
+                        if (repeatOpener === 'REPT') reptLetDepth++;
                     }
                     if (reptLetDepth > 0 && /^\.?ENDM(?:\s|;|$)/.test(upperTrimmed)) {
                         blockDepth--;
@@ -1256,8 +1256,8 @@ function isIxIyDisplacementOperandText(value) {
                     // Check for REPEAT directive. REPT n ... ENDM (or ENDR) is the same block under
                     // the name most Z80 assemblers use; it used to be lexed as a directive and then
                     // ignored, so its body was assembled once without any message.
-                    const reptOpener = /^\.?REPT(?:\s|$)/.test(upperTrimmed);
-                    if (upperTrimmed.startsWith('REPEAT ') || upperTrimmed === 'REPEAT' || reptOpener) {
+                    const repeatOpener = asmRepeatOpener(trimmed);
+                    if (repeatOpener) {
                         // Parse: REPEAT count [, counterVar]
                         const afterRepeat = trimmed.replace(/^\.?[A-Za-z]+/, '').trim();
                         let countExpr, counterVar = null;
@@ -1285,12 +1285,12 @@ function isIxIyDisplacementOperandText(value) {
                         // Find matching REND/ENDR (handle nesting). A block opened with REPT also
                         // closes with ENDM; an ENDM that belongs to a MACRO definition inside the
                         // block closes that definition, not the block.
-                        const openers = [reptOpener ? 'REPT' : 'REPEAT'];
+                        const openers = [repeatOpener];
                         let endIdx = i + 1;
                         while (openers.length > 0 && endIdx < lines.length) {
                             const checkLine = lines[endIdx].trim().toUpperCase().replace(/;.*$/, '').trim();
-                            if (checkLine.startsWith('REPEAT ') || checkLine === 'REPEAT') openers.push('REPEAT');
-                            else if (/^\.?REPT(?:\s|$)/.test(checkLine)) openers.push('REPT');
+                            const nestedRepeat = asmRepeatOpener(checkLine);
+                            if (nestedRepeat) openers.push(nestedRepeat);
                             else if (/^\.?MACRO(?:\s|$)/.test(checkLine)) openers.push('MACRO');
                             else if (checkLine === 'REND' || checkLine === 'ENDR' || checkLine === '.ENDR' ||
                                 checkLine.startsWith('REND ') || checkLine.startsWith('ENDR ')) {
@@ -1303,7 +1303,7 @@ function isIxIyDisplacementOperandText(value) {
                         endIdx--; // Point to REND/ENDR/ENDM
 
                         if (openers.length !== 0) {
-                            throw new Error(reptOpener
+                            throw new Error(repeatOpener === 'REPT'
                                 ? `REPT at line ${i + 1}: Missing ENDM (or ENDR)`
                                 : `REPEAT at line ${i + 1}: Missing REND/ENDR`);
                         }
@@ -1360,7 +1360,7 @@ function isIxIyDisplacementOperandText(value) {
                 }
 
                 // Recursively expand nested REPEATs that were inside outer REPEATs
-                if (result.some(l => /^(?:REPEAT\s|\.?REPT(?:\s|$))/.test(l.trim().toUpperCase()))) {
+                if (result.some(asmRepeatOpener)) {
                     return this.expandRepeatBlocks(result);
                 }
 

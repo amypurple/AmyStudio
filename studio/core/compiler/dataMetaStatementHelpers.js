@@ -1,4 +1,5 @@
 import { checkDataDeprecation } from "./deprecations.js";
+import { asmRepeatOpener } from "../../vendor/amyscvassembly/parserCore.js";
 
 export function handleDataMetaStatement({
   line,
@@ -119,13 +120,13 @@ export function handleDataMetaStatement({
       // repeated with the body and stop the build with a duplicate-label error, so the lines
       // inside such a block carry only their source-line comment.
       {
-        const REPEAT_OPEN = /^\.?(?:rept|repeat|while|macro)(?:\s|$)/i;
+        const BLOCK_OPEN = /^\.?(?:while|macro)(?:\s|$)/i;
         const REPEAT_CLOSE = /^\.?(?:endm|endr|rend|wend|endw)(?:\s|$)/i;
         let depth = 0;
         state.asmBuffer = state.asmBuffer.filter((entry) => {
           const text = String(entry || "").replace(/;.*$/, "").trim();
           if (/^\.AMY_USER_ASM_LINE_\d+:$/.test(text)) return depth === 0;
-          if (REPEAT_OPEN.test(text)) depth += 1;
+          if (asmRepeatOpener(text) || BLOCK_OPEN.test(text)) depth += 1;
           else if (REPEAT_CLOSE.test(text) && depth > 0) depth -= 1;
           return true;
         });

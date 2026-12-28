@@ -21,6 +21,8 @@ const table = (built) => {
 const times = (count, bytes) => Array.from({ length: count }, () => bytes).flat();
 try {
   const cases = [
+    ["repeat keywords as EQU names", "RepT equ $727A\nRepeat equ 2\n  dw RepT\n  db Repeat", [0x7a, 0x72, 2]],
+    ["keyword EQU within a repeat", "  rept 1\nRepeat .equ 7\n  db Repeat\n  endr", [7]],
     ["rept 4 / endm", "  rept 4\n    db 1,2,3,4\n  endm", times(4, [1, 2, 3, 4])],
     ["REPT / ENDM upper case", "  REPT 4\n    DB 1,2,3,4\n  ENDM", times(4, [1, 2, 3, 4])],
     ["rept / endr", "  rept 3\n    db 5,6\n  endr", times(3, [5, 6])],
