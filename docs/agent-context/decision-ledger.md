@@ -1,5 +1,18 @@
 # Decision Ledger
 
+## Hand-managed MegaCart ROM data warning
+
+An unanchored BRAWL ROW v0.9.11 build assembles successfully with the shared
+pool at `$FB6F`. The earlier pairing sweep reached the fight but skipped
+the one-player ladder path that reads the shared data after a bank switch.
+Claude's anchored rebuild passed his twelve ladder fight comparisons.
+
+Studio and the CLI now warn when the assembled pool starts in the switchable
+window and the source directly reads a MegaCart bank-select address. Studio
+opens warning details automatically. The diagnostic preserves the build
+layout. Use `AMY_ROM_DATA_HERE:` for placement and `--fixed-rom-data` to
+enforce the fixed-window limit in CLI builds.
+
 ## Repeat keywords used as EQU names
 
 The preprocessor distinguishes repeat blocks from declarations such as

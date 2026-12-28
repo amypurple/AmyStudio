@@ -37,6 +37,9 @@ export function createStatusAsmUiHelpers({
     if (!normalized) return "Ready.";
     const lines = normalized.split("\n").map((line) => line.trim()).filter(Boolean);
     const firstLine = lines[0] || "Ready.";
+    if (firstLine.startsWith("BANKED ROM WARNING:")) {
+      return "Banked ROM warning · place AMY_ROM_DATA_HERE: in the fixed window";
+    }
     if (/compile failed/i.test(firstLine)) {
       const useful = lines.find((line) => /(?:\[error\]|\berror\b|line\s+\d+)/i.test(line) && !/^compile failed\.?$/i.test(line));
       const message = useful ? useful.replace(/^\[error\]\s*/i, "") : firstLine;
@@ -173,7 +176,7 @@ export function createStatusAsmUiHelpers({
     }
     if (els.statusDetails) {
       const statusKind = classifyStatusText(statusText || "");
-      els.statusDetails.open = statusKind === "error";
+      els.statusDetails.open = statusKind === "error" || statusText?.startsWith("BANKED ROM WARNING:");
     }
     if (onUpdateStatusPanel) onUpdateStatusPanel(currentSummary);
   }

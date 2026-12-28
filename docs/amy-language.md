@@ -6230,8 +6230,17 @@ For a monolithic ColecoVision build with a hand-managed ROM layout, the
 `AMY_ROM_DATA_HERE:` label in an inline ASM block places the compiler's text literals
 and native ROM data at that point. Use it once, in non-executed space such as the
 end of the fixed-bank payload before padding to the switchable window. The assembler
-checks that the pool stays within $8000–$BFFF. Existing sources keep their ordinary
-layout unless they use this label. Inline ASM tables retain their source order.
+checks that the pool stays within $8000–$BFFF. Without an anchor, the compiler
+appends the pool after the code, including in builds with no `ORG` directive.
+This differs from r12.13.1 and can move text and tables into the switchable
+window. Hand-managed MegaCart builds should anchor shared data in the fixed
+window. Inline ASM tables retain their source order.
+
+> **Banked ROM warning.** If a build places the pool at or above `$C000`
+> and detects direct reads from MegaCart bank-select addresses, Studio and
+> the CLI show the pool address and the placement fix. Use `--fixed-rom-data`
+> in automated CLI builds to enforce the fixed-window limit even when bank
+> selection uses indirect or computed addresses.
 
 Bank-local symbols intended for another output must be declared explicitly in
 the project manifest. Public names resolve automatically to Amy procedure,

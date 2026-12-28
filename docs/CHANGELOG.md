@@ -1,3 +1,10 @@
+## Hand-managed MegaCart ROM data
+
+- Since r12.13.1, unanchored Amy text and ROM tables can move after the code.
+  The CLI and Studio warn when the resulting pool starts in the switchable window and
+  it detects direct MegaCart bank-select reads. Use `AMY_ROM_DATA_HERE:` to
+  place shared data in the fixed window.
+
 ## 2026-12-27 - CRT persistence in the emulator display
 
 - The emulator's quick settings have **Persistence**: Off (default), Two-frame

@@ -27,6 +27,7 @@ import {
   rewriteImmediateByteTempCoordinateUses as rewriteImmediateByteTempCoordinateUsesCore
 } from "../studio/core/compilerFrontend.js";
 import { transpileAmySource } from "../studio/core/amyCompiler.js";
+import { getBankedRomDataWarning } from "../studio/core/compiler/bankedRomDataWarning.js";
 import { buildMegaCartImage, MEGACART_BANK_BYTES } from "../studio/core/megaCartImage.js";
 import { buildMegaCartProject } from "../studio/core/megaCartProjectBuild.js";
 import { buildMegaCartImportTrampolines } from "../studio/core/megaCartTrampolines.js";
@@ -1051,14 +1052,9 @@ async function main() {
   }
   if (opts.fixedWindowReport) fixedBank = reportFixedBank(assembled.fixedWindowUsedBytes);
   const diagnostics = diagnosticsFromTranspile(srcPath, "transpile", transpiled, sourceText);
-  if (opts.target === "colecovision-cartridge" && rom.length > 0x4000) {
-    // The finalizer appends the unanchored pool after the user assembly.
-    const poolStart = transpiled.asmBody.search(/^; --- Amy (?:text literals|ROM data) ---\s*$/m);
-    const beforePool = transpiled.asmBody.slice(0, Math.max(0, poolStart));
-    const origins = [...beforePool.matchAll(/^[ \t]*\.?org[ \t]+([^;\r\n]+)/gim)];
-    if (poolStart >= 0 && !/^\s*AMY_ROM_DATA_HERE:\s*$/im.test(beforePool)
-        && /^(?:\$0*c000|0x0*c000|0*c000h|49152)$/i.test(origins.at(-1)?.[1].trim() || "")) {
-      const warning = 'Amy ROM data follows ORG $C000. If this ROM is banked, place AMY_ROM_DATA_HERE: in the fixed window ($8000-$BFFF) to keep the data visible across bank switches.';
+  if (opts.target === "colecovision-cartridge") {
+    const warning = getBankedRomDataWarning(transpiled.asmBody, assembled.symbols, rom.length);
+    if (warning) {
       console.warn(`WARN ${warning}`);
       diagnostics.push(diagnosticFromLog(srcPath, "package", warning, "warning", sourceText));
     }

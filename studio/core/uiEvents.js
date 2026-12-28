@@ -1,5 +1,6 @@
 import { getEditorAdapter } from "./editor/editorAdapter.js";
 import { explainAssemblerError } from "./compiler/beginnerHints.js";
+import { getBankedRomDataWarning } from "./compiler/bankedRomDataWarning.js";
 import { previewColecoSoundEvents } from "./colecoSoundPreview.js?v=20260907-selection";
 import { buildPsgSoundAsm, convertSamplesToPsgSound, psgSoundToPreviewEvents } from "./wavToPsgSound.js";
 import { buildAdamBootDataPack, buildAdamBootDisk, buildAdamExpansionDataPack, buildAdamExpansionDisk, buildAdamNativeProgramDataPack, buildAdamNativeProgramDisk } from "./adamDiskImage.js?v=20261001-native-multiblock1";
@@ -1172,7 +1173,11 @@ export function bindStudioRuntimeEvents(ctx) {
         ? " BIOS previews available."
         : "";
       const targetNote = ` Target: ${buildContext.platform}${buildContext.warnings.length ? ` (${buildContext.warnings.join(" ")})` : ""}.`;
-      setStatus(appendCartridgeNormalizationWarning(`Compile OK: ${compiledRom.length} bytes, ${symbols} symbols${optimizationNote}.${targetNote}${previewNote}${megaCartNote}${diskNote}${sourceMapNote}${buildTranspileWarningNote(built.res)}`, getSourceCartridgeMeta()));
+      const bankWarning = buildContext.platform === "colecovision-cartridge" && !isMegaCartBuild && !isFujiNetAppBankBuild
+        ? getBankedRomDataWarning(built.res.asmBody, result.symbols, compiledRom.length)
+        : "";
+      const compileStatus = appendCartridgeNormalizationWarning(`Compile OK: ${compiledRom.length} bytes, ${symbols} symbols${optimizationNote}.${targetNote}${previewNote}${megaCartNote}${diskNote}${sourceMapNote}${buildTranspileWarningNote(built.res)}`, getSourceCartridgeMeta());
+      setStatus(bankWarning ? `${bankWarning}\n${compileStatus}` : compileStatus);
       closeTopbarMenu();
     } catch (e) {
       const failedProject = getProject();
