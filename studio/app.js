@@ -1010,8 +1010,11 @@ function buildSourceMarkedAsm(projectToBuild, normalAsm, normalTranspile) {
   const markedAsm = generateAsm(projectToBuild, marked.asmBody, marked.assets || [], marked.metadata || {});
   const strippedAsm = stripGeneratedSourceMarkers(markedAsm).trimEnd();
   const strippedBody = stripGeneratedSourceMarkers(marked.asmBody);
-  if (strippedBody !== normalTranspile.asmBody) {
-    const normalLines = normalTranspile.asmBody.split(/\r?\n/);
+  // Inline ASM emits source-line comments in both transpilation modes.
+  const normalBody = stripGeneratedSourceMarkers(normalTranspile.asmBody);
+  const normalAsmWithoutMarkers = stripGeneratedSourceMarkers(normalAsm).trimEnd();
+  if (strippedBody !== normalBody) {
+    const normalLines = normalBody.split(/\r?\n/);
     const strippedLines = strippedBody.split(/\r?\n/);
     const mismatch = normalLines.findIndex((line, index) => line !== strippedLines[index]);
     return {
@@ -1020,8 +1023,8 @@ function buildSourceMarkedAsm(projectToBuild, normalAsm, normalTranspile) {
     };
   }
 
-  if (strippedAsm !== normalAsm) {
-    const normalLines = normalAsm.split(/\r?\n/);
+  if (strippedAsm !== normalAsmWithoutMarkers) {
+    const normalLines = normalAsmWithoutMarkers.split(/\r?\n/);
     const strippedLines = strippedAsm.split(/\r?\n/);
     const mismatch = normalLines.findIndex((line, index) => line !== strippedLines[index]);
     const detail = mismatch >= 0

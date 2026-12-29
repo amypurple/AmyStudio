@@ -6234,7 +6234,8 @@ checks that the pool stays within $8000–$BFFF. Without an anchor, the compiler
 appends the pool after the code, including in builds with no `ORG` directive.
 This differs from r12.13.1 and can move text and tables into the switchable
 window. Hand-managed MegaCart builds should anchor shared data in the fixed
-window. Inline ASM tables retain their source order.
+window. Data-only inline ASM blocks can join the ROM data pool. Inline ASM
+blocks that mix code and data retain their source order.
 
 > **Banked ROM warning.** If a build places the pool at or above `$C000`
 > and detects direct reads from MegaCart bank-select addresses, Studio and
