@@ -46,6 +46,20 @@ assert.equal(isBreakpointEligibleLine("else"), false);
 assert.equal(isBreakpointEligibleLine("end if"), false);
 assert.equal(isBreakpointEligibleLine("elseif Score = 1 then"), true);
 
+const dataSource = [
+  "data A bytes 1,2",
+  "data B in fixed words align 4 $1234",
+  'data C chars "[]"',
+  "data D bytes align 16 ' multiline table",
+  "  1,2",
+  "end data",
+  "data E object size 1,1 sprites 0",
+  "  frame tiles 0",
+  "end data",
+  "screen on"
+].join("\n");
+assert.deepEqual([...breakpointEligibleLineNumbers(dataSource)], [10]);
+
 const structuredSource = [
   "record Actor",
   "  u8 X",

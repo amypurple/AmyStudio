@@ -20,7 +20,7 @@ import {
   createSourceBreakpointController,
   instrumentAmySourceWithSourceMarkers,
   stripGeneratedSourceMarkers
-} from "./core/editor/sourceBreakpoints.js?v=20261011-picture-declarations";
+} from "./core/editor/sourceBreakpoints.js?v=20261229-source-breakpoints";
 import {
   DEFAULT_BIOS_CANDIDATES,
   getActiveEmulatorBackend,
@@ -118,7 +118,7 @@ import {
 import { createPreviewShellHelpers } from "./core/previewShell.js";
 import { exportProject as exportProjectCore, importProjectObject as importProjectObjectCore } from "./core/projectPersistence.js";
 import { createStatusAsmUiHelpers } from "./core/statusAsmUi.js?v=20261228-banked-rom-warning";
-import { transpileAmyCore } from "./core/compiler/transpileAmyCore.js?v=20261220-fujinet-merge";
+import { transpileAmyCore } from "./core/compiler/transpileAmyCore.js?v=20261229-source-breakpoints";
 import { bindAsmViewEvents, bindTopUiEvents, bindStudioRuntimeEvents } from "./core/uiEvents.js?v=20261228-banked-rom-warning";
 import { bindStudioShellEvents } from "./core/bindStudioEvents.js?v=20261226-typed-speech";
 import { bytesToBase64, formatByteSize } from "./core/utils/bytes.js";

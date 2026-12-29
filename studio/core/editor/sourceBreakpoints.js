@@ -81,7 +81,11 @@ export function breakpointEligibleLineNumbers(sourceText) {
       continue;
     }
     if (/^enum\b/i.test(line)) { block = "enum"; continue; }
-    if (/^data\b/i.test(line) && !/=/.test(line)) { block = "data"; continue; }
+    if (/^data\s+[a-z_]\w*\s+(?:in\s+fixed\s+)?(?:bytes|words|chars|bitmap8|sprite16)(?:\s+align\s+[^\s;,']+)?\s*(?:'.*)?$/i.test(line)
+      || /^data\s+[a-z_]\w*\s+(?:object|metasprite)\b/i.test(line)) {
+      block = "data";
+      continue;
+    }
     if (/^picture\s+[A-Za-z_][A-Za-z0-9_]*\s*:?\s*$/i.test(line) && !/^picture\s+screen\s*$/i.test(line)) {
       block = "picture";
       continue;

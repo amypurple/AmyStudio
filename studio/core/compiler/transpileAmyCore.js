@@ -500,7 +500,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
         continue;
       }
 
-      if (!isActive()) result[index] = "";
+      if (!isActive()) result[index] = /^debug\s+source\s+marker\s+\d+$/i.test(line) ? "debug source marker 0" : "";
     }
 
     if (stack.length) {
@@ -956,7 +956,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
         if (label && (reachableRoutineGotoReferences.has(label) || topLevelGotoReferences.has(label))) {
           dead = false;
         } else {
-          result[index] = "";
+          result[index] = /^debug\s+source\s+marker\s+\d+$/i.test(line) ? "debug source marker 0" : "";
           continue;
         }
       }
@@ -5794,6 +5794,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     runtimeInitRecords,
     supported: ["colecovision-cartridge", "colecovision-megacart"].includes(buildContext?.platform ?? "colecovision-cartridge")
   });
+  let insertedSourceMarkerCount = 0;
   for (let sourceLineNumber = 0; sourceLineNumber < lines.length; sourceLineNumber += 1) {
     activeSourceLineNumber = sourceLineNumber;
     finishVramGuardChunk();
@@ -5828,7 +5829,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
     let line = stripAmyInlineComment(rawLine).trim();
     const internalSourceMarker = line.match(/^debug\s+source\s+marker\s+(\d+)$/i);
     if (internalSourceMarker) {
-      body.push(`; @amy-source-line ${internalSourceMarker[1]}`);
+      insertedSourceMarkerCount += 1;
+      if (Number(internalSourceMarker[1]) > 0) body.push(`; @amy-source-line ${internalSourceMarker[1]}`);
       continue;
     }
     // `guard off` ... `guard on`: a compile-time region, no code. Inside a routine it ends with the
@@ -6235,7 +6237,8 @@ function transpileAmyCoreOnce(sourceText, deps) {
           get insideRoutine() { return Boolean(currentFunction || (currentProc && lowerName(currentProc) !== "start")); },
           get needsImplicitStart() { return !currentProc; },
           ensureImplicitStartForExecutable,
-          get sourceLineNumber() { return sourceLineNumber + 1; },
+          // Debug-only statements must leave the identity of user ASM labels intact.
+          get sourceLineNumber() { return sourceLineNumber + 1 - insertedSourceMarkerCount; },
           resolveAsmInclude: (includePath) => resolveStaticAbiInclude?.(includePath),
           rewriteUserSymbolsInExpression,
           rewriteUserSymbolsInAsmLine,
