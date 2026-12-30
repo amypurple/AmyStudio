@@ -21,6 +21,8 @@
 //   3. finish() appends only the raw routines that the program names. A program without raw forms
 //      gets nothing: no marker, no routine, no byte.
 
+import { alexisRuntimeCatalog } from "../alexisRuntimeCatalog.generated.js";
+
 const MARK = "\u0001";
 const MARKER = new RegExp(`'${MARK}raw\\|([a-z]*)\\|([^${MARK}]*)${MARK}`);
 const MARKER_GLOBAL = new RegExp(`\\s*'${MARK}raw\\|[a-z]*\\|[^${MARK}]*${MARK}`, "g");
@@ -106,7 +108,8 @@ export function restoreRawPrefix(text) {
     if (!offRoutine) {
       return ownedPlain && OWNED_NMI_PLAIN_STATEMENT.test(statement[2].replace(/'[^"]*$/, "").trim()) ? `${statement[1]}raw ${statement[2]}` : line;
     }
-    return RAW_STATEMENT.test(statement[2]) && !/^raw\s/i.test(statement[2]) ? `${statement[1]}raw ${statement[2]}` : line;
+    const guardOffRead = /\bget\s+char\s+at\b/i.test(code);
+    return (RAW_STATEMENT.test(statement[2]) || guardOffRead) && !/^raw\s/i.test(statement[2]) ? `${statement[1]}raw ${statement[2]}` : line;
   }).join("\n");
 }
 
@@ -174,6 +177,70 @@ function spritePartGroup(suffix, loop) {
   return [{ name: `AMY_RAW_UPDATE_SPRITES_PARTIAL${suffix}`, lines: [
     "    add a,a", "    add a,a", "    ld b,a", ...seekWriteDE, "    ld c,$BE", `${label}:`, ...loop(label), "    ret"] }];
 }
+
+function guardOffSpriteGroup() {
+  // Use the same upload and priority code as the guarded entries. In particular the
+  // identity-order fallback must still mask the color byte and write the end marker.
+  return ["AMY_UPDATE_SPRITES", "AMY_UPDATE_SPRITES_FLICKER"].map((symbol) => {
+    const source = alexisRuntimeCatalog[symbol].asm;
+    const lines = source
+      .replace(/^    ld a,\$A5\n    ld \(\$701F\),a\n/m, "")
+      .replace(/^    call AMY_RELEASE_VDP_GUARD\n/m, "")
+      .replace(/\bAMY_UPDATE_SPRITES/g, "AMY_MANUAL_UPDATE_SPRITES");
+    if (/\$701F|AMY_RELEASE_VDP_GUARD/.test(lines) || lines === source) {
+      throw new Error(`Cannot remove the VDP guard from ${symbol}`);
+    }
+    return { name: symbol.replace("AMY_", "AMY_MANUAL_"), lines: lines.split("\n").slice(1) };
+  });
+}
+
+const manualRegisterEntries = [
+  "AMY_SCREEN_ON_NO_NMI", "AMY_SCREEN_OFF_NO_NMI", "AMY_DISABLE_NMI",
+  "AMY_SET_SPRITES8X8", "AMY_SET_SPRITES16X16",
+  "AMY_SET_SPRITES_SIMPLE", "AMY_SET_SPRITES_DOUBLE"
+];
+const manualRegisterRoutines = manualRegisterEntries.map((symbol) => ({
+  name: symbol.replace("AMY_", "AMY_MANUAL_"),
+  lines: alexisRuntimeCatalog[symbol].asm.split("\n").slice(1)
+    .map((line) => line.replace(/\bAMY_VDP_WRITE_REG\b/, "WRITE_REGISTER"))
+}));
+const manualRegisterTargets = new Map(manualRegisterEntries.map((symbol, index) =>
+  [symbol, manualRegisterRoutines[index].name]));
+
+// Geometry helpers share their coordinate math and scratch RAM with the guarded
+// versions. Clone only the routines on a path to the marked byte read or write.
+const geometryEntries = [
+  "AMY_MODE2_PSET", "AMY_MODE2_PRESET", "AMY_MODE2_PSET_COLOR",
+  "AMY_MODE2_PLOT_CLIP", "AMY_MODE2_PLOT_COLOR_CLIP", "AMY_MODE2_PLOT_BCMAYBE_COLOR",
+  "AMY_MODE2_LINE_PLOT_CURRENT", "AMY_MODE2_LINE_CORE", "AMY_MODE2_LINE", "AMY_MODE2_LINE_COLOR",
+  "AMY_MODE2_CIRCLE_PLOT_POINTS", "AMY_MODE2_CIRCLE_CORE", "AMY_MODE2_CIRCLE", "AMY_MODE2_CIRCLE_COLOR",
+  "AMY_MODE3_PSET", "AMY_MODE3_PGET", "AMY_MODE3_PSET_FAST", "AMY_MODE3_HLINE",
+  "AMY_MODE3_LINE", "AMY_MODE3_BOX"
+];
+const geometryLabels = new Map(geometryEntries.flatMap((symbol) =>
+  Array.from(alexisRuntimeCatalog[symbol].asm.matchAll(/^(\w+):/gm), ([, label]) =>
+    [label, `AMY_MANUAL_${label.replace(/^AMY_/, "")}`])));
+const manualGeometryRoutines = geometryEntries.map((symbol) => ({
+  name: geometryLabels.get(symbol),
+  lines: [
+    // Scratch EQU definitions have no call site for the runtime linker to discover.
+    ...(alexisRuntimeCatalog[symbol].deps ?? []).filter((dep) => dep.endsWith("_GEOMETRY_SCRATCH"))
+      .map((dep) => `; Runtime dependency: ${dep}`),
+    ...alexisRuntimeCatalog[symbol].asm.split("\n").slice(1).map((line) =>
+      line.replace(/\b\w+\b/g, (word) => geometryLabels.get(word) ??
+        (word === "AMY_VPEEK" ? "AMY_RAW_VPEEK_PACED" : word === "AMY_VPOKE" ? "AMY_RAW_VPOKE" : word)))
+  ]
+}));
+const mode3Set = geometryLabels.get("AMY_MODE3_PSET");
+const mode3FastSet = geometryLabels.get("AMY_MODE3_PSET_FAST");
+// PSET checks bounds then falls through into PSET_FAST in the library source.
+const manualGeometryGroups = manualGeometryRoutines.flatMap((routine) => {
+  if (routine.name === mode3FastSet) return [];
+  if (routine.name === mode3Set) {
+    return [[routine, manualGeometryRoutines.find(({ name }) => name === mode3FastSet)]];
+  }
+  return [[routine]];
+});
 function thirdsGroup(suffix) {
   const loop = `AMY_RAW_DEFINE_THIRDS${suffix}_LOOP`;
   // HL = source, DE = address in the first third, BC = true byte count: the same bytes to the
@@ -285,8 +352,16 @@ const RAW_RUNTIME_GROUPS = [
   // AMY_VPEEK register contract: HL = VRAM address; A = value.
   [{ name: "AMY_RAW_VPEEK", lines: ["    ld a,l", "    out ($BF),a", "    ld a,h", "    out ($BF),a", "    in a,($BE)", "    ret"] }],
   [{ name: "AMY_RAW_VPEEK_PACED", lines: ["    ld a,l", "    out ($BF),a", "    ld a,h", "    out ($BF),a", "    jr $+2", "    nop", "    in a,($BE)", "    ret"] }],
+  [{ name: "AMY_RAW_GET_CHAR_AT", lines: [
+    "    call AMY_RAW_CALC_OFFSET",
+    "    ld hl,($73F6)",
+    "    add hl,de",
+    "    jp AMY_RAW_VPEEK_PACED"
+  ] }],
   spriteGroup("", otir), spriteGroup("_PACED", outiPaced),
-  spritePartGroup("", otir), spritePartGroup("_PACED", outiPaced)
+  spritePartGroup("", otir), spritePartGroup("_PACED", outiPaced),
+  ...[...guardOffSpriteGroup(), ...manualRegisterRoutines].map((routine) => [routine]),
+  ...manualGeometryGroups
 ];
 export const RAW_RUNTIME_NAMES = RAW_RUNTIME_GROUPS.flat().map((part) => part.name);
 
@@ -522,7 +597,16 @@ export function createRawFormHelpers(deps) {
         lines.push(`${call[1]}${call[2]} ${HELPER_TWINS.get(call[3])}`);
         continue;
       }
-      if (call[3] === "AMY_UPDATE_SPRITES_FLICKER") error = "raw update sprites sends the table in its own order; it cannot be combined with sprites flicker on";
+      if (call[3] === "AMY_UPDATE_SPRITES_FLICKER") {
+        if (form.explicit) error = "raw update sprites sends the table in its own order; it cannot be combined with sprites flicker on";
+        else {
+          used.add("AMY_MANUAL_UPDATE_SPRITES_FLICKER");
+          used.add("AMY_MANUAL_UPDATE_SPRITES");
+          effective = true;
+          lines.push(`${call[1]}${call[2]} AMY_MANUAL_UPDATE_SPRITES_FLICKER`);
+          continue;
+        }
+      }
       if (BARE_ALREADY.test(call[3])) effective = true;
       lines.push(entry);
     }
@@ -530,6 +614,26 @@ export function createRawFormHelpers(deps) {
       error = "paced after N is available for raw copy ... to vram and raw flush vram, written on a line of their own (not after then)";
     }
     return { lines, effective, error };
+  }
+
+  function rewriteGuardOffCalls(chunk, usesRawLowering) {
+    return chunk.map((entry) => {
+      const call = /^(\s*(?:call|jp)\s+)(\w+)\s*$/.exec(entry);
+      const plain = call && (manualRegisterTargets.get(call[2]) ?? geometryLabels.get(call[2]));
+      if (plain) {
+        used.add(plain);
+        return `${call[1]}${plain}`;
+      }
+      if (!usesRawLowering && call?.[2] === "AMY_UPDATE_SPRITES") {
+        used.add("AMY_MANUAL_UPDATE_SPRITES");
+        return `${call[1]}AMY_MANUAL_UPDATE_SPRITES`;
+      }
+      if (!/^\s*(?:call|jp)\s+AMY_GET_CHAR_AT\s*$/.test(entry)) return entry;
+      used.add("AMY_RAW_GET_CHAR_AT");
+      used.add("AMY_RAW_CALC_OFFSET");
+      used.add("AMY_RAW_VPEEK_PACED");
+      return entry.replace("AMY_GET_CHAR_AT", "AMY_RAW_GET_CHAR_AT");
+    });
   }
 
   function matchLiteralAtConstantCell(chunk, index) {
@@ -584,7 +688,7 @@ export function createRawFormHelpers(deps) {
     for (const name of RAW_RUNTIME_NAMES) if (new RegExp(`\\b${name}\\b`).test(text)) wanted.add(name);
     const emitted = new Set();
     // Dependencies between groups (a routine that calls another one).
-    const dependencies = (part) => part.lines.map((entry) => /^\s*(?:call|jp|jr)\s+(?:n?z\s*,\s*)?(AMY_(?:RAW|FAST)_\w+)/.exec(entry)?.[1])
+    const dependencies = (part) => part.lines.map((entry) => /^\s*(?:call|jp|jr)\s+(?:(?:nz|z|nc|c|po|pe|p|m)\s*,\s*)?(AMY_(?:RAW|FAST|MANUAL)_\w+)/.exec(entry)?.[1])
       .filter((name) => name && RAW_RUNTIME_NAMES.includes(name));
     for (let changed = true; changed;) {
       changed = false;
@@ -610,5 +714,5 @@ export function createRawFormHelpers(deps) {
     }
   }
 
-  return { compileSpecial, rewriteChunk, rewriteDisplayOff, sharePacedCopies, finish, noteUse };
+  return { compileSpecial, rewriteChunk, rewriteGuardOffCalls, rewriteDisplayOff, sharePacedCopies, finish, noteUse };
 }

@@ -171,7 +171,7 @@ export function inferAmyMemoryCapabilities(sourceText, sourceHintsTinySound) {
   const usesScreenOnNmi = /^\s*(?:screen\s+on|nmi\s+on)\s*$/im.test(codeText);
   const needsTextVdpGuard =
     /^\s*put\s+char\b/im.test(codeText) ||
-    /=\s*get\s+char\s+at\b/im.test(codeText) ||
+    /^(?![ \t]*raw\b)[^\r\n]*=\s*get\s+char\s+at\b/im.test(codeText) ||
     /^\s*v(?:poke|peek)\b/im.test(codeText) ||
     /^\s*fill(?:\s+.+?\s+count\s+.+?\s+at\b|\s+at\b)/im.test(codeText) ||
     /^\s*update\s+sprites\b/im.test(codeText) ||

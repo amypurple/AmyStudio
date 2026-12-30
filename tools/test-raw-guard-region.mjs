@@ -103,6 +103,114 @@ end sub
   const noRawable = (directive) => `u8 V = 1\ntext screen\nscreen on\n${directive}\nV = V + 1\nL:\nwait\ngoto L\n`;
   assert.deepEqual([...build(temp.dir, "zero-a", noRawable("guard off")).rom], [...build(temp.dir, "zero-b", noRawable("")).rom], "guard off itself emits no byte");
 
+  const charRead = build(temp.dir, "char-read", `u8 Tile = 0
+text screen
+screen on no nmi
+guard off
+put char 65 at 3,7
+Tile = get char at 3,7
+L:
+goto L
+`);
+  assert.match(charRead.asm, /call AMY_RAW_GET_CHAR_AT/);
+  assert.doesNotMatch(charRead.asm, /AMY_GET_CHAR_AT:|AMY_RELEASE_VDP_GUARD|\(\$701F\)/);
+  const charCore = await boot(charRead);
+  runTo(charCore, addressOf(charRead, "AMY_ULBL_L"));
+  assert.equal(charCore.readRam(addressOf(charRead, "Tile"), 1)[0], 65);
+  charCore.destroy();
+
+  // Seed the same fifth-sprite status for both paths. The protected sprite
+  // keeps first priority, and the disabled path returns to identity order.
+  const spriteSource = (scope) => `tile screen
+screen on no nmi
+sprites stable 1 to 1
+sprites flicker on
+set sprite count 6
+${Array.from({ length: 6 }, (_, i) => `set sprite ${i} to 40,${i * 8},${i},15`).join("\n")}
+${scope}
+First:
+update sprites
+Second:
+update sprites
+sprites flicker off
+Identity:
+update sprites
+Done:
+goto Done
+`;
+  const spriteOrders = async (program) => {
+    const core = await boot(program);
+    try {
+      runTo(core, addressOf(program, "AMY_ULBL_First"));
+      core.writeRam(addressOf(program, "VDP_STATUS"), Uint8Array.of(0x40));
+      const orders = [];
+      for (const label of ["Second", "Identity", "Done"]) {
+        runTo(core, addressOf(program, `AMY_ULBL_${label}`));
+        const table = vram(core, 0x1b00, 25);
+        assert.equal(table[24], 0xd0);
+        orders.push(table.filter((_, index) => index % 4 === 2));
+      }
+      assert.equal(core.getDroppedVramAccesses(), 0);
+      return orders;
+    } finally {
+      core.destroy();
+    }
+  };
+  const manualSprites = build(temp.dir, "manual-sprites", spriteSource("guard off"));
+  const guardedSprites = build(temp.dir, "guarded-sprites", spriteSource(""));
+  assert.match(manualSprites.asm, /call AMY_MANUAL_UPDATE_SPRITES_FLICKER/);
+  assert.doesNotMatch(manualSprites.asm, /AMY_RELEASE_VDP_GUARD|\(\$701F\)/);
+  const manualOrders = await spriteOrders(manualSprites);
+  assert.deepEqual(manualOrders, await spriteOrders(guardedSprites));
+  assert.deepEqual(manualOrders, [[1, 2, 3, 4, 5, 0], [1, 3, 4, 5, 0, 2], [0, 1, 2, 3, 4, 5]]);
+
+  const geometrySource = (scope) => `bitmap screen
+${scope}
+screen on no nmi
+pset 10,10 color 15
+line 20,20 to 40,40 color 15
+L:
+goto L
+`;
+  const geometry = build(temp.dir, "manual-geometry", geometrySource("guard off"));
+  assert.match(geometry.asm, /AMY_MANUAL_MODE2_LINE_COLOR:/);
+  assert.doesNotMatch(geometry.asm, /AMY_RELEASE_VDP_GUARD|\(\$701F\)/);
+  assert.equal(await digestOf(geometry), await digestOf(build(temp.dir, "guarded-geometry", geometrySource(""))));
+
+  const multicolor = build(temp.dir, "manual-multicolor", `u8 Pixel = 0
+multicolor screen
+screen on no nmi
+guard off
+pset multicolor 2,2 color 5
+Pixel = pget multicolor 2,2
+L:
+goto L
+`);
+  assert.match(multicolor.asm, /AMY_MANUAL_MODE3_PGET:/);
+  assert.doesNotMatch(multicolor.asm, /AMY_RELEASE_VDP_GUARD|\(\$701F\)/);
+  const multiCore = await boot(multicolor);
+  try {
+    runTo(multiCore, addressOf(multicolor, "AMY_ULBL_L"));
+    assert.equal(multiCore.readRam(addressOf(multicolor, "Pixel"), 1)[0], 5);
+    assert.equal(multiCore.getDroppedVramAccesses(), 0);
+  } finally {
+    multiCore.destroy();
+  }
+
+  const registers = build(temp.dir, "mixed-vdp-registers", `tile screen
+screen on
+wait
+backdrop blue
+guard off
+sprites 8x8
+guard on
+L:
+goto L
+`);
+  assert.match(registers.asm, /call AMY_VDP_WRITE_REG/);
+  assert.match(registers.asm, /call AMY_MANUAL_SET_SPRITES8X8/);
+  assert.match(registers.asm, /AMY_MANUAL_SET_SPRITES8X8:[^:]*jp WRITE_REGISTER/);
+
   // 3. paced after N, constant.
   const split = (clause) => `${row32}\ntext screen\nscreen on\nwait\nwait\n${mark("G0")}\nraw copy Row32 count 32 to vram.name + 64${clause}\n${mark("G1")}\nL:\ngoto L\n`;
   const cyclesOf = async (clause) => {

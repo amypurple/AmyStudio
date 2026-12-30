@@ -2494,6 +2494,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
   let vramGuardChunkStart = 0;
   let vramGuardChunkStatement = null;
   let vramGuardChunkNmiKnownOff = true;
+  let vramGuardChunkExplicitOff = false;
   // Guard report: what each statement was given, recorded after its guards are settled. The
   // listing comments are added only when the build asks for them.
   const guardReportEntries = [];
@@ -2528,6 +2529,10 @@ function transpileAmyCoreOnce(sourceText, deps) {
     const start = vramGuardChunkStart;
     vramGuardChunkStatement = null;
     vramGuardChunkStart = body.length;
+    if (statement && vramGuardChunkExplicitOff) {
+      body.splice(start, body.length - start, ...rawForms.rewriteGuardOffCalls(body.slice(start), Boolean(rawFormChunk)));
+      vramGuardChunkStart = body.length;
+    }
     if (rawFormChunk) {
       const form = rawFormChunk;
       const special = rawFormHandledSpecially;
@@ -2647,7 +2652,9 @@ function transpileAmyCoreOnce(sourceText, deps) {
       resetBufferedVdpR1PureModifiers();
       return;
     }
-    for (const entry of bufferedVdpR1PureModifiers) body.push(...entry.lines);
+    for (const entry of bufferedVdpR1PureModifiers) {
+      body.push(...(entry.guardOff ? rawForms.rewriteGuardOffCalls(entry.lines, false) : entry.lines));
+    }
     resetBufferedVdpR1PureModifiers();
   }
 
@@ -5836,6 +5843,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
     // `guard off` ... `guard on`: a compile-time region, no code. Inside a routine it ends with the
     // routine; outside any routine it is the default for everything below, routines included.
     if (/^guard\s+(?:on|off)$/i.test(line) && !inAsm && !inData) {
+      flushBufferedVdpR1PureModifiers();
       const off = /off$/i.test(line);
       if (off) rawNoteLines.regions.push(sourceLineNumber + 1);
       if (currentProc || currentFunction) guardOffRoutine = off;
@@ -5921,6 +5929,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
       && (nmiExplicitlyOff || (knownVdpR1Value !== null && (knownVdpR1Value & 0x20) === 0) || startupNmiOffAtLine)
       && !(buildContext?.capabilities?.includes("eos") && !buildContext.capabilities.includes("os7"));
     vramGuardChunkNmiKnownOff = nmiKnownOffNow();
+    vramGuardChunkExplicitOff = guardOffRoutine && !inAsm;
     if (fujinetCartridge) {
       const hazard = findFujinetCartridgeHazard(line);
       if (hazard) return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: ${hazard}: ${rawLine}` };
@@ -6035,14 +6044,14 @@ function transpileAmyCoreOnce(sourceText, deps) {
           return { ok: false, asmBody: "", log: `enter ${scene.name} is only valid from mainline in Amy scene v1.` };
         }
         ensureImplicitStartForExecutable();
-        body.push("    call AMY_VRAM_BEGIN");
+        if (!guardOffRoutine) body.push("    call AMY_VRAM_BEGIN");
         body.push("    xor a");
         body.push("    ld (AMY_ACTIVE_SCENE),a");
         if (debugScenePoison) body.push("    call AMY_SCENE_DEBUG_POISON");
         body.push(`    call ${ensureProcAsmSymbol(scene.enterRoutine)}`);
         body.push(`    ld a,${scene.value}`);
         body.push("    ld (AMY_ACTIVE_SCENE),a");
-        body.push("    call AMY_VRAM_END");
+        if (!guardOffRoutine) body.push("    call AMY_VRAM_END");
         continue;
       }
     }
@@ -6992,6 +7001,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
               category: currentVdpR1Classification.category,
               label: currentVdpR1Classification.label,
               lineNumber: sourceLineNumber + 1,
+              guardOff: guardOffRoutine,
               lines: displayGraphicsSpriteStmt.lines
             });
           } else {

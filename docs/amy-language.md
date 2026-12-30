@@ -2334,6 +2334,11 @@ Inside a routine the region ends at `guard on` or at the end of the routine.
 Outside any routine, `guard off` is the default for everything below it in the
 file, routines included, until `guard on`. The region is lexical: a routine
 called from inside it keeps its own guards unless it says `guard off` itself.
+The unguarded helpers preserve `get char at` readback, bitmap and multicolor
+drawing, and the stable and rotating sprite priorities of `update sprites`.
+Calls inside the region use plain register writes even when code elsewhere in
+the same ROM needs guarded writes. A typical batch uses `nmi off` before the
+region and `nmi on` after it, with no NMI toggles between its VDP calls.
 
 In a region the compiler can prove has both display and NMI off, three or more
 eligible constant copies of up to 256 bytes can share a paced writer. The
