@@ -315,7 +315,7 @@ def amy_sample_pages(screenshot_dir):
             ROOT / "studio" / "examples-src" / "toolchain-benchmark-tile-animation.alexis",
             screenshot_dir / "amy-tile-animation.png",
             None,
-            "Balanced: 1,150 occupied bytes; shared-pattern and six-ship Name Table animation",
+            "Balanced: 1,082 occupied bytes; Pro startup with the same shared-pattern and six-ship animation",
         ),
     ]
     flow = [Paragraph("Amy Studio source and GearColeco results", styles["H1x"])]
@@ -474,7 +474,7 @@ def pure_asm_reference_page(screenshot_dir):
             "reuses the ColecoVision BIOS font and VDP routines; a private font and runtime would be "
             "more independent but larger. Matching hand-written ASM versions now cover all six "
             "fixtures and pass their GearColeco oracles. Together they occupy 5,265 bytes versus "
-            "6,919 for Amy Studio, a 1,654-byte difference. The current build includes VDP-critical NMI deferral and a bounded frame-wait fallback; the latter prevents a reproducible missed-NMI stall.",
+            "6,851 for Amy Studio, a 1,586-byte difference. The current build includes VDP-critical NMI deferral and a bounded frame-wait fallback that prevents a reproducible missed-NMI stall.",
             styles["Bodyx"],
         ),
         Paragraph(
