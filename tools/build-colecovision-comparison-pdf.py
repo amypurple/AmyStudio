@@ -287,7 +287,7 @@ def amy_sample_pages(screenshot_dir):
             ROOT / "studio" / "examples-src" / "toolchain-benchmark-warrior-bitmap.alexis",
             screenshot_dir / "amy-warrior.png",
             None,
-            "Exact GearColeco output; all eight tools reproduce the same target image",
+            "2,950-byte direct UPKR build. Exact pattern, color, and framebuffer in NTSC and PAL.",
         ),
         (
             "Visual Controller Input",
@@ -474,7 +474,7 @@ def pure_asm_reference_page(screenshot_dir):
             "reuses the ColecoVision BIOS font and VDP routines; a private font and runtime would be "
             "more independent but larger. Matching hand-written ASM versions now cover all six "
             "fixtures and pass their GearColeco oracles. Together they occupy 5,265 bytes versus "
-            "6,851 for Amy Studio, a 1,586-byte difference. The current build includes VDP-critical NMI deferral and a bounded frame-wait fallback that prevents a reproducible missed-NMI stall.",
+            "6,807 for Amy Studio, a 1,542-byte difference. The current build includes VDP-critical NMI deferral and a bounded frame-wait fallback that prevents a reproducible missed-NMI stall.",
             styles["Bodyx"],
         ),
         Paragraph(

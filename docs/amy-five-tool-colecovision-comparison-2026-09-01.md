@@ -102,14 +102,14 @@ Evidence: [December 20 SDK benchmark inputs and ROMs](https://amypurple.github.i
 | Sample | Pure ASM* | Amy Studio | devkitSMS | NewColeco | PkK's devkit | PVColLib | CVBasic | ugBASIC | z88dk |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Hello World | **184** | 218 | 581 | 795 | 1,001 | 1,106 | 816 | 781 | 1,980 |
-| Warrior bitmap | 3,066 | **2,994** | 3,843 | 3,643 | 4,682 | 4,525 | 4,313 | 7,040 | 4,976 |
+| Warrior bitmap | 3,066 | **2,950** | 3,843 | 3,643 | 4,682 | 4,525 | 4,313 | 7,040 | 4,976 |
 | Controller Visual | **264** | 588 | 621 | 932 | 812 | 1,194 | 1,086 | 1,382 | 2,272 |
 | Sprite Metasprite | **482** | 831 | 1,068 | 1,166 | 1,413 | 1,201 | 1,261 | 2,335 | 2,492 |
 | Gameplay State Update* | **508** | 1,138 | 1,166 | 1,253 | 1,225 | 1,229 | 1,890 | 3,507 | 2,667 |
 | Tile Animation | **761** | 1,082 | 1,164 | 1,376 | 1,627 | 1,516 | 2,332 | 1,763 | 2,729 |
-| **Six-sample total*** | **5,265** | **6,851** | **8,443** | **9,165** | **10,760** | **10,771** | **11,698** | **16,808** | **17,116** |
+| **Six-sample total*** | **5,265** | **6,807** | **8,443** | **9,165** | **10,760** | **10,771** | **11,698** | **16,808** | **17,116** |
 
-The Amy Studio column uses the built-in examples rebuilt in Balanced mode. The Pro Tile Animation startup shares its Graphics II uploads across all three thirds and places the same stars from a table. The 1,082-byte ROM is 68 bytes smaller than the previous build. Both matched VRAM and framebuffer for 300 frames each in NTSC and PAL. Warrior uses UPKR at 2,994 bytes, the smallest verified full ROM in the Balanced codec sweep. The sweep checked 21 builds, including the raw baseline and alternate decoder setups, against both 6,144-byte VRAM tables and the ZX0 framebuffer. UPKR uses 322 bytes of aligned decoder workspace. In Gearcoleco NTSC, the first visible frame was 372 with UPKR and 46 with ZX0. The Warrior codec evidence ZIP includes the sources, ROMs and results. The historical evidence ZIP retains
+The Amy Studio column uses the built-in examples rebuilt in Balanced mode. The Pro Tile Animation startup shares its Graphics II uploads across all three thirds and places the same stars from a table. The 1,082-byte ROM is 68 bytes smaller than the previous build. Both matched VRAM and framebuffer for 300 frames each in NTSC and PAL. Warrior uses direct UPKR. The current Balanced rebuild is 2,950 bytes, 44 bytes smaller than the winning ROM in the original codec sweep. The sweep checked 21 builds, including the raw baseline and alternate decoder setups, against both 6,144-byte VRAM tables and the ZX0 framebuffer. UPKR uses 322 bytes of aligned decoder workspace. The rebuild matched the published UPKR ROM and ZX0 image in GearColeco with zero dropped VDP accesses. UPKR first displayed the picture on frame 372 in NTSC and 312 in PAL. The Warrior codec evidence ZIP includes the sources, ROMs and results. The historical evidence ZIP retains
 the separately measured 3,203-byte AMYZ variant and older Amy Studio ROMs.
 
 `*` Pure ASM is a lower-level diagnostic baseline; its State Update omits Amy Studio's status display.
@@ -171,12 +171,12 @@ behavior allowed to Amy Studio, and pass their GearColeco runtime oracles.
 | Sample | Pure ASM | Amy Studio | ASM difference |
 |---|---:|---:|---:|
 | Hello World | 184 | 218 | -34 |
-| Warrior bitmap | 3,066 | 2,994 | +72 |
+| Warrior bitmap | 3,066 | 2,950 | +116 |
 | Controller Visual | 264 | 588 | -324 |
 | Sprite Metasprite | 482 | 831 | -349 |
 | Gameplay State Update | 508 | 1,138 | -630 |
 | Tile Animation | 761 | 1,082 | -321 |
-| **Six-sample total** | **5,265** | **6,851** | **-1,586** |
+| **Six-sample total** | **5,265** | **6,807** | **-1,542** |
 
 The controller fixture originally occupied 297 bytes using BIOS `CONT_SCAN`, cartridge-side
 decoding, and a 16-byte keypad table. The optimized 264-byte version calls BIOS `DECODER` once for
