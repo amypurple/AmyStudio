@@ -2337,8 +2337,48 @@ called from inside it keeps its own guards unless it says `guard off` itself.
 The unguarded helpers preserve `get char at` readback, bitmap and multicolor
 drawing, and the stable and rotating sprite priorities of `update sprites`.
 Calls inside the region use plain register writes even when code elsewhere in
-the same ROM needs guarded writes. A typical batch uses `nmi off` before the
-region and `nmi on` after it, with no NMI toggles between its VDP calls.
+the same ROM needs guarded writes.
+
+#### Pro pattern: one NMI window for a batch of VDP calls
+
+Put the synchronization and NMI transitions at the boundary of the batch.
+In this example the main loop normally runs with VBlank NMI enabled. Each
+iteration waits for a frame, disables NMI once, copies three rows with paced
+transfers, then enables NMI once after the final write.
+
+```basic
+data TopRow bytes 65,77,89
+data MiddleRow bytes 86,68,80
+data BottomRow bytes 79,75,33
+
+text screen
+screen on
+
+DrawNext:
+  wait
+  nmi off
+  guard off
+  copy TopRow count 3 to vram.name
+  copy MiddleRow count 3 to vram.name + 32
+  copy BottomRow count 3 to vram.name + 64
+  guard on
+  nmi on
+  goto DrawNext
+```
+
+- Keep `nmi off` before `guard off` so the compiler can protect the transition
+  if NMI is still enabled. `guard on` restores compiler protection for later
+  statements. The explicit `nmi on` resumes the hardware interrupt.
+- Do frame waits and other work that relies on the frame service outside
+  the batch. Keep the batch short enough for the controller, music, and
+  VBlank services your program relies on. Arrange every exit to reach the
+  appropriate NMI restore point. If NMI was already disabled on entry, keep
+  it disabled on exit unless this is the point where you intend to start it.
+- For long startup or scene uploads, use `screen off` before the batch and
+  `screen on` after it if you want to blank the display and then resume both
+  display and NMI. With the display on, keep the default paced transfers.
+  Use explicit unpaced `raw` only when the entire transfer fits a safe
+  VDP window and the interrupt cannot split the operation.
 
 In a region the compiler can prove has both display and NMI off, three or more
 eligible constant copies of up to 256 bytes can share a paced writer. The
