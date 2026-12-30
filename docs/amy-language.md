@@ -2335,6 +2335,11 @@ Outside any routine, `guard off` is the default for everything below it in the
 file, routines included, until `guard on`. The region is lexical: a routine
 called from inside it keeps its own guards unless it says `guard off` itself.
 
+In a region the compiler can prove has both display and NMI off, three or more
+eligible constant copies of up to 256 bytes can share a paced writer. The
+writer is linked only when sharing saves ROM space. Explicit raw copies keep
+their existing instruction sequence, including when you budget their cycles.
+
 **Cost** (GearColeco test core, real OS7, NTSC; bytes at the statement / cycles;
 `tools/test-raw-vram-forms.mjs --table` prints the full table):
 

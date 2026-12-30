@@ -186,6 +186,17 @@ const otir = () => ["    otir"];
 const outiPaced = (label) => ["    outi", `    jr nz,${label}`];
 const inir = () => ["    inir"];
 const iniPaced = (label) => ["    ini", `    jr nz,${label}`];
+const sharedPacedWrite = "AMY_RAW_WRITE_BLOCK_PACED";
+const sharedPacedLoop = sharedPacedWrite + "_LOOP";
+const sharedPacedWriteGroup = [{
+  name: sharedPacedWrite,
+  lines: [
+    ...seekWriteDE, "    ld b,c", "    ld c,$BE",
+    // The inline form spends 20 T-states loading HL and BC after the seek.
+    "    nop", "    nop", "    nop",
+    `${sharedPacedLoop}:`, ...outiPaced(sharedPacedLoop), "    ret"
+  ]
+}];
 
 // The unpaced writer for run-time and large counts. HL = source, BC = true byte count
 // (0 = 65,536), address already set. Fewer than 48 bytes: OTIR (23 cycles a byte). Otherwise
@@ -238,6 +249,7 @@ const DISPLAY_OFF_TWINS = new Map([
 ]);
 
 const RAW_RUNTIME_GROUPS = [
+  sharedPacedWriteGroup,
   ...fastGroups,
   thirdsGroup(""), thirdsGroup("_PACED"),
   // Fast while the budget lasts, paced after. HL = source, BC = true byte count (1..65,535),
@@ -307,6 +319,7 @@ export function createRawFormHelpers(deps) {
     loadCountIntoDE, loadByteIntoA, storeByteFromA, valueType, splitArgs, makeLabel, normalizeExpression, getRuntimeInfo
   } = deps;
   const used = new Set();
+  const pacedCopyCandidates = new Map();
   const failure = (log) => ({ handled: true, ok: false, log });
   const success = (lines) => ({ handled: true, ok: true, lines });
   const constantTarget = (lines, register) => {
@@ -374,7 +387,7 @@ export function createRawFormHelpers(deps) {
   }
 
   // Constant-folded shapes. Returns { handled: false } to let the ordinary compiler run.
-  function compileSpecial(line, rawLine, form) {
+  function compileSpecial(line, rawLine, form, displayAndNmiOff = false) {
     const paced = form.mode === "paced";
     const copy = /^copy\s+(.+?)\s+count\s+(.+?)\s+to\s+(vram\b.+)$/i.exec(line) || (() => {
       const tail = /^copy\s+(.+?)\s+to\s+(vram\b.+?)\s+count\s+(.+)$/i.exec(line);
@@ -391,7 +404,18 @@ export function createRawFormHelpers(deps) {
       // and kept in BC without a push and a pop.
       const plain = address && constantTarget(source, "hl") !== null && out.prefix;
       if (plain) return success([...out.prefix.slice(0, -1), ...seekConstant(address, true), ...source, ...out.lines.slice(1)]);
-      return success([...(out.prefix || []), ...(address ? seekConstant(address, true) : [...target, ...seekWriteDE]), ...source, ...out.lines]);
+      const lines = [...(out.prefix || []), ...(address ? seekConstant(address, true) : [...target, ...seekWriteDE]), ...source, ...out.lines];
+      const count = constantValue(copy[2].trim());
+      if (displayAndNmiOff && paced && !form.explicit && address && constantTarget(source, "hl") !== null
+        && Number.isInteger(count) && count >= 1 && count <= 256) {
+        const marker = `; @amy-paced-copy ${pacedCopyCandidates.size}`;
+        pacedCopyCandidates.set(marker, {
+          length: lines.length,
+          replacement: [`    ld de,$3FFF & (${address})`, ...source, `    ld c,${count & 255}`, `    call ${sharedPacedWrite}`]
+        });
+        lines.unshift(marker);
+      }
+      return success(lines);
     }
     if (form.mode === "after") return { handled: false };
 
@@ -536,6 +560,22 @@ export function createRawFormHelpers(deps) {
 
   function noteUse(name) { used.add(name); }
 
+  function sharePacedCopies(body) {
+    if (!pacedCopyCandidates.size) return;
+    const sites = [];
+    for (const [index, line] of body.entries()) {
+      const candidate = pacedCopyCandidates.get(line);
+      if (candidate) sites.push({ index, ...candidate });
+    }
+    // Each call saves seven bytes. The complete shared writer costs 19 bytes.
+    const share = sites.length * 7 > 19;
+    for (const { index, length, replacement } of sites.reverse()) {
+      if (share) body.splice(index, length + 1, ...replacement);
+      else body.splice(index, 1);
+    }
+    if (share) used.add(sharedPacedWrite);
+  }
+
   // Append the raw routines that the program names (statements or inline ASM).
   function finish(scanLines, romData) {
     const text = scanLines.map((entry) => String(entry)).join("\n");
@@ -570,5 +610,5 @@ export function createRawFormHelpers(deps) {
     }
   }
 
-  return { compileSpecial, rewriteChunk, rewriteDisplayOff, finish, noteUse };
+  return { compileSpecial, rewriteChunk, rewriteDisplayOff, sharePacedCopies, finish, noteUse };
 }

@@ -6904,7 +6904,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
         continue;
       }
       if (rawFormNow && !inAsm) {
-        const special = rawForms.compileSpecial(line, rawLine, rawFormNow);
+        const special = rawForms.compileSpecial(line, rawLine, rawFormNow, vramGuardChunkDisplayOff);
         if (special.handled) {
           if (!special.ok) return { ok: false, asmBody: "", log: `Line ${sourceLineNumber + 1}: ${special.log}` };
           body.push(...special.lines);
@@ -8244,6 +8244,7 @@ function transpileAmyCoreOnce(sourceText, deps) {
   // The raw routines go to the ordinary ROM data pool. The fixed-data section must end below
   // $C000 (it is the MegaCart fixed window), which a large 32K program cannot promise; only a
   // MegaCart build needs them there.
+  rawForms.sharePacedCopies(body);
   rawForms.finish([...body, ...romData, ...fixedRomData], buildContext?.platform === "colecovision-megacart" ? fixedRomData : romData);
   const finalized = finalizeAmyTranspile({
     state: {
