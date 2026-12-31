@@ -34,7 +34,7 @@ try {
       core.setControllerMask(0, GEARCOLECO_TEST_INPUT.FIRE_LEFT);
       for (let frame = 0; frame < 5 && !remaining(); frame++) core.runFrame();
       core.setControllerMask(0, 0);
-      assert.ok(remaining() > 0 && remaining() <= 512, "FIRE must start the PCM clip");
+      assert.ok(remaining() > 512, "FIRE must start the PCM voice");
 
       const volumes = [];
       const pcmWrites = [];
@@ -92,7 +92,7 @@ try {
       assert.ok(pcmWrites.length >= 8 && new Set(pcmWrites).size >= 2, "audible PCM samples written to the PSG");
       const signalCell = () => core.readVram(0x1800 + 21 * 32 + 10, 1)[0];
       assert.equal(signalCell(), 42, "signal indicator lights on FIRE");
-      for (let frame = 0; frame < 40 && remaining(); frame++) core.runFrame();
+      for (let frame = 0; frame < 140 && remaining(); frame++) core.runFrame();
       assert.equal(remaining(), 0, "sample ends without interrupting the main loop");
       for (let frame = 0; frame < 28; frame++) core.runFrame();
       assert.equal(signalCell(), 46, "signal indicator returns to idle");
