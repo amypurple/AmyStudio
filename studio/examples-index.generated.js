@@ -1007,6 +1007,22 @@ export const exampleManifest = [
     ]
   },
   {
+    "id": "parallax-signal",
+    "label": "Parallax Signal",
+    "detail": "Pure Amy demo. Two tile strips scroll at different speeds while two PSG music voices loop. Press FIRE 1 to play a sampled radio burst without stopping the scrolling or music.",
+    "projectName": "parallax-signal",
+    "sourceLang": "amy",
+    "editorialTrack": "manual-canon",
+    "category": "Demos",
+    "tags": [
+      "amy",
+      "parallax",
+      "scrolling",
+      "pcm",
+      "music"
+    ]
+  },
+  {
     "id": "dsound-voice-minimal",
     "label": "DSound Voice Minimal",
     "detail": "Inline DSOUND smoke test plus comments for replacing the stub with a Studio-generated voice clip.",

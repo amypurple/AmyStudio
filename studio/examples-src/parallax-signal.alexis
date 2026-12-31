@@ -1,0 +1,116 @@
+' Parallax Signal
+' FIRE 1 plays a short radio burst on the third PSG tone channel.
+' Two repeating OS7 voices and both scrolling layers stay active.
+
+u16 Camera = 0
+u8 Column = 0
+strip Distant from DistantArt columns 4 rows 1 at 128
+strip Foreground from ForegroundArt columns 4 rows 1 at 132
+on vblank UploadTracks
+
+tile screen shared
+screen off
+define colors TrackColors at 128 count 8
+print at 2,1, "PARALLAX SIGNAL"
+print at 2,4, "DISTANT RIDGE"
+print at 2,10, "FOREGROUND"
+print at 2,19, "FIRE 1: SEND SIGNAL"
+
+for Column = 0 to 31
+  put char 128 + (Column & 3) at Column,6
+  put char 128 + (Column & 3) at Column,7
+  put char 132 + (Column & 3) at Column,12
+  put char 132 + (Column & 3) at Column,13
+next
+
+scroll strip Distant to 0
+scroll strip Foreground to 0
+flush vram
+set sound table MusicTracks areas 2
+screen on
+play sounds 1, 2
+
+AnimateTracks:
+  Camera = Camera + 1
+  scroll strip Distant to Camera >> 1
+  scroll strip Foreground to Camera
+  if joypad(1).button1.pressed then play pcm RadioBurst count 512
+  wait
+  goto AnimateTracks
+
+sub UploadTracks:
+  flush vram
+end sub
+
+' Four tiles per strip, column-major. Each strip wraps every 32 pixels.
+data DistantArt bytes
+  0,0,0,1,3,7,15,255
+  0,16,56,124,254,255,255,255
+  0,0,0,128,192,224,240,255
+  0,0,0,0,0,0,3,255
+end data
+
+data ForegroundArt bytes
+  0,0,8,28,62,127,255,255
+  0,0,0,0,0,0,16,255
+  0,16,56,124,254,255,255,255
+  0,0,0,0,0,1,7,255
+end data
+
+data TrackColors bytes
+  $51,$51,$51,$51,$51,$51,$51,$51
+  $51,$51,$51,$51,$51,$51,$51,$51
+  $51,$51,$51,$51,$51,$51,$51,$51
+  $51,$51,$51,$51,$51,$51,$51,$51
+  $31,$31,$31,$31,$31,$31,$31,$31
+  $31,$31,$31,$31,$31,$31,$31,$31
+  $31,$31,$31,$31,$31,$31,$31,$31
+  $31,$31,$31,$31,$31,$31,$31,$31
+end data
+
+' Two original repeating tone sequences. Tone 3 is reserved for PCM.
+data MusicTracks words @LeadLine,$702B,@BassLine,$7035
+data LeadLine bytes
+  $40,$CC,$51,8, $40,$3D,$51,8, $40,$54,$51,8, $40,$7C,$51,8
+  $40,$2E,$51,8, $40,$54,$51,8, $40,$3D,$51,8, $40,$AA,$51,8, $58
+end data
+data BassLine bytes
+  $80,$98,$72,16, $80,$A8,$72,16
+  $80,$5C,$72,16, $80,$54,$72,16, $98
+end data
+
+' Original synthesized radio effect, two attenuation nibbles per byte.
+data RadioBurst bytes
+  $11,$88,$11,$18,$81,$18,$88,$11,$88,$81,$18,$88,$11,$18,$88,$11
+  $11,$88,$81,$11,$88,$88,$11,$11,$88,$88,$11,$11,$88,$88,$11,$11
+  $18,$88,$88,$11,$11,$88,$88,$88,$11,$11,$18,$99,$99,$22,$22,$22
+  $99,$99,$99,$22,$22,$22,$29,$99,$99,$92,$22,$22,$22,$99,$99,$99
+  $92,$22,$22,$22,$99,$99,$99,$99,$22,$22,$22,$22,$99,$99,$99,$99
+  $92,$22,$22,$22,$29,$9A,$AA,$AA,$AA,$A3,$33,$33,$33,$33,$AA,$AA
+  $AA,$AA,$AA,$33,$33,$33,$33,$33,$AA,$AA,$AA,$AA,$AA,$A3,$33,$33
+  $33,$33,$33,$AA,$AA,$AA,$AA,$AA,$AA,$33,$33,$33,$33,$33,$33,$AA
+  $BB,$BB,$BB,$BB,$BB,$B4,$44,$44,$44,$44,$44,$44,$4B,$BB,$BB,$BB
+  $BB,$BB,$BB,$44,$44,$44,$44,$44,$44,$44,$4B,$BB,$BB,$BB,$BB,$BB
+  $BB,$BB,$44,$44,$44,$44,$44,$44,$44,$44,$BB,$CC,$CC,$CC,$CC,$CC
+  $CC,$CC,$55,$55,$55,$55,$55,$55,$55,$55,$5C,$CC,$CC,$CC,$CC,$CC
+  $CC,$CC,$CC,$C5,$55,$55,$55,$55,$55,$55,$55,$55,$55,$CC,$CC,$CC
+  $CC,$CC,$CC,$CC,$CC,$CD,$D6,$66,$66,$66,$66,$66,$66,$66,$66,$66
+  $6D,$DD,$DD,$DD,$DD,$DD,$DD,$DD,$DD,$DD,$DD,$66,$66,$66,$66,$66
+  $66,$66,$66,$66,$66,$66,$DD,$DD,$DD,$DD,$DD,$DD,$DD,$DD,$DD,$DD
+  $EE,$E7,$77,$77,$77,$77,$77,$77,$77,$77,$77,$77,$77,$7E,$EE,$EE
+  $EE,$EE,$EE,$EE,$EE,$EE,$EE,$EE,$EE,$EE,$77,$77,$77,$77,$77,$77
+  $77,$77,$77,$77,$77,$77,$77,$EE,$EE,$EE,$EE,$FF,$FF,$FF,$FF,$FF
+  $FF,$FF,$FF,$FF,$F8,$88,$88,$88,$88,$88,$88,$88,$88,$88,$88,$88
+  $88,$88,$8F,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF
+  $FF,$88,$88,$88,$88,$89,$99,$99,$99,$99,$99,$99,$99,$99,$99,$99
+  $9F,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF
+  $F9,$99,$99,$99,$99,$99,$99,$99,$99,$99,$99,$99,$99,$99,$99,$99
+  $AA,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF
+  $FF,$FF,$FA,$AA,$AA,$AA,$AA,$AA,$AA,$AA,$AA,$AA,$AA,$AA,$AA,$AA
+  $AA,$AA,$AA,$AA,$AF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF
+  $FF,$FF,$FF,$FF,$FF,$FF,$FF,$BB,$BB,$BB,$BB,$BB,$BB,$BB,$BB,$BB
+  $BB,$BB,$BB,$BB,$BB,$BB,$BB,$BB,$BB,$BB,$BB,$FF,$FF,$FF,$FF,$FF
+  $FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FC
+  $CC,$CC,$CC,$CC,$CC,$CC,$CC,$CC,$CC,$CC,$CC,$CC,$CC,$CC,$CC,$CC
+  $CC,$CC,$CC,$CC,$CF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF
+end data
