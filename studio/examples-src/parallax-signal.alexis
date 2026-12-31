@@ -1,9 +1,10 @@
 ' Parallax Signal
-' FIRE 1 plays a short radio burst on the third PSG tone channel.
+' Either fire button plays a short radio burst on the third PSG tone channel.
 ' Two repeating OS7 voices and both scrolling layers stay active.
 
 u16 Camera = 0
 u8 Column = 0
+u8 SignalTime = 0
 strip Distant from DistantArt columns 4 rows 1 at 128
 strip Foreground from ForegroundArt columns 4 rows 1 at 132
 on vblank UploadTracks
@@ -14,7 +15,8 @@ define colors TrackColors at 128 count 8
 print at 2,1, "PARALLAX SIGNAL"
 print at 2,4, "DISTANT RIDGE"
 print at 2,10, "FOREGROUND"
-print at 2,19, "FIRE 1: SEND SIGNAL"
+print at 2,19, "FIRE (Z/X): SEND SIGNAL"
+print at 2,21, "SIGNAL: ."
 
 for Column = 0 to 31
   put char 128 + (Column & 3) at Column,6
@@ -34,12 +36,21 @@ AnimateTracks:
   Camera = Camera + 1
   scroll strip Distant to Camera >> 1
   scroll strip Foreground to Camera
-  if joypad(1).button1.pressed then play pcm RadioBurst count 512
+  if SignalTime > 0 then SignalTime = SignalTime - 1
+  if joypad(1).button1.pressed or joypad(1).button2.pressed then
+    play pcm RadioBurst count 512
+    SignalTime = 24
+  end if
   wait
   goto AnimateTracks
 
 sub UploadTracks:
   flush vram
+  if SignalTime > 0 then
+    raw put char 42 at 10,21
+  else
+    raw put char 46 at 10,21
+  end if
 end sub
 
 ' Four tiles per strip, column-major. Each strip wraps every 32 pixels.

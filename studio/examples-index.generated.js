@@ -1009,7 +1009,7 @@ export const exampleManifest = [
   {
     "id": "parallax-signal",
     "label": "Parallax Signal",
-    "detail": "Pure Amy demo. Two tile strips scroll at different speeds while two PSG music voices loop. Press FIRE 1 to play a sampled radio burst without stopping the scrolling or music.",
+    "detail": "Pure Amy demo. Two tile strips scroll at different speeds while two PSG music voices loop. Press either fire button (Z or X by default) to play a sampled radio burst and light the signal indicator.",
     "projectName": "parallax-signal",
     "sourceLang": "amy",
     "editorialTrack": "manual-canon",

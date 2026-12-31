@@ -90,8 +90,18 @@ try {
       assert.ok([...tileDigests.values()].every((digests) => digests.size >= 3), "both strips upload new pixels during PCM");
       assert.ok(frameImages.size >= 3, "the visible picture continues scrolling");
       assert.ok(pcmWrites.length >= 8 && new Set(pcmWrites).size >= 2, "audible PCM samples written to the PSG");
+      const signalCell = () => core.readVram(0x1800 + 21 * 32 + 10, 1)[0];
+      assert.equal(signalCell(), 42, "signal indicator lights on FIRE");
       for (let frame = 0; frame < 40 && remaining(); frame++) core.runFrame();
       assert.equal(remaining(), 0, "sample ends without interrupting the main loop");
+      for (let frame = 0; frame < 28; frame++) core.runFrame();
+      assert.equal(signalCell(), 46, "signal indicator returns to idle");
+      core.setControllerMask(0, GEARCOLECO_TEST_INPUT.FIRE_RIGHT);
+      for (let frame = 0; frame < 5 && !remaining(); frame++) core.runFrame();
+      core.setControllerMask(0, 0);
+      assert.ok(remaining() > 0, "right fire also starts PCM");
+      core.runFrame();
+      assert.equal(signalCell(), 42, "right fire also lights the indicator");
       assert.equal(core.getDroppedVramAccesses(), 0);
       console.log(JSON.stringify({ region, romBytes: demo.rom.length, overlappingFrames, firstRemaining,
         lastRemaining, vramPhases: [...tileDigests.values()].map(set => set.size), visibleFrames: frameImages.size,

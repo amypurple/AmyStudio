@@ -1796,3 +1796,23 @@ if (projectDraftStorage.lastSaveError) setStatus(DRAFT_NOT_SAVED);
 draftRecoveryUi.announce();
 window.__amyStudioDrafts = projectDraftStorage;
 hideStudioLoading();
+
+async function openLinkedExample(id) {
+  try {
+    const example = await getExampleById(id);
+    if (!example?.sourceText) {
+      setStatus(`Example unavailable: ${id}`);
+      return;
+    }
+    const nextProject = buildProjectFromExample(example);
+    nextProject.exampleId = example.id;
+    openExampleInTab(nextProject, { clean: true });
+    syncUiFromProject();
+    setStatus(`Loaded: ${example.label}`);
+  } catch (error) {
+    setStatus(`Cannot open example: ${error?.message || error}`);
+  }
+}
+
+const linkedExample = new URLSearchParams(window.location.search).get("example");
+if (linkedExample) void openLinkedExample(linkedExample);
