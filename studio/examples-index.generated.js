@@ -182,6 +182,25 @@ export const exampleManifest = [
     ]
   },
   {
+    "id": "fujiblast",
+    "label": "FujiBlast — ColecoVision + FujiNet",
+    "detail": "Amy port of the multiplayer bomb-maze game. Network play requires a ColecoVision FujiNet cartridge and a FujiBlast server.",
+    "projectName": "FujiBlast",
+    "sourceLang": "amy",
+    "buildTarget": {
+      "platform": "colecovision-fujinet"
+    },
+    "editorialTrack": "manual-canon",
+    "category": "Games",
+    "tags": [
+      "amy",
+      "colecovision",
+      "fujinet",
+      "network",
+      "multiplayer"
+    ]
+  },
+  {
     "id": "sunstone",
     "label": "Sunstone (2026)",
     "detail": "A first-person ColecoVision adventure through an Egyptian desert and pyramid. Open doors and collect four relics to unlock the lapis gate.",
