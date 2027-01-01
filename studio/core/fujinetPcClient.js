@@ -8,12 +8,21 @@ export class FujiNetPcClient {
   }
 
   async post(path, data) {
-    const response = await fetch(bridge + path, {
+    const options = {
       method: "POST",
       headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
       body: JSON.stringify(data),
       signal: AbortSignal.timeout(17000),
-    });
+    };
+    let request;
+    try { request = new Request(bridge + path, { ...options, targetAddressSpace: "loopback" }); }
+    catch { request = new Request(bridge + path, options); }
+    let response;
+    try { response = await fetch(request); }
+    catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      throw new Error("Cannot reach the FujiNet-PC bridge. Check that it is running and allow local network access for Studio.", { cause: error });
+    }
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.message || `FujiNet bridge HTTP ${response.status}`);
     return result;

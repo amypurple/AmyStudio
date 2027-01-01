@@ -310,6 +310,9 @@ the firmware, which carries out the network operations. External sessions
 disable rewind and save-state restoration because the remote server cannot
 rewind with the emulator.
 
+Allow local network access for Amy Studio if your browser asks. This lets the
+published Studio page reach the bridge on your own computer.
+
 On Windows, the portable FujiNet Go ColecoVision ZIP can supply the RS232
 firmware without running a second emulator. Run
 `python tools/run-fujinet-pc-windows.py <extracted-folder>`, then start the
