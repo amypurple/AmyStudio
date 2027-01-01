@@ -1,9 +1,10 @@
 import { validateTms9918Snapshot } from "./tms9918StateValidator.js";
 import { FujiNetTestServer } from "./fujinetTestServer.js";
+import { FujiNetPcClient } from "./fujinetPcClient.js";
 import { createColecoTvMix } from "./colecoTvMix.js?v=20261125";
 
 const DEFAULT_MODULE_URL = new URL(
-  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=20261227-crt-persistence",
+  "../vendor/gearcoleco-test-core/gearcoleco-test-core.js?v=fujinet-parameter-count",
   import.meta.url
 );
 
@@ -183,6 +184,16 @@ export class GearcolecoTestCore {
     this.fujiNetServer = new FujiNetTestServer({ profile, script });
   }
 
+  async connectFujiNetPc(token) {
+    const client = new FujiNetPcClient(token);
+    await client.connect();
+    if (this.destroyed) {
+      client.disconnect();
+      throw new Error("GearColeco closed while connecting to FujiNet-PC.");
+    }
+    this.fujiNetServer = client;
+  }
+
   getFujiNetTrace() {
     return this.fujiNetServer.getTrace();
   }
@@ -194,21 +205,39 @@ export class GearcolecoTestCore {
   processFujiNetRequest() {
     if (typeof this.module._gcw_fujinet_pending_request !== "function") return false;
     if (this.module._gcw_fujinet_pending_request(0, 0, 0, 0) !== 1) return false;
-    const metadata = this.module._malloc(5);
+    if (this.fujiNetPending) return false;
+    const metadata = this.module._malloc(6);
     const payload = this.module._malloc(0x400);
     try {
-      this.module._gcw_fujinet_pending_request(metadata, 5, payload, 0x400);
-      const header = this.module.HEAPU8.slice(metadata, metadata + 5);
+      // Older cores return five bytes. Do not mistake spare memory for a count.
+      this.module.HEAPU8[metadata + 5] = 0xff;
+      this.module._gcw_fujinet_pending_request(metadata, 6, payload, 0x400);
+      const header = this.module.HEAPU8.subarray(metadata, metadata + 6);
       const length = header[3] | (header[4] << 8);
       const request = {
         device: header[0],
         command: header[1],
         sequence: header[2],
+        parameterCount: header[5] === 0xff ? null : header[5],
         payload: this.module.HEAPU8.slice(payload, payload + length),
       };
-      const response = this.fujiNetServer.handle(request);
-      return this.withInputBytes(response.reply, "FujiNet reply", (pointer, size) =>
+      const complete = response => this.withInputBytes(response.reply, "FujiNet reply", (pointer, size) =>
         this.module._gcw_fujinet_complete_request(response.error, response.replyCommand, pointer, size) === 1);
+      const server = this.fujiNetServer;
+      if (!(server instanceof FujiNetPcClient)) return complete(server.handle(request));
+      if (request.parameterCount === null) throw new Error("FujiNet-PC requires the updated GearColeco WASM core.");
+      const pending = server.handle(request);
+      this.fujiNetPending = pending;
+      const finish = response => {
+        if (this.fujiNetPending !== pending) return;
+        this.fujiNetPending = null;
+        if (!this.destroyed && server === this.fujiNetServer) complete(response);
+      };
+      void pending.then(finish, error => {
+        server.record("error", request, 0, Array.from(new TextEncoder().encode(error.message)));
+        finish({ error: 1, replyCommand: 0, reply: new Uint8Array() });
+      });
+      return true;
     } finally {
       this.module._free(payload);
       this.module._free(metadata);
@@ -235,6 +264,7 @@ export class GearcolecoTestCore {
 
   reset({ preserveRam = false } = {}) {
     this.assertAlive();
+    this.fujiNetPending = null;
     if (this.module._gcw_reset(preserveRam ? 1 : 0) !== 1) {
       throw new Error("GearColeco reset failed.");
     }
@@ -346,6 +376,9 @@ export class GearcolecoTestCore {
   }
 
   loadState(bytes, { controllerMasks = [0, 0] } = {}) {
+    if (this.fujiNetServer instanceof FujiNetPcClient) {
+      throw new Error("Save-state restore is unavailable while FujiNet-PC is selected.");
+    }
     return this.withInputBytes(bytes, "save state", (pointer, size) => {
       if (this.module._gcw_load_state(pointer, size) !== 1) {
         throw new Error("GearColeco rejected the save state.");
@@ -966,6 +999,7 @@ getMasterClockCycles() {
 
   destroy() {
     if (this.destroyed) return;
+    this.fujiNetServer.disconnect?.();
     this.module._gcw_destroy();
     this.destroyed = true;
   }

@@ -297,8 +297,27 @@ STATUS, READ, WRITE and CLOSE commands and returns written bytes. **Amy Chess
 peer** implements the separate edition's eight-byte relay protocol, creates or
 joins a table, supplies a virtual opponent and accepts draw offers. The
 **FujiNet** debugger tab shows every request and reply and can inject a lost
-connection. These modes never contact the Internet; release validation still
-requires physical FujiNet or a compatible external bridge.
+connection. These modes run offline.
+
+For a ColecoVision cartridge that needs a real network connection, start the
+RS232 build of FujiNet-PC with BoIP enabled on loopback, then run
+`node tools/fujinet-pc-bridge.mjs 9995`. Replace `9995` with FujiNet-PC's
+configured BoIP port, such as `11502` for FujiNet Go ColecoVision. If you are
+serving Studio locally, pass its exact origin as the second argument.
+Paste the printed token into **FujiNet-PC bridge token** in **Test & Debug**,
+then select **External FujiNet-PC**. The bridge forwards cartridge commands to
+the firmware, which carries out the network operations. External sessions
+disable rewind and save-state restoration because the remote server cannot
+rewind with the emulator.
+
+On Windows, the portable FujiNet Go ColecoVision ZIP can supply the RS232
+firmware without running a second emulator. Run
+`python tools/run-fujinet-pc-windows.py <extracted-folder>`, then start the
+bridge with the BoIP port printed by the launcher.
+
+The bridge supports request/reply operations used by FujiBlast. Firmware
+features that push unsolicited cartridge data, such as boot-image streaming,
+need additional emulator support.
 
 The SP0256 **Voice module** selector is independent and can be enabled at the
 same time. Voice is separate cartridge hardware, not a FujiNet Network Device

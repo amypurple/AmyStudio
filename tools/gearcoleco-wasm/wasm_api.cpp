@@ -492,6 +492,8 @@ extern "C"
             metadata[2] = mapper->GetPendingSequence();
             metadata[3] = length & 0xFF;
             metadata[4] = length >> 8;
+            if (metadata_size >= 6)
+                metadata[5] = mapper->GetPendingParameterCount();
         }
         if (payload && payload_size)
             mapper->CopyPendingData(payload, static_cast<u16>(payload_size > 0xFFFF ? 0xFFFF : payload_size));

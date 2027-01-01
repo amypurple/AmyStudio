@@ -5,7 +5,7 @@ import {
   GEARCOLECO_MACHINE,
   GEARCOLECO_TEST_INPUT,
   GEARCOLECO_TEST_REGION
-} from "./gearcolecoTestCore.js?v=20261227-crt-persistence";
+} from "./gearcolecoTestCore.js?v=fujinet-pc";
 import { colecoTvMixProfile, DEFAULT_COLECO_TV_MIX } from "./colecoTvMix.js?v=20261125";
 import { clearAdamFirmwareFromBrowser, loadAdamFirmwareFromBrowser, loadLocalAdamFirmware, saveAdamFirmwareToBrowser } from "./adamFirmwareStorage.js?v=20260925-adam-local-firmware2";
 import { RomTestRecorder } from "./romTestRecorder.js";
@@ -475,7 +475,8 @@ function buildDialog() {
           <label>Video chip<select data-field="videoChip"><option value="auto" selected>Auto</option><option value="tms9918a">TMS9918A</option><option value="f18a">F18A v1.9</option></select></label>
           <label>VDP timing<select data-field="vdpTiming" title="Model real TMS9918A VRAM access slots and expose unsafe transfers"><option value="compatible" selected>Compatible</option><option value="realistic">Realistic TMS9918A</option></select></label>
           <label>Overscan<select data-field="overscan" title="Show the timed TMS9918A backdrop above and below the picture in the raw display"><option value="off">Off</option><option value="vertical">Top and bottom</option></select></label>
-          <label>FujiNet<select data-field="fujinet" title="Enable the deterministic FujiNet mailbox and APPBANK test device, optionally with a scripted network peer."><option value="off" selected>Off</option><option value="presence">Presence only</option><option value="loopback">TCP loopback</option><option value="amy-chess">Amy Chess peer</option><option value="scripted">Scripted JSON</option></select></label>
+          <label>FujiNet<select data-field="fujinet"><option value="off" selected>Off</option><optgroup label="Simulated"><option value="presence">Presence only</option><option value="loopback">TCP loopback</option><option value="amy-chess">Amy Chess peer</option><option value="scripted">Scripted JSON</option></optgroup><option value="external">External FujiNet-PC</option></select></label>
+          <label>FujiNet-PC bridge token<input data-field="fujinetBridgeToken" type="password" autocomplete="off" spellcheck="false"></label>
           <label>CVOS Link UART<select data-field="cvosUart" title="Select the CVOS NET UART expansion test mode."><option value="off">Off</option><option value="disconnected">Disconnected</option><option value="loopback">Loopback</option></select></label>
           <label>Voice module<select data-field="voiceModule"><option value="lundy" selected>Lundy</option><option value="eve">EVE SS-CC</option><option value="absent">Absent</option></select></label>
           <label>ADAM sound<select data-field="adamSound"><option value="none" selected>None</option><option value="enhancer">Sound Enhancer</option><option value="sgm">Opcode SGM</option></select></label>
@@ -1561,6 +1562,10 @@ export function createRomTestRecorderUi({
   }
 
   function moveFrames(delta) {
+    if (delta < 0 && field("fujinet").value === "external") {
+      setRecorderStatus("Rewind is unavailable during an external FujiNet-PC session.");
+      return;
+    }
     playing = false;
     playbackAccumulator = 0;
     audioSink.flush();
@@ -1822,7 +1827,14 @@ export function createRomTestRecorderUi({
     renderBreakpointList();
   }
 
-  async function startCore(romOverride = null, { recordGameplayFromBoot = false } = {}) {
+  let startCoreQueue = Promise.resolve();
+  function startCore(...args) {
+    const started = startCoreQueue.catch(() => {}).then(() => startCoreInternal(...args));
+    startCoreQueue = started;
+    return started;
+  }
+
+  async function startCoreInternal(romOverride = null, { recordGameplayFromBoot = false } = {}) {
     stopCore();
     resetFramePersistence(framePersistenceState);
     routeRecording = null;
@@ -1843,7 +1855,17 @@ export function createRomTestRecorderUi({
     core.setAudioOutputProfile(selectedAudioProfile());
     core.setCvosUartProfile(field("cvosUart").value);
     core.setFujiNetEnabled(field("fujinet").value !== "off");
-    if (field("fujinet").value !== "off") core.setFujiNetTestProfile(field("fujinet").value, fujiNetScript);
+    if (field("fujinet").value === "external") {
+      try {
+        if (adam) throw new Error("External FujiNet-PC currently supports ColecoVision cartridges.");
+        await core.connectFujiNetPc(field("fujinetBridgeToken").value.trim());
+      } catch (error) {
+        stopCore();
+        throw error;
+      }
+    } else if (field("fujinet").value !== "off") {
+      core.setFujiNetTestProfile(field("fujinet").value, fujiNetScript);
+    }
     const serialSetting = field("adamSerial").value;
     core.setAdamSoundExpansion(field("adamSound").value);
     const serialProfile = serialSetting.split("-")[0];
@@ -2362,6 +2384,11 @@ export function createRomTestRecorderUi({
       } catch (error) { setRecorderStatus(error.message || String(error)); }
     });
     field("timeline").addEventListener("input", () => {
+      if (field("fujinet").value === "external") {
+        field("timeline").value = String(recorder?.getTimeline().frame ?? 0);
+        setRecorderStatus("Timeline seek is unavailable during an external FujiNet-PC session.");
+        return;
+      }
       playing = false;
       audioSink.flush();
       recorder.seek(Number(field("timeline").value));

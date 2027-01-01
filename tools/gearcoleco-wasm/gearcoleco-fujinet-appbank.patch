@@ -120,7 +120,7 @@ diff --git a/src/FujiNetMapper.h b/src/FujiNetMapper.h
 new file mode 100644
 --- /dev/null
 +++ b/src/FujiNetMapper.h
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,124 @@
 +#ifndef FUJINETMAPPER_H
 +#define FUJINETMAPPER_H
 +
@@ -135,7 +135,7 @@ new file mode 100644
 +    void Reset() override
 +    {
 +        m_Page = 0; m_Register = 0; m_Device = 0; m_Command = 0; m_TxLength = 0;
-+        m_Pending = false; m_PendingSequence = 0;
++        m_Pending = false; m_PendingSequence = 0; m_ParameterCount = 0;
 +        memset(m_Status, 0, sizeof(m_Status)); memset(m_Reply, 0, sizeof(m_Reply));
 +        m_Status[9] = 'F'; m_Status[10] = 'N'; m_Status[11] = 1;
 +    }
@@ -166,7 +166,9 @@ new file mode 100644
 +        stream.write(reinterpret_cast<const char*>(&m_Command), sizeof(m_Command));
 +        stream.write(reinterpret_cast<const char*>(m_Status), sizeof(m_Status));
 +        stream.write(reinterpret_cast<const char*>(m_Reply), sizeof(m_Reply));
-+        stream.write(reinterpret_cast<const char*>(&m_TxLength), sizeof(m_TxLength));
++        // The low 11 bits hold the byte count; old snapshots have zero upper bits.
++        const u16 txState = m_TxLength | (static_cast<u16>(m_ParameterCount) << 11);
++        stream.write(reinterpret_cast<const char*>(&txState), sizeof(txState));
 +        stream.write(reinterpret_cast<const char*>(m_Tx), sizeof(m_Tx));
 +    }
 +    void LoadState(std::istream& stream) override
@@ -177,7 +179,10 @@ new file mode 100644
 +        stream.read(reinterpret_cast<char*>(&m_Command), sizeof(m_Command));
 +        stream.read(reinterpret_cast<char*>(m_Status), sizeof(m_Status));
 +        stream.read(reinterpret_cast<char*>(m_Reply), sizeof(m_Reply));
-+        stream.read(reinterpret_cast<char*>(&m_TxLength), sizeof(m_TxLength));
++        u16 txState = 0;
++        stream.read(reinterpret_cast<char*>(&txState), sizeof(txState));
++        m_TxLength = txState & 0x7FF;
++        m_ParameterCount = txState >> 11;
 +        stream.read(reinterpret_cast<char*>(m_Tx), sizeof(m_Tx));
 +        m_Pending = false;
 +        m_PendingSequence = 0;
@@ -190,6 +195,7 @@ new file mode 100644
 +    u8 GetPendingCommand() const { return m_Command; }
 +    u8 GetPendingSequence() const { return m_PendingSequence; }
 +    u16 GetPendingLength() const { return m_TxLength; }
++    u8 GetPendingParameterCount() const { return m_ParameterCount; }
 +    u16 CopyPendingData(u8* output, u16 capacity) const
 +    {
 +        const u16 count = m_TxLength < capacity ? m_TxLength : capacity;
@@ -215,6 +221,7 @@ new file mode 100644
 +    {
 +        if (m_Register == 0) m_Device = value;
 +        if (m_Register == 1) m_Command = value;
++        if (m_Register == 2) m_ParameterCount = value > 8 ? 8 : value;
 +        if (m_Register == 5) m_TxLength = 0;
 +        if (m_Register == 0x10) {
 +            const bool probe = m_Device == 0x70 && m_Command == 0xC4;
@@ -234,6 +241,7 @@ new file mode 100644
 +    u16 m_TxLength;
 +    bool m_Pending;
 +    u8 m_PendingSequence;
++    u8 m_ParameterCount;
 +};
 +
 +#endif
