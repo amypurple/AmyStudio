@@ -1044,7 +1044,7 @@ export const exampleManifest = [
   {
     "id": "pcm-beacon",
     "label": "PCM Beacon — Bouncing Sphere",
-    "detail": "Pure Amy demo with a 64-pixel bouncing sphere. FIRE 1 (Z) plays an impact and FIRE 2 (X) plays a scan pulse. Both are packed 4-bit PCM and the animation continues.",
+    "detail": "Pure Amy demo with a 64-pixel bouncing sphere. Rebounds trigger the PCM impact automatically. FIRE 2 (X) triggers the PCM scan pulse while the animation continues.",
     "projectName": "pcm-beacon",
     "sourceLang": "amy",
     "editorialTrack": "manual-canon",

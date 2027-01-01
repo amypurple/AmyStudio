@@ -1,5 +1,5 @@
 ' PCM Beacon. Pure Amy, with a 64-pixel sphere and two original PCM effects.
-' FIRE 1 triggers an impact. FIRE 2 triggers a scan pulse.
+' Each rebound triggers an impact. FIRE 2 triggers a scan pulse.
 ' The sprite and input loop keeps running while wait advances the PCM.
 
 u8 OrbX = 60
@@ -19,7 +19,7 @@ set sprite count 8
 copy OrbPatterns to vram.spr_pat
 print at 2,2, "PCM BEACON"
 print at 2,3, "64 PIXEL SPHERE / 4-BIT AUDIO"
-print at 2,21, "FIRE 1 (Z)    IMPACT"
+print at 2,21, "REBOUNDS      IMPACT"
 print at 2,22, "FIRE 2 (X)    SCAN PULSE"
 DrawOrb
 update sprites
@@ -44,11 +44,12 @@ BeaconLoop:
   Spin += 1
   PatternBase = ((Spin >> 2) & 3) << 5
   DrawOrb
-  if joypad(1).button1.pressed then
-    play pcm Impact count 641
+  ' PCM has one channel. FIRE 2 takes priority on a simultaneous rebound.
+  if joypad(1).button2.pressed then
+    play pcm ScanPulse count 921
   else
-    if joypad(1).button2.pressed then
-      play pcm ScanPulse count 921
+    if OrbX = 16 or OrbX = 176 or OrbY = 40 or OrbY = 96 then
+      play pcm Impact count 641
     end if
   end if
   wait
