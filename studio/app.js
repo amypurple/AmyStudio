@@ -119,7 +119,7 @@ import { createPreviewShellHelpers } from "./core/previewShell.js";
 import { exportProject as exportProjectCore, importProjectObject as importProjectObjectCore } from "./core/projectPersistence.js";
 import { createStatusAsmUiHelpers } from "./core/statusAsmUi.js?v=20261228-banked-rom-warning";
 import { transpileAmyCore } from "./core/compiler/transpileAmyCore.js?v=20261229-source-breakpoints";
-import { bindAsmViewEvents, bindTopUiEvents, bindStudioRuntimeEvents } from "./core/uiEvents.js?v=20261228-banked-rom-warning";
+import { bindAsmViewEvents, bindTopUiEvents, bindStudioRuntimeEvents } from "./core/uiEvents.js?v=20270101-pcm4";
 import { bindStudioShellEvents } from "./core/bindStudioEvents.js?v=20261226-typed-speech";
 import { bytesToBase64, formatByteSize } from "./core/utils/bytes.js";
 import { getCartridgeNormalizationWarning, appendCartridgeNormalizationWarning } from "./core/utils/cartridgeMeta.js";

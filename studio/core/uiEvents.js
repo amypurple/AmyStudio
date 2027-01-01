@@ -10,6 +10,7 @@ import { buildMegaCartImportTrampolines } from "./megaCartTrampolines.js?v=20261
 import { buildFujiNetAppBankProject } from "./fujiNetAppBankProjectBuild.js";
 import { formatMegaCartDebuggerSymbols } from "./megaCartLinkMap.js?v=20261007-bank-debug-symbols1";
 import { resolveAmyBuildContext } from "./projectTargets.js";
+import { encodeColecoPcm4, pcm4PreviewSamples } from "./colecoPcm4.js";
 
 export const PROJECT_FILE_PATTERN = /(?:\.amy)?\.json(?:\.gz)?$/i;
 
@@ -510,7 +511,7 @@ export function bindStudioRuntimeEvents(ctx) {
   async function updateDsoundPreview(bytes, sampleRate) {
     clearDsoundPreview();
     if (!bytes?.length || !els.wavDsoundPreview) return;
-    const previewSamples = wavDigitalKind === "tripcm"
+    const previewSamples = wavDigitalKind === "pcm4" ? pcm4PreviewSamples(bytes) : wavDigitalKind === "tripcm"
       ? await threeChannelPcmBytesToPreviewSamples(bytes)
       : await dsoundBytesToPreviewSamples(bytes);
     const wavBlob = encodePreviewWav(previewSamples, sampleRate);
@@ -554,7 +555,11 @@ export function bindStudioRuntimeEvents(ctx) {
   }
 
   function saveCurrentDigitalProjectFile() {
-    const label = els.wavLabel.value.trim() || "SoundData";
+    let label = els.wavLabel.value.trim() || "SoundData";
+    if (wavDigitalKind === "pcm4" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(label)) {
+      els.wavStatus.textContent = "Use an Amy identifier for the PCM label.";
+      return null;
+    }
     const bytes = parseCurrentDsoundBytes();
     const step = parseInt(els.wavStep.value, 10) || 0;
     const ampPercent = parseInt(els.wavAmp.value, 10) || 125;
@@ -563,11 +568,19 @@ export function bindStudioRuntimeEvents(ctx) {
       return null;
     }
     const path = ensureProjectFilePathCandidate(`${label}.${wavDigitalKind}`);
+    if (wavDigitalKind === "pcm4") {
+      const existing = getEditorAdapter(els.sourceEditor).getText();
+      const base = path.split("/").at(-1).slice(0, -5).replace(/-/g, "_");
+      label = base;
+      for (let suffix = 2; new RegExp(`\\b${label}\\b`, "i").test(existing); suffix++) {
+        label = `${base}_${suffix}`;
+      }
+    }
     upsertProjectFile({
       path,
       base64: bytesToBase64(Uint8Array.from(bytes)),
       kind: wavDigitalKind,
-      source: wavDigitalKind === "tripcm" ? "wavToTriPcm" : "wavToDsound",
+      source: wavDigitalKind === "pcm4" ? "Audio/Voice PCM4" : wavDigitalKind === "tripcm" ? "wavToTriPcm" : "wavToDsound",
       dsoundStep: step,
       dsoundAmpPercent: ampPercent,
       tripcmGainPercent: wavDigitalKind === "tripcm" ? ampPercent : undefined,
@@ -577,7 +590,11 @@ export function bindStudioRuntimeEvents(ctx) {
   }
 
   function insertSavedDigitalSnippet(saved) {
-    const snippet = [
+    const snippet = wavDigitalKind === "pcm4" ? [
+      `asset ${saved.label} from "${saved.path}" codec raw`,
+      "' Start this at the desired trigger. PCM advances during wait with NMI enabled.",
+      `play pcm ${saved.label}`
+    ].join("\n") : [
       `asset ${saved.label} from "${saved.path}"`,
       wavDigitalKind === "tripcm"
         ? `play tripcm ${saved.label}`
@@ -615,6 +632,10 @@ export function bindStudioRuntimeEvents(ctx) {
       const step = parseInt(els.wavStep.value, 10);
       const ampPercent = parseInt(els.wavAmp.value, 10) || 125;
       const label = els.wavLabel.value.trim() || "SoundData";
+      if (els.wavDigitalFormat?.value === "pcm4") {
+        const decoded = await decodeAudioBufferToMono(audioBuffer);
+        return encodeColecoPcm4(decoded.samples, decoded.sampleRate, { label, gainPercent: ampPercent });
+      }
       if (els.wavDigitalFormat?.value === "voxpcm") {
         const decoded = await decodeAudioBufferToMono(audioBuffer);
         return encodeVoxPcmSegments(decoded.samples, decoded.sampleRate, {
@@ -637,6 +658,10 @@ export function bindStudioRuntimeEvents(ctx) {
     const step = parseInt(els.wavStep.value, 10);
     const ampPercent = parseInt(els.wavAmp.value, 10) || 125;
     const label = els.wavLabel.value.trim() || "SoundData";
+    if (els.wavDigitalFormat?.value === "pcm4") {
+      const decoded = await decodeAudioFile(file);
+      return encodeColecoPcm4(decoded.samples, decoded.sampleRate, { label, gainPercent: ampPercent });
+    }
     if (els.wavDigitalFormat?.value === "voxpcm") {
       const decoded = await decodeAudioFile(file);
       return encodeVoxPcmSegments(decoded.samples, decoded.sampleRate, {
@@ -673,7 +698,8 @@ export function bindStudioRuntimeEvents(ctx) {
   }
 
   async function renderDsoundResult(result, statusText = "Done.") {
-    wavDigitalKind = ["tripcm", "voxpcm"].includes(els.wavDigitalFormat?.value) ? els.wavDigitalFormat.value : "dsound";
+    wavDigitalKind = result.digitalKind === "pcm4" ? "pcm4"
+      : ["tripcm", "voxpcm"].includes(els.wavDigitalFormat?.value) ? els.wavDigitalFormat.value : "dsound";
     wavVoxPcmResult = wavDigitalKind === "voxpcm" ? result : null;
     wavPsgPreview = null;
     wavPsgBuilt = null;
@@ -715,7 +741,7 @@ export function bindStudioRuntimeEvents(ctx) {
     if (!saved) return;
     insertSavedDigitalSnippet(saved);
     els.wavConverterDialog.close();
-    setStatus(`Saved ${saved.path} and inserted play ${wavDigitalKind} snippet.`);
+    setStatus(`Saved ${saved.path} and inserted play ${wavDigitalKind === "pcm4" ? "pcm" : wavDigitalKind} snippet.`);
   }
 
   async function importProjectFile(file) {
@@ -1407,8 +1433,9 @@ export function bindStudioRuntimeEvents(ctx) {
   function syncDigitalFormatControls() {
     const tripcm = els.wavDigitalFormat.value === "tripcm";
     const voxpcm = els.wavDigitalFormat.value === "voxpcm";
-    els.wavStep.disabled = tripcm || voxpcm;
-    els.wavStep.closest(".field")?.classList.toggle("field--disabled", tripcm || voxpcm);
+    const pcm4 = els.wavDigitalFormat.value === "pcm4";
+    els.wavStep.disabled = tripcm || voxpcm || pcm4;
+    els.wavStep.closest(".field")?.classList.toggle("field--disabled", tripcm || voxpcm || pcm4);
     if (els.wavTriPcmDither) {
       els.wavTriPcmDither.disabled = !(tripcm || voxpcm);
       els.wavTriPcmDither.closest(".field")?.classList.toggle("field--disabled", !(tripcm || voxpcm));
@@ -1418,6 +1445,7 @@ export function bindStudioRuntimeEvents(ctx) {
     if (els.btnWavSaveProjectFile) els.btnWavSaveProjectFile.disabled = voxpcm;
     els.wavStatus.textContent = voxpcm ? "VoxPCM adapts quality by segment and blocks during playback."
       : tripcm ? "TriPCM uses three tone channels. Input gain is applied before encoding."
+      : pcm4 ? "PCM4 uses tone 3 and plays during wait with NMI enabled. Preview timing is nominal."
       : "DSOUND uses three tone channels and blocks during playback.";
   }
 

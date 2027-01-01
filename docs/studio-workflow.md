@@ -239,6 +239,16 @@ Preview notes:
   files.
 
 ## Audio/Voice → DSound
+For non-blocking sampled audio in a standalone ColecoVision cartridge, choose
+**PCM 4-bit (non-blocking)** in **Audio/Voice**. Import a WAV and click
+**Quick add file to Amy**, or record and stop the microphone and click
+**Quick add recording to Amy**. Studio saves a packed `.pcm4` project file
+and inserts an `asset` declaration and `play pcm` command in Amy.
+
+Place `play pcm` at the desired game event and keep the main loop using
+`wait` with NMI enabled. PCM uses PSG tone 3. The preview uses the nominal
+uninterrupted sample rate, and game logic or VBlank work can stretch playback.
+
 The integrated `Audio/Voice → DSound` tool now supports three workflows:
 - load a browser-supported audio file (`.wav`, `.mp3`, `.ogg`, `.m4a`, and similar decodeable formats)
 - insert an Amy `data ... end data` block directly into source
